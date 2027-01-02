@@ -210,6 +210,34 @@ func (s *PGStore) ProposalByAsk(ctx context.Context, askID int64) (Proposal, err
 		WHERE owner_id = $1 AND ask_id = $2 ORDER BY id DESC LIMIT 1`, owner, askID))
 }
 
+// ProposalsByAsks is ProposalByAsk for each of askIDs, in one read, by ask
+// id: the principal's newest proposal of each card; a card with none is
+// absent.
+func (s *PGStore) ProposalsByAsks(ctx context.Context, askIDs []int64) (map[int64]Proposal, error) {
+	owner, err := hostDispatchOwner(ctx, "a proposal")
+	if err != nil {
+		return nil, err
+	}
+	out := map[int64]Proposal{}
+	if len(askIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT ON (ask_id) `+proposalCols+` FROM chief_proposals
+		WHERE owner_id = $1 AND ask_id = ANY($2) ORDER BY ask_id, id DESC`, owner, askIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		x, err := scanProposal(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[x.AskID] = x
+	}
+	return out, rows.Err()
+}
+
 // LatestProposalFor is the principal's newest proposal of kind about the
 // session keyed key (for a succession: "my successor").
 func (s *PGStore) LatestProposalFor(ctx context.Context, kind, key string) (Proposal, error) {

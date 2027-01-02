@@ -60,12 +60,18 @@ func TestEveryAgentStartAsksForAFreshTypedTurn(t *testing.T) {
 			"chief_owner_release.go:verifyGateRelease",
 			"host_dispatch.go:toolHostDispatch",
 			"host_dispatch.go:toolHostDispatch",
+			// The cluster model card: raised in the owner's typed turn (this
+			// predicate, a fresh sign-in), its tap is that start's say-so —
+			// as toolHostDispatch's typed-turn hold is.
+			"pod_model_card.go:toolPodModelCard",
 		},
 		"ownerTurnFor": {
-			"chief_owner_release.go:dispatchTurnFor",
+			"chief_say_so.go:ownerSaySo",
 			"end_session.go:toolEndSessionPropose",
 			"route_many.go:toolRouteMany",
 			"session_routes.go:toolRouteToSession",
+			// Refuses a route before its confirmation card is filed; starts nothing.
+			"session_tap.go:chiefHasNoTurnFor",
 		},
 	}
 	for name, w := range want {

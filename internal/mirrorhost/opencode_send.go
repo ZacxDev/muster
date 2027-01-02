@@ -33,11 +33,15 @@ import (
 //     read again NOW (confirmTitleBind);
 //   - its session is idle since exactly the status time muster decided on
 //     (Msg.Since), with nothing pending;
-//   - the message does not start with one of opencode's slash commands, which
-//     a prompt would hand the model as text.
 //
 // The post carries muster's message id (Msg.MessageID): a retry of the same
 // send posts the same id, which opencode admits once.
+//
+// A message that is one of opencode's slash commands is RUN as that command
+// (Client.RunCommand) after the same checks, since a prompt would hand the
+// model the command as text. 🔴 That post has no id: opencode runs a second one
+// again. The host posts it once, an unanswered one is unconfirmed, and only a
+// person's own Send again posts it anew.
 
 // openCodeSendTimeout bounds the host's whole send — the re-resolve, the
 // slash-command read and the post — well inside muster's wait
@@ -84,6 +88,9 @@ func (h *hostSide) sendOpenCode(m mirror.Msg) {
 				out.Refusal = oe.refusal
 			}
 			h.c.log.Printf("muster-mirror: opencode send to %q%s refused: %v", m.Session, windowSuffix(m.Window), err)
+		} else if msgID == "" {
+			// 🔴 AUDIT LINE of a command: never which, nor its text.
+			h.c.log.Printf("muster-mirror: ran a slash command in opencode session %s in %q%s", session, m.Session, windowSuffix(m.Window))
 		} else {
 			// 🔴 AUDIT LINE: which session and message id, never the text.
 			h.c.log.Printf("muster-mirror: sent a message to opencode session %s in %q%s (message %s)", session, m.Session, windowSuffix(m.Window), msgID)
@@ -155,8 +162,13 @@ func (h *hostSide) sendOpenCode(m mirror.Msg) {
 			return
 		}
 	}
-	if err := refuseSlashCommand(ctx, cl, ag.Gen, text); err != nil {
+	name, args, isCommand, err := slashCommand(ctx, cl, ag.Gen, text)
+	if err != nil {
 		reply(err, ag.Gen, "")
+		return
+	}
+	if isCommand {
+		reply(openCodePostErr(cl.RunCommand(ctx, ag.Gen, name, args)), ag.Gen, "")
 		return
 	}
 	msgID := m.MessageID
@@ -166,57 +178,66 @@ func (h *hostSide) sendOpenCode(m mirror.Msg) {
 		msgID = opencodehost.NewMessageID(time.Now())
 	}
 	_, err = cl.Prompt(ctx, ag.Gen, msgID, text)
+	reply(openCodePostErr(err), ag.Gen, msgID)
+}
+
+// openCodePostErr is what the person is told of a post to opencode that
+// ended in err: nil for one it took.
+func openCodePostErr(err error) error {
 	switch {
 	case err == nil:
-		reply(nil, ag.Gen, msgID)
+		return nil
 	case errors.Is(err, opencodehost.ErrSessionNotFound):
-		reply(ocRefusal(mirror.PasteRefusalOpenCodeGone, mirror.PasteRefusedOpenCodeGoneText), ag.Gen, msgID)
+		return ocRefusal(mirror.PasteRefusalOpenCodeGone, mirror.PasteRefusedOpenCodeGoneText)
+	case errors.Is(err, opencodehost.ErrCommandNotFound):
+		return ocRefusal(mirror.PasteRefusalOpenCodeSlash, mirror.PasteRefusedOpenCodeSlashText)
 	case errors.Is(err, opencodehost.ErrUnauthorized):
-		reply(errors.New(unauthorizedWhy), ag.Gen, msgID)
+		return errors.New(unauthorizedWhy)
 	case errors.Is(err, opencodehost.ErrPromptConflict):
 		// The id is another session's message: a retry of a send first tried
 		// on the session this pane showed before. Nothing was admitted here.
-		reply(ocRefusal(mirror.PasteRefusalOpenCodeConflict, mirror.PasteRefusedOpenCodeConflictText), ag.Gen, msgID)
+		return ocRefusal(mirror.PasteRefusalOpenCodeConflict, mirror.PasteRefusedOpenCodeConflictText)
 	case errors.Is(err, opencodehost.ErrPromptRefused), isDialError(err):
 		// Refused, or never reached the server: nothing was admitted.
-		reply(fmt.Errorf("Not sent: %v", err), ag.Gen, msgID)
-	default:
-		// 🔴 The post went out and no answer came (a timeout, a dropped
-		// connection): it MAY have been admitted. Unconfirmed, never "not
-		// sent" — and a Send again posts the same id, which opencode admits once.
-		reply(ocRefusal(mirror.PasteRefusalOpenCodeUnconfirmed,
-			"Sent to opencode, but it did not confirm it: "+err.Error()), ag.Gen, msgID)
+		return fmt.Errorf("Not sent: %v", err)
 	}
+	// 🔴 The post went out and no answer came (a timeout, a dropped
+	// connection), or a command failed part way: it MAY have landed.
+	// Unconfirmed, never "not sent". A Send again of a message posts the same
+	// id, which opencode admits once; of a command, it runs it again.
+	return ocRefusal(mirror.PasteRefusalOpenCodeUnconfirmed, "Sent to opencode, but it did not confirm it: "+err.Error())
 }
 
-// refuseSlashCommand refuses text whose first word is "/<name>" for a name in
-// the session's slash commands (GET /api/command for its directory): a prompt
-// would hand the model the command as text. Any other text — a path such as
-// "/etc/hosts is wrong" — passes. A read that fails refuses a text starting
-// with "/", since what it would do cannot be told.
-func refuseSlashCommand(ctx context.Context, cl *opencodehost.Client, session, text string) error {
+// slashCommand reads text as one of the session's slash commands: its first
+// word is "/<name>" for a name its directory lists (sessionCommands), and args
+// is the rest, trimmed. ok is false for any other text — a path such as
+// "/etc/hosts is wrong" — which is a message. A list that cannot be read
+// refuses a text starting with "/", since what it would do cannot be told —
+// except one whose first word holds a second "/": a command in a sub-directory
+// can be named so ("git/commit"), but it is far more often a path.
+func slashCommand(ctx context.Context, cl *opencodehost.Client, session, text string) (name, args string, ok bool, err error) {
 	// The first word, after ANY leading whitespace (unicode.IsSpace: a
 	// no-break space too), up to ANY whitespace (a tab, a newline).
-	words := strings.FieldsFunc(text, unicode.IsSpace)
-	if len(words) == 0 {
-		return nil
+	text = strings.TrimSpace(text)
+	word := text
+	if i := strings.IndexFunc(text, unicode.IsSpace); i >= 0 {
+		word, args = text[:i], strings.TrimSpace(text[i:])
 	}
-	name, ok := strings.CutPrefix(words[0], "/")
-	if !ok || name == "" || strings.Contains(name, "/") {
-		return nil
+	name, ok = strings.CutPrefix(word, "/")
+	if !ok || name == "" {
+		return "", "", false, nil
 	}
-	sess, err := cl.GetSession(ctx, session)
+	cmds, err := sessionCommands(ctx, cl, session)
+	if err != nil && strings.Contains(name, "/") {
+		return "", "", false, nil
+	}
 	if err != nil {
-		return ocRefusal(mirror.PasteRefusalOpenCodeSlash, mirror.PasteRefusedOpenCodeSlashText+" (muster could not read opencode's commands: "+err.Error()+")")
-	}
-	cmds, err := cl.Commands(ctx, sess.Location.Directory)
-	if err != nil {
-		return ocRefusal(mirror.PasteRefusalOpenCodeSlash, mirror.PasteRefusedOpenCodeSlashText+" (muster could not read opencode's commands: "+err.Error()+")")
+		return "", "", false, ocRefusal(mirror.PasteRefusalOpenCodeSlash, mirror.PasteRefusedOpenCodeSlashText+" (muster could not read opencode's commands: "+err.Error()+")")
 	}
 	for _, c := range cmds {
 		if c.Name == name {
-			return ocRefusal(mirror.PasteRefusalOpenCodeSlash, mirror.PasteRefusedOpenCodeSlashText)
+			return name, args, true, nil
 		}
 	}
-	return nil
+	return "", "", false, nil
 }

@@ -26,9 +26,7 @@ import (
 //
 //   - LISTED ONLY on the mirror door (mirrorTools) and dispatched there by
 //     name (handleMirrorMCP), never in dispatchCallerTool, so no dispatched
-//     agent — the chief included — can name it;
-//   - refused to a mirrored opencode session (not in openCodeMirrorTools), as
-//     every owner-authority tool is.
+//     agent — the chief included — can name it.
 // ---------------------------------------------------------------------------
 
 const agentsListTool = "agents_list"

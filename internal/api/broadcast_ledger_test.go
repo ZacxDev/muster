@@ -47,6 +47,10 @@ func TestEveryBroadcastCallSiteIsClassified(t *testing.T) {
 		// (countSessionTurn): the agent's owner, whose open chats draw it.
 		"(*Server).countSessionTurn → broadcastTo(a.OwnerID)",
 		"(*Server).countSessionTurn → broadcastTo(a.OwnerID)", // its start and its end
+		// A turn of a person's chat with an officer started or ended
+		// (officer_operator_chat.go): to that PERSON (the turn's uid, whose chat
+		// it is — a team officer's chat included), whose open Chat tabs re-read.
+		"(*Server).officerChatTurnMoved → broadcastTo(uid)",
 		// The machine message door stored its turn's reply (machine_agents.go):
 		// chat.reply to the agent's owner, whose open chats refetch on it — the
 		// door's principal is a machine token's, not the chats' viewer.
@@ -72,8 +76,17 @@ func TestEveryBroadcastCallSiteIsClassified(t *testing.T) {
 		// named explicitly because the sweep's context carries no principal.
 		"(*Server).ReleaseEndedClaims → broadcastTo(c.OwnerID)",
 		"(*Server).broadcastTaskLink → broadcast(ctx)",
-		"(*Server).decideConnectorGrant → broadcast(ctx)",
+		"(*Server).decideConnectorGrantTTL → broadcast(ctx)",
 		"(*Server).dismissTask → broadcast(ctx)",
+		// Files added to a task (task_attach.go): ctx is the writer's — the
+		// "Add file" route's signed-in operator or task_attach's agent or
+		// session — whose principal just wrote the files under RLS.
+		"(*Server).addTaskFiles → broadcast(ctx)",
+		// A session renamed (session_rename.go): ctx is the rename's — the
+		// signed-in person on the rename routes, or the chief's owner on
+		// session_rename — whose principal read the session it renamed.
+		"(*Server).renameAgent → broadcast(ctx)",
+		"(*Server).renameMirror → broadcast(ctx)",
 		"(*Server).dispatchAgentTool → broadcast(ctx)",
 		"(*Server).dispatchAgentTool → broadcast(ctx)",
 		// The all-agents task tools (attention_tools.go): ctx is the calling
@@ -195,6 +208,9 @@ func TestEveryBroadcastCallSiteIsClassified(t *testing.T) {
 		// decideConnectorGrant's approval is.
 		"(*Server).handleTeamStandingRevoke → broadcast(tctx)",
 		"(*Server).handleNoteEdit → broadcast(r.Context())",
+		// Start agent on a task's page (task_start_agent.go): the owner's own
+		// session request, its own task.
+		"(*Server).handleTaskStartAgent → broadcast(ctx)",
 		"(*Server).handleNoteTagAdd → broadcast(r.Context())",
 		"(*Server).handleNoteTagRemove → broadcast(r.Context())",
 		"(*Server).handleTaskMerge → broadcast(r.Context())",
@@ -219,11 +235,43 @@ func TestEveryBroadcastCallSiteIsClassified(t *testing.T) {
 		// auto-start ledger named for the ask's owner, checked ag.OwnerID ==
 		// a.Owner on the ask's own task, so it is theirs.
 		"(*Server).autostartStopForAnswer → agentChangedFor(ag.OwnerID)",
+		// A row's Stop on the chief's slots card (chief_slots_card.go): ag is
+		// the agent row read as the reader, listed on their own card.
+		"(*Server).handleChiefSlotsStop → agentChangedFor(ag.OwnerID)",
+		// An agent put to sleep, woken, or given up on (agent_sleep.go,
+		// agent_wake.go): a is the agent row the sweep read, or the one the
+		// sender was shown; the event goes to its owner.
+		"(*Server).fallAsleep → agentChangedFor(a.OwnerID)",
+		"(*Server).finishInterruptedSleep → agentChangedFor(a.OwnerID)",
+		"(*Server).wantWake → agentChangedFor(a.OwnerID)",
+		// A waiting start taken back (agent_start_queue.go): the chief that asked
+		// for it, whose page listed it; the row's owner was the caller's.
+		"(*Server).handleWaitingStartCancel → agentChangedFor(chief.OwnerID)",
+		"(*Server).withdrawOwnStart → agentChangedFor(chief.OwnerID)",
+		"(*Server).wakeStep → agentChangedFor(a.OwnerID)",
+		"(*Server).startWake → agentChangedFor(a.OwnerID)",
+		"(*Server).sleepAgain → agentChangedFor(a.OwnerID)",
+		"(*Server).giveUpWake → agentChangedFor(a.OwnerID)",
+		// A message kept for a sleeping agent: its chat has a new row.
+		"(*Server).holdForWake → broadcastTo(a.OwnerID)",
+		"(*Server).handleAgentWS → broadcast(ctx)",
 		// The Account page's chief switch (chief_toggle.go): owner is the
 		// request's own principal, whose switch and chief it is.
 		"(*Server).handleAccountChief → agentChangedFor(owner)",
 		// …and once more on the Off whose Stop failed, before it says so.
 		"(*Server).handleAccountChief → agentChangedFor(owner)",
+		// The chief on a host (chief_host.go): the Runs on form's owner is the
+		// request's own principal (a team is refused); a spawn reply's owner
+		// is the CONNECTION's owner, whose own record the reply matched.
+		"(*Server).handleAccountChiefHost → agentChangedFor(owner)",
+		"(*Server).applyChiefSpawnReply → agentChangedFor(owner)",
+		// The chief's move from its container to a machine (chief_host_move.go,
+		// three components PR 5c): owner is the Runs on form's own principal,
+		// whose row was swapped.
+		"(*Server).moveChiefToHost → agentChangedFor(owner)",
+		// The host chief's restart (chief_host_turns.go, PR 5b): owner is the
+		// record's own (read as that owner), whose row a is.
+		"(*Server).restartHostChief → agentChangedFor(owner)",
 		// agent-named nudges: the owner is read from the agent row by name.
 		"(*Server).BroadcastAgentChanged → agentChangedFor(s.agentOwner(agentName))",
 		// the mirror plugin's host nudge: the hub names the host's owner.

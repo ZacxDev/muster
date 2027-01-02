@@ -38,7 +38,7 @@ var agentToolDefFuncs = map[string]func() []agents.ToolDef{
 	"connectorToolDefs":        connectorToolDefs,
 	"endSessionToolDef":        func() []agents.ToolDef { return []agents.ToolDef{endSessionToolDef()} },
 	"fleetReportToolDef":       func() []agents.ToolDef { return []agents.ToolDef{fleetReportToolDef()} },
-	"fleetWriteToolDefs":       fleetWriteToolDefs,
+	"fleetFindToolDef":         func() []agents.ToolDef { return []agents.ToolDef{fleetFindToolDef()} },
 	"flowToolDefs":             flowToolDefs,
 	"focusToolDefs":            func() []agents.ToolDef { return append(focusToolDefs(true), focusToolDefs(false)...) },
 	"gatedTaskToolDef":         func() []agents.ToolDef { return []agents.ToolDef{gatedTaskToolDef()} },
@@ -51,18 +51,26 @@ var agentToolDefFuncs = map[string]func() []agents.ToolDef{
 	},
 	"replyDraftToolDef":     func() []agents.ToolDef { return []agents.ToolDef{replyDraftToolDef()} },
 	"reposListToolDef":      func() []agents.ToolDef { return []agents.ToolDef{reposListToolDef()} },
+	"chiefSlotsToolDef":     func() []agents.ToolDef { return []agents.ToolDef{chiefSlotsToolDef()} },
 	"routeManyToolDef":      func() []agents.ToolDef { return []agents.ToolDef{routeManyToolDef()} },
+	"callInviteToolDef":     func() []agents.ToolDef { return []agents.ToolDef{callInviteToolDef()} },
 	"routeToolDef":          func() []agents.ToolDef { return []agents.ToolDef{routeToolDef()} },
 	"routeToolDefInProcess": func() []agents.ToolDef { return []agents.ToolDef{routeToolDefInProcess()} },
 	"routingRuleProposeToolDef": func() []agents.ToolDef {
 		return []agents.ToolDef{routingRuleProposeToolDef()}
 	},
-	"sessionContextToolDef":    func() []agents.ToolDef { return []agents.ToolDef{sessionContextToolDef()} },
-	"userMessagesToolDef":      func() []agents.ToolDef { return []agents.ToolDef{userMessagesToolDef()} },
-	"sessionsOverviewToolDef":  func() []agents.ToolDef { return []agents.ToolDef{sessionsOverviewToolDef()} },
-	"successionProposeToolDef": func() []agents.ToolDef { return []agents.ToolDef{successionProposeToolDef()} },
+	"sessionContextToolDef":     func() []agents.ToolDef { return []agents.ToolDef{sessionContextToolDef()} },
+	"sessionArcToolDef":         func() []agents.ToolDef { return []agents.ToolDef{sessionArcToolDef()} },
+	"sessionCairnSearchToolDef": func() []agents.ToolDef { return []agents.ToolDef{sessionCairnSearchToolDef()} },
+	"sessionRenameToolDef":      func() []agents.ToolDef { return []agents.ToolDef{sessionRenameToolDef()} },
+	"userMessagesToolDef":       func() []agents.ToolDef { return []agents.ToolDef{userMessagesToolDef()} },
+	"sessionsOverviewToolDef":   func() []agents.ToolDef { return []agents.ToolDef{sessionsOverviewToolDef()} },
+	"successionProposeToolDef":  func() []agents.ToolDef { return []agents.ToolDef{successionProposeToolDef()} },
 	"taskRoutingToolDefs": func() []agents.ToolDef {
 		return append(taskRoutingToolDefs(true), taskRoutingToolDefs(false)...)
+	},
+	"taskAttachToolDef": func() []agents.ToolDef {
+		return []agents.ToolDef{taskAttachToolDef(true), taskAttachToolDef(false)}
 	},
 	"taskToolDefs": taskToolDefs,
 }

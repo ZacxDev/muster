@@ -55,7 +55,14 @@ type LLM struct {
 	// its next request is refused until it holds a different item. It does
 	// not apply while the instance holds no item: DailyBudgetUSD bounds that.
 	MaxTokensPerItem int64 `json:"max_tokens_per_item"`
-	key              string
+	// MaxUSDPerItem caps the USD the pool may spend on ONE item, summed over
+	// every hold of it the proxy has seen (a re-claim gets no fresh
+	// allowance): once reached, a request on that held item is refused
+	// (refused_item_usd_cap). 0 (left out) is no cap. Like MaxTokensPerItem it
+	// binds a held item only, and it is in the proxy's memory: a restart
+	// forgets what an item spent before it.
+	MaxUSDPerItem float64 `json:"max_usd_per_item,omitempty"`
+	key           string
 }
 
 // Key returns the provider key. Its only caller is the proxy, on the way to
@@ -72,7 +79,11 @@ func (l LLM) WithKey(key string) *LLM { l.key = key; return &l }
 
 // String describes l without its key.
 func (l LLM) String() string {
-	return fmt.Sprintf("llm budget $%.2f/day, %d tokens/item", l.DailyBudgetUSD, l.MaxTokensPerItem)
+	s := fmt.Sprintf("llm budget $%.2f/day, %d tokens/item", l.DailyBudgetUSD, l.MaxTokensPerItem)
+	if l.MaxUSDPerItem > 0 {
+		s += fmt.Sprintf(", $%.2f/item", l.MaxUSDPerItem)
+	}
+	return s
 }
 
 // GoString is String, so %#v cannot print the key either.
@@ -138,6 +149,7 @@ var llmModelRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}/[a-z0-9][a-z0-9.
 type declaredLLM struct {
 	DailyBudgetUSD   *float64 `json:"daily_budget_usd"`
 	MaxTokensPerItem int64    `json:"max_tokens_per_item"`
+	MaxUSDPerItem    float64  `json:"max_usd_per_item"`
 }
 
 // parseLLM reads officer o's top-level `llm` block (the ROUTINE pool's)
@@ -165,7 +177,8 @@ func parseJudgementLLM(o Officer, raw json.RawMessage, getenv func(string) strin
 
 // parseLLMBlock is THE parser of an `llm` block, wherever it is declared
 // (where names it in every refusal): strict keys, a required budget in
-// (0, MaxLLMDailyBudgetUSD], the per-item cap's bounds, and the officer's own
+// (0, MaxLLMDailyBudgetUSD], the per-item caps' bounds (max_usd_per_item, when
+// set, in (0, MaxLLMDailyBudgetUSD]), and the officer's own
 // key, MUSTER_OFFICER_OPENROUTER_KEY_<NAME> — one key per officer, whichever
 // pool spends it.
 func parseLLMBlock(id, where, modelNote string, raw json.RawMessage, getenv func(string) string) (*LLM, error) {
@@ -173,7 +186,7 @@ func parseLLMBlock(id, where, modelNote string, raw json.RawMessage, getenv func
 	dec.DisallowUnknownFields()
 	var d declaredLLM
 	if err := dec.Decode(&d); err != nil {
-		return nil, fmt.Errorf("%s must be {\"daily_budget_usd\", \"max_tokens_per_item\"} %s: %v", where, modelNote, err)
+		return nil, fmt.Errorf("%s must be {\"daily_budget_usd\", \"max_tokens_per_item\"?, \"max_usd_per_item\"?} %s: %v", where, modelNote, err)
 	}
 	l := &LLM{MaxTokensPerItem: d.MaxTokensPerItem}
 	if d.DailyBudgetUSD == nil {
@@ -190,6 +203,10 @@ func parseLLMBlock(id, where, modelNote string, raw json.RawMessage, getenv func
 	if l.MaxTokensPerItem < MinLLMMaxTokensPerItem || l.MaxTokensPerItem > MaxLLMMaxTokensPerItem {
 		return nil, fmt.Errorf("%s.max_tokens_per_item %d is not %d..%d", where, d.MaxTokensPerItem, MinLLMMaxTokensPerItem, MaxLLMMaxTokensPerItem)
 	}
+	if u := d.MaxUSDPerItem; math.IsNaN(u) || u < 0 || u > MaxLLMDailyBudgetUSD {
+		return nil, fmt.Errorf("%s.max_usd_per_item %v is not in (0, %v] (leave it out for no cap)", where, u, MaxLLMDailyBudgetUSD)
+	}
+	l.MaxUSDPerItem = d.MaxUSDPerItem
 	k := strings.TrimSpace(getenv(LLMKeyEnvPrefix + TokenEnvSuffix(id)))
 	if k == "" {
 		return nil, fmt.Errorf("%s: %s%s is not set: an officer with llm needs its own OpenRouter key (give it a "+

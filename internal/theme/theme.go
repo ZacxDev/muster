@@ -22,7 +22,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -101,7 +100,7 @@ var Fixed = []struct{ Name, Value string }{
 	{"font-mono", `ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace`},
 	{"dur-fast", "120ms"},
 	{"dur-base", "200ms"},
-	{"dur-slow", "320ms"},
+	{"dur-slow", "200ms"},
 	{"ease-standard", "cubic-bezier(.2, 0, 0, 1)"},
 	{"ease-enter", "cubic-bezier(0, 0, 0, 1)"},
 	{"ease-exit", "cubic-bezier(.3, 0, 1, 1)"},
@@ -373,14 +372,4 @@ func CSS(t Tokens) string {
 func ETag(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])[:16]
-}
-
-// Names lists the preset names, sorted (for an error message).
-func Names() []string {
-	var out []string
-	for _, p := range Presets {
-		out = append(out, p.Name)
-	}
-	sort.Strings(out)
-	return out
 }

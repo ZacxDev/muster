@@ -53,7 +53,6 @@ The exact values for options 2 and 3 are in
 1. Remove `MUSTER_STT_TOKEN` (it is what turns dictation on) and the other
    `MUSTER_STT_*` lines from `.env`, and the profile from `COMPOSE_PROFILES`.
 2. `docker compose up -d --wait`. No microphone is drawn.
-3. Compose does not stop a service whose profile you took out (the same holds
-   for the chief: [features.md](../features.md#chief)): remove it with
+3. Compose does not stop a service whose profile you took out: remove it with
    `docker compose --profile <profile> rm -sf <service>` (the services are
    named in `deploy/docker-compose.yml`).

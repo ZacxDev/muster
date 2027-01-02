@@ -41,7 +41,7 @@ func orderedIDs(s, prefix string) []int64 {
 // doneSection is the Done tab's feed of page (its <ul>, up to the next tab's
 // panel).
 func doneSection(page string) string {
-	return pageBetween(page, "attention-answered", "asks-tabs-panel-drafts")
+	return pageBetween(page, "attention-answered", "asks-tabs-panel-archived")
 }
 
 // TestRejectingAStepUpCardsDraftLeavesItSettledInPlace is the operator's path:
@@ -64,14 +64,14 @@ func TestRejectingAStepUpCardsDraftLeavesItSettledInPlace(t *testing.T) {
 	}
 	const reason = "Too <b>salesy</b> & too long"
 	w := f.ownerForm(t, "/plugins/drafts/"+did+"/reject", url.Values{"return": {attentionPath}, "card": {cid}, "reason": {reason}}, sessionCookieFor(f.srv))
-	landing := "/attention?settled=" + cid + "#ask-" + cid
+	landing := "/asks?settled=" + cid + "#ask-" + cid
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != landing {
 		t.Fatalf("the reject: %d to %q, want 303 to %q (%s)", w.Code, w.Header().Get("Location"), landing, w.Body)
 	}
 	if r := f.row(t, f.draft.ID); r.status != "rejected" {
 		t.Fatalf("the draft after the reject: %+v", r)
 	}
-	page := f.page(t, "/attention?settled="+cid)
+	page := f.page(t, "/asks?settled="+cid)
 	settled := feedCard(page, f.card)
 	for _, want := range []string{
 		" data-asks-settled",
@@ -79,7 +79,7 @@ func TestRejectingAStepUpCardsDraftLeavesItSettledInPlace(t *testing.T) {
 		`data-asks-outcome-state data-attention-answer-text>Rejected in the web UI</p>`,
 		`data-asks-reason>Your reason: Too &lt;b&gt;salesy&lt;/b&gt; &amp; too long</p>`,
 		`<a href="` + html.EscapeString(ui.AgentSessionHref(f.chief.Name, 0)) + `" class="` + ui.AsksCardLinkClass + `" data-asks-view-session>View in session</a>`,
-		`<a href="/attention/asks/` + cid + `" class="` + ui.AsksCardLinkClass + `" data-asks-ask-link>Open ask</a>`,
+		`<a href="/asks/asks/` + cid + `" class="` + ui.AsksCardLinkClass + `" data-asks-ask-link>Open ask</a>`,
 	} {
 		if !strings.Contains(settled, want) {
 			t.Errorf("the settled card lacks %q:\n%s", want, settled)
@@ -92,7 +92,7 @@ func TestRejectingAStepUpCardsDraftLeavesItSettledInPlace(t *testing.T) {
 		t.Error("the settled card still offers the draft's decision")
 	}
 	// It is in the Open feed, before the feed's end, and not counted.
-	feedStart, doneStart := strings.Index(page, `id="attention-items"`), strings.Index(page, `id="attention-answered"`)
+	feedStart, doneStart := strings.Index(page, `id="attention-items"`), strings.Index(page, `id="asks-drafts-pending"`)
 	if at := strings.Index(page, `<li id="ask-`+cid+`"`); at < feedStart || at > doneStart {
 		t.Errorf("the settled card is not on the Open feed (at %d, feed %d..%d)", at, feedStart, doneStart)
 	}
@@ -105,7 +105,7 @@ func TestRejectingAStepUpCardsDraftLeavesItSettledInPlace(t *testing.T) {
 	if c := feedCard(plain, f.card); c != "" {
 		t.Fatalf("after a reload the card is still on the Open feed: %s", c)
 	}
-	done := doneSection(plain)
+	done := doneSection(f.page(t, asksHistoryPath))
 	if !slices.Contains(orderedIDs(done, "answered-"), f.card) || !strings.Contains(done, `Your reason: Too &lt;b&gt;salesy&lt;/b&gt; &amp; too long`) {
 		t.Errorf("the Done tab lacks the card or its reason:\n%s", done)
 	}
@@ -114,7 +114,7 @@ func TestRejectingAStepUpCardsDraftLeavesItSettledInPlace(t *testing.T) {
 // settledGet is path's Asks page as uid's browser draws it, in team world td.
 func settledGet(t *testing.T, td *teamDispatchWorld, uid, id int64) string {
 	t.Helper()
-	rec := td.w.do(td.w.h, http.MethodGet, "/attention?settled="+strconv.FormatInt(id, 10), "", cred{sessionUser: uid})
+	rec := td.w.do(td.w.h, http.MethodGet, "/asks?settled="+strconv.FormatInt(id, 10), "", cred{sessionUser: uid})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET ?settled=%d as %d: %d", id, uid, rec.Code)
 	}
@@ -174,7 +174,7 @@ func TestASettledLandingDrawsWhatTheReaderCanRead(t *testing.T) {
 		}
 	}
 	// The unreadable and the missing id draw the same Open feed: no probe.
-	feed := func(page string) string { return pageBetween(page, "attention-items", "attention-answered") }
+	feed := func(page string) string { return pageBetween(page, "attention-items", "asks-drafts-pending") }
 	if a, b := feed(settledGet(t, td, td.w.b.uid, personal)), feed(settledGet(t, td, td.w.b.uid, missing)); a != b {
 		t.Errorf("an unreadable id and a missing one draw different feeds")
 	}
@@ -197,8 +197,8 @@ func TestATeamCardConfirmedByAMemberLandsSettled(t *testing.T) {
 		t.Fatal("fixture: no approval card")
 	}
 	id := strconv.FormatInt(ask, 10)
-	rec := td.w.do(td.w.h, http.MethodPost, "/attention/asks/"+id+"/answer", "option="+url.QueryEscape(approveLabel), cred{sessionUser: td.w.b.uid})
-	if want := "/attention?settled=" + id + "#ask-" + id; rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != want {
+	rec := td.w.do(td.w.h, http.MethodPost, "/asks/asks/"+id+"/answer", "option="+url.QueryEscape(approveLabel), cred{sessionUser: td.w.b.uid})
+	if want := "/asks?settled=" + id + "#ask-" + id; rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != want {
 		t.Fatalf("B's confirm: %d to %q, want 303 to %q (%.300s)", rec.Code, rec.Header().Get("Location"), want, rec.Body.String())
 	}
 	if a, err := td.w.srv.ext.Attention.Get(td.teamCtx, ask); err != nil || a.Status != attention.Answered {
@@ -275,7 +275,7 @@ func TestTheDoneTabListsEverythingClosedPagedFilteredAndAliased(t *testing.T) {
 	}
 	closeRow(theirs.ID, "cancelled", now.Add(-48*time.Hour-90*time.Second))
 
-	page := f.page(t, "/attention?tab=done")
+	page := f.page(t, "/asks/history?tab=done")
 	first := doneSection(page)
 	got1 := orderedIDs(first, "answered-")
 	if !slices.Equal(got1, mine[:25]) {
@@ -304,18 +304,18 @@ func TestTheDoneTabListsEverythingClosedPagedFilteredAndAliased(t *testing.T) {
 		}
 	}
 	// The chips: Confirmations alone, then Questions alone.
-	if got := orderedIDs(doneSection(f.page(t, "/attention?tab=done&type=confirmation")), "answered-"); !slices.Equal(got, confirms) {
+	if got := orderedIDs(doneSection(f.page(t, "/asks/history?tab=done&type=confirmation")), "answered-"); !slices.Equal(got, confirms) {
 		t.Errorf("Done under Confirmations: %v, want %v", got, confirms)
 	}
-	if got := orderedIDs(doneSection(f.page(t, "/attention?tab=done&type=question")), "answered-"); len(got) != 25 || slices.Contains(got, confirms[0]) || got[0] != mine[2] {
+	if got := orderedIDs(doneSection(f.page(t, "/asks/history?tab=done&type=question")), "answered-"); len(got) != 25 || slices.Contains(got, confirms[0]) || got[0] != mine[2] {
 		t.Errorf("Done under Questions: %v, want 25 starting at %d, no confirmation", got, mine[2])
 	}
 	// The old name opens Done; the old live part answers with its feed.
-	alias := f.page(t, "/attention?tab=answered")
+	alias := f.page(t, "/asks/history?tab=answered")
 	if !regexp.MustCompile(`id="asks-tabs-tab-done"[^>]*aria-selected="true"|aria-selected="true"[^>]*id="asks-tabs-tab-done"`).MatchString(alias) {
 		t.Errorf("?tab=answered does not open the Done tab")
 	}
-	if got := orderedIDs(f.page(t, "/attention/items?part=answered"), "answered-"); !slices.Equal(got, mine[:25]) {
+	if got := orderedIDs(f.page(t, "/asks/items?part=answered"), "answered-"); !slices.Equal(got, mine[:25]) {
 		t.Errorf("?part=answered: %v, want the Done feed's first page", got)
 	}
 	// EXACTLY ONE PAGE: no Show older.
@@ -324,7 +324,7 @@ func TestTheDoneTabListsEverythingClosedPagedFilteredAndAliased(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exact := doneSection(f.page(t, "/attention?tab=done"))
+	exact := doneSection(f.page(t, "/asks/history?tab=done"))
 	if got := orderedIDs(exact, "answered-"); len(got) != 25 || strings.Contains(exact, "data-asks-done-older") {
 		t.Errorf("exactly 25 closed: %d cards, Show older drawn %v", len(got), strings.Contains(exact, "data-asks-done-older"))
 	}
@@ -352,10 +352,12 @@ func TestTheRejectReasonIsAGrowingTextareaThatTakesDictation(t *testing.T) {
 	}
 	faces := func() map[string][2]string {
 		asks := f.page(t, attentionPath)
+		// ONE DRAFT, ONE CARD: the draft a session's request stands for is
+		// drawn in the request's place on the feed, never again in the
+		// feed's drafts list (feedDrafts).
 		return map[string][2]string{
-			"the Open feed's card": {feedCard(asks, f.card), cardBox},
-			"the Drafts tab":       {pageBetween(asks, "asks-tabs-panel-drafts", ""), tabBox},
-			"the card's page":      {f.page(t, askPagePath(f.card)), cardBox},
+			"the feed's card": {feedCard(asks, f.card), cardBox},
+			"the card's page": {f.page(t, askPagePath(f.card)), cardBox},
 		}
 	}
 	// Dictation off (no speech-to-text service): the box, no live mic.
@@ -388,8 +390,8 @@ func TestTheRejectReasonIsAGrowingTextareaThatTakesDictation(t *testing.T) {
 	if n := strings.Count(asks, `id="`+cardBox+`"`); n != 1 {
 		t.Errorf("the card's box id is on the page %d times", n)
 	}
-	if n := strings.Count(asks, `id="`+tabBox+`"`); n != 1 {
-		t.Errorf("the Drafts tab's box id is on the page %d times", n)
+	if n := strings.Count(asks, `id="`+tabBox+`"`); n != 0 {
+		t.Errorf("the draft's own box id is on the feed %d times: it is drawn twice", n)
 	}
 }
 
@@ -458,7 +460,7 @@ func TestAnUnconfirmedAnswerHeadsDonesFirstPage(t *testing.T) {
 			_, _ = f.pool.Exec(sys, `DELETE FROM attention_asks WHERE id = $1`, id)
 		}
 	})
-	first := doneSection(f.page(t, "/attention?tab=done"))
+	first := doneSection(f.page(t, "/asks/history?tab=done"))
 	got := orderedIDs(first, "answered-")
 	if len(got) == 0 || got[0] != failed {
 		t.Fatalf("Done page 1 starts %v, want the failed answer %d first", got, failed)

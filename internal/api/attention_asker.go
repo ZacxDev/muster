@@ -13,6 +13,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/mirror"
+	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -26,7 +27,7 @@ import (
 // forms. It took too much of the screen, and the questions are answered from
 // their notification's card or the Asks page anyway. Now the page's HEADER
 // carries a count badge (ui.AskerAsksBadge) of the asker's OPEN asks, and a
-// tap on it opens the Asks page filtered to them (/attention?from=<key>):
+// tap on it opens the Asks page filtered to them (/asks?from=<key>):
 // answered, dismissed and listed there, like every other ask.
 //
 // 🔴 WHOSE ASKS: an agent page counts the asks whose asker IS that agent
@@ -49,7 +50,7 @@ import (
 // IGNORED: the Asks page lists what it lists without one, and names nothing
 // the viewer cannot see.
 //
-// LIVE: the badge re-reads GET /attention/asker on the queue's SSE event
+// LIVE: the badge re-reads GET /asks/asker on the queue's SSE event
 // (EventAttentionChanged) — on the agent page through the shell's htmx SSE, on
 // the view (its own document, no htmx) through ui.AttentionLiveScript, the Asks
 // page's own script — so an ask answered anywhere, or a new one, moves the
@@ -170,18 +171,6 @@ func (k askerOf) from(it attentionItem, hosts func() []mirror.HostView) bool {
 	return ok && ref.Host == w.Host && ref.Session == w.Session && (w.Window == "" || ref.Window == w.Window)
 }
 
-// only is items without what is not k's (has).
-func (k askerOf) only(items []attentionItem, hosts []mirror.HostView) []attentionItem {
-	hs := func() []mirror.HostView { return hosts }
-	out := items[:0:0]
-	for _, it := range items {
-		if k.has(it, hs) {
-			out = append(out, it)
-		}
-	}
-	return out
-}
-
 // askerAsks is ctx's principal's open asks raised by r's asker, as the Asks
 // page builds them (attentionItemsWith: a question to the chief and a notice
 // are not asks waiting on the owner), and whether ANY open ask was raised by
@@ -248,7 +237,7 @@ func (s *Server) askerAsksBadge(ctx context.Context, r askerRef) (string, string
 	return ui.AskerAsksBadgeHTML(len(waitingOnReader(ctx, asks)), r.asksHref(), anyOpen), r.src()
 }
 
-// handleAttentionAsker is GET /attention/asker?from=<key>: the badge's
+// handleAttentionAsker is GET /asks/asker?from=<key>: the badge's
 // content, for its live refresh.
 func (s *Server) handleAttentionAsker(w http.ResponseWriter, r *http.Request) {
 	if s.ext.Attention == nil {
@@ -278,23 +267,12 @@ func (s *Server) asksFilter(ctx context.Context, q url.Values, hosts []mirror.Ho
 	return s.resolveAsker(ctx, ref, func() []mirror.HostView { return hosts })
 }
 
-// attentionReturn is where an answer or a dismissal given on a page that
-// draws the answer form outside the Asks page sends the browser back to: the
-// form's `return`, when it is one of those pages (an ask's own page, an
-// officer's page) on this origin (safeReturnTo — never an open redirect);
-// otherwise the queue.
-func attentionReturn(r *http.Request) string {
-	if v, ok := attentionReturnPage(r); ok {
-		return v
-	}
-	return attentionPath
-}
-
-// attentionReturnPage is the form's `return` when it is such a page
-// (attentionReturn's rule), and whether it is. 🔴 A session page (an agent's,
-// a window's rendered view) is not one any more: it draws no answer form (see
-// NO BLOCK ON THE SESSION PAGE above), so a `return` naming one lands on the
-// queue.
+// attentionReturnPage is the form's `return` when it is a page that draws the
+// answer form outside the Asks page (an ask's own page, an officer's page) on
+// this origin (safeReturnTo — never an open redirect), and whether it is.
+// 🔴 A session page (an agent's, a window's rendered view) is not one any
+// more: it draws no answer form (see NO BLOCK ON THE SESSION PAGE above), so a
+// `return` naming one lands on the queue.
 func attentionReturnPage(r *http.Request) (string, bool) {
 	v := r.PostFormValue("return")
 	if v == "" || safeReturnTo(v) != v {
@@ -316,6 +294,7 @@ var morningReturn = regexp.MustCompile(`^` + morningPathPrefix + `[0-9]{4}-[0-9]
 // attentionReturnPage names, that page again with a notice saying why;
 // given on the queue, the queue page with its problem, as before.
 func (s *Server) attentionFormFailed(w http.ResponseWriter, r *http.Request, err error, cur attention.Ask) {
+	stepup.Abandon(r.Context()) // a failed answer slides nothing, even as a redirect
 	if asksCardRequest(r) {
 		// An Asks page card's htmx post: its status and a small fragment.
 		asksCardFailed(w, err, cur)

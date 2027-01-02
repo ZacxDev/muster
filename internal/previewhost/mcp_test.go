@@ -29,28 +29,37 @@ func testCaller(r *http.Request, _ string) (string, error) {
 	return "", errors.New("pane is in no window this host mirrors")
 }
 
-// TestTheCallsOpenCodeSessionReachesTheCaller: a tools/call's
-// params._meta["ai.opencode/sessionID"] — opencode's one per-session signal —
-// is handed to Caller as is, for each tool; a call without one, or with one
-// that is not a string, hands "". The window Caller answers is the one the
+// TestTheCallsOwnSessionReachesTheCaller: the session a marked runtime's
+// tools/call names — opencode's params._meta["ai.opencode/sessionID"], Codex's
+// params._meta.threadId — is handed to Caller as is, for each tool; a call
+// without one, or with one that is not a string, or unmarked, hands "". The window Caller answers is the one the
 // tool uses (preview_list of a session-resolved window answers, an unknown
 // one is no_window).
-func TestTheCallsOpenCodeSessionReachesTheCaller(t *testing.T) {
+func TestTheCallsOwnSessionReachesTheCaller(t *testing.T) {
 	var got []string
 	s := &MCPServer{Host: NewHost(HostConfig{Logger: log.New(io.Discard, "", 0)}), Caller: func(r *http.Request, sid string) (string, error) {
 		got = append(got, sid)
 		if sid == "ses_root" {
 			return "@4", nil
 		}
-		return "", errors.New("opencode session is in no window this host mirrors")
+		return "", errors.New("the session is in no window this host mirrors")
 	}}
+	client := "opencode"
 	call := func(name string, args any, meta any) toolOut {
 		params := map[string]any{"name": name, "arguments": args}
 		if meta != nil {
 			params["_meta"] = meta
 		}
 		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
-		return rpc(t, s, "", string(b)).tool(t)
+		r := httptest.NewRequest(http.MethodPost, "/preview-mcp", strings.NewReader(string(b)))
+		r.Header.Set("X-Muster-Client", client)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		var out rpcReply
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatalf("not JSON: %s", w.Body)
+		}
+		return out.tool(t)
 	}
 	meta := map[string]any{"ai.opencode/sessionID": "ses_root", "progressToken": 3}
 	if o := call(ToolList, map[string]any{}, meta); o.IsError {
@@ -79,6 +88,16 @@ func TestTheCallsOpenCodeSessionReachesTheCaller(t *testing.T) {
 	}
 	if slices.Contains(got[3:], "ses_root") || !slices.Contains(got[3:], "ses_other") {
 		t.Fatalf("the refused calls handed %q", got[3:])
+	}
+	for _, c := range []struct {
+		client string
+		meta   map[string]any
+		ok     bool
+	}{{"codex", map[string]any{"threadId": "ses_root"}, true}, {"codex", meta, false}, {"", meta, false}} {
+		client = c.client
+		if o := call(ToolList, map[string]any{}, c.meta); o.IsError == c.ok {
+			t.Errorf("client %q, _meta %v: %v", c.client, c.meta, o.Body)
+		}
 	}
 }
 

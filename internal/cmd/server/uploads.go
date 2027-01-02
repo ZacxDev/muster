@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ZacxDev/muster/internal/api"
+	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/uploads"
 )
 
@@ -141,6 +142,62 @@ func probePagesStore(ctx context.Context, pagesOn bool, svc *uploads.Service) er
 		return fmt.Errorf("shareable pages (%s=1) keep their files under %s in the uploads bucket, and the access key could not "+
 			"write and delete there (%v): grant s3:PutObject and s3:DeleteObject on arn:aws:s3:::<bucket>/%s* (docs/pages.md#files), "+
 			"or unset %s", envPages, uploads.PagePrefix, err, uploads.PagePrefix, envPages)
+	}
+	return nil
+}
+
+// checkContentMediaStore is, with plugins (content sets) and attachments both
+// on, the boot's check of where an approved content set's media are kept
+// (uploads.ContentMediaPrefix), synchronously.
+//
+//   - 🔴 the ONE refusal: a lifecycle rule, READ from the bucket, that would
+//     EXPIRE objects under that prefix (a rule with no prefix counts). That is
+//     a known, standing hazard: the uploads/ rule (8 days) is exactly what
+//     deleted every medium of a set bound longer ago than that before its
+//     posts, when they were kept under uploads/. A set is scheduled up to 180
+//     days ahead, and muster deletes those media itself
+//     (api.RunContentMediaSweep).
+//   - EVERYTHING ELSE IS A WARNING, NEVER A REFUSAL: a lifecycle that cannot
+//     be read, a bucket that does not answer, a key that cannot write or
+//     delete under the prefix. Content sets are on whenever plugins are, and
+//     the uploads contract is that a store problem turns a FEATURE off, never
+//     the server (parseUploads): an unreachable store at boot must not take
+//     the task board down. A bind then fails on its own (the object store
+//     refuses the write, answered as a 502 naming the prefix).
+//
+// Unlike probePagesStore, which refuses the boot on a failed probe — but only
+// with MUSTER_PAGES=1, an explicit opt-in to pages.
+func checkContentMediaStore(ctx context.Context, contentOn bool, svc *uploads.Service, logger *log.Logger) error {
+	if !contentOn || svc == nil {
+		return nil
+	}
+	lctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	c, err := svc.Objects.Lifecycle(lctx)
+	cancel()
+	switch {
+	case err != nil:
+		logger.Printf("uploads: WARNING — the bucket's lifecycle could not be read at boot (%v), so whether a rule "+
+			"expires content-set media under %s is UNKNOWN. No rule may: those media wait up to %d days for their "+
+			"post (docs/uploads.md#content-set-media)", err, uploads.ContentMediaPrefix, plugins.MaxContentSetDays)
+		if !errors.Is(err, uploads.ErrLifecycleUnreadable) {
+			// the store did not answer: a probe now would only wait for the same
+			return nil
+		}
+	case c.ContentExpire > 0:
+		return fmt.Errorf("%d lifecycle rule(s) of the uploads bucket expire objects under %s (a rule with no prefix "+
+			"counts): approved content sets (%s=1) keep their media there until muster deletes them, up to %d days "+
+			"after they are bound, and such a rule deletes them before their posts go out. Narrow the rule to "+
+			"uploads/ (docs/uploads.md#content-set-media), or unset %s",
+			c.ContentExpire, uploads.ContentMediaPrefix, envPlugins, plugins.MaxContentSetDays, envPlugins)
+	}
+	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := svc.ProbeContentMedia(pctx); err != nil {
+		logger.Printf("uploads: WARNING — approved content sets (%s=1) keep their media under %s in the uploads bucket, "+
+			"and the access key could not write and delete there at boot (%v): binding a content entry's media will "+
+			"fail until it can. Grant s3:GetObject, s3:PutObject, s3:DeleteObject and s3:AbortMultipartUpload on "+
+			"arn:aws:s3:::<bucket>/%s* (docs/uploads.md#configuration)",
+			envPlugins, uploads.ContentMediaPrefix, err, uploads.ContentMediaPrefix)
 	}
 	return nil
 }

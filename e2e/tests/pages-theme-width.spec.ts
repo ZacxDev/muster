@@ -12,7 +12,7 @@ import { dsn, pagesThemeWidthConnectPort, pagesThemeWidthPort, repoRoot, version
 // A page with a markdown block and an html block styled only with the
 // content's tokens (e2e/pagesfix themed) is opened as a link's viewer, first
 // on the default theme (the control: its button paints muster's brass), then
-// after the admin saves a theme of their own on Account → Theme: the link's
+// after the admin saves a theme of their own on Account → Server appearance → Theme: the link's
 // view AND the owner's own view then draw the instance's palette — the
 // content's ground is the theme's --bg (never white), the html card's
 // var(--s1) its surface, the button's var(--accent) the admin's accent — and
@@ -61,10 +61,10 @@ async function themeColour(page: Page, name: string): Promise<string> {
 }
 
 async function saveTheme(page: Page, preset: string, accent: string) {
-  await page.goto(origin + '/account#theme');
+  await page.goto(origin + '/account/appearance#theme');
   await page.selectOption('#theme-preset', preset);
   await page.fill('#theme-accent', accent);
-  await Promise.all([page.waitForURL(origin + '/account?theme=saved#theme'), page.click('#theme-save')]);
+  await Promise.all([page.waitForURL(origin + '/account/appearance?theme=saved#theme'), page.click('#theme-save')]);
 }
 
 // The content box against the frame: .mp's width and the frame document's

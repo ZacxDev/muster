@@ -18,9 +18,16 @@ mirror being a shell on its host are under [Deployment](#deployment) and
   A Claude Code permission prompt that does appear is answered in the Terminal
   view: the chat view refuses to type into a waiting prompt, and there is no
   one-tap approve ([sending-and-step-up.md](sending-and-step-up.md)).
-- **Codex and Gemini CLI get no waiting push** and no ask tool: they are
-  terminal views. The message box sends to opencode only on an opted-in host
-  ([mirroring.md](mirroring.md#sending-to-opencode)).
+- **A Codex session's approvals and questions are answered in the terminal.** It
+  has a Rendered view, a waiting push and a place in Asks, and can ask you through
+  [muster's tools](mirroring.md#codex-and-musters-tools)
+  ([mirroring.md](mirroring.md#codex-windows)). **Gemini CLI is a terminal view
+  only**, with no waiting push.
+- **The message box sends to opencode and to Codex only on an opted-in host**
+  ([opencode](mirroring.md#sending-to-opencode),
+  [Codex](mirroring.md#sending-to-codex)). A message to Codex is on a command line
+  other users of that machine can read for under a second; one that Codex did not
+  confirm may still run, and sending it again can run it twice.
 - **It needs Docker on one machine and tmux on every machine**, and Tailscale
   for your phone and other machines; what each machine needs is checked by
   [INSTALL.md, "Preflight (every machine)"](../INSTALL.md#step-0-preflight-every-machine). muster sees
@@ -40,10 +47,13 @@ mirror being a shell on its host are under [Deployment](#deployment) and
   memory: the mirror tunnel, the approval-relay ledger, and the send-nonce table.
   A second replica would split all three. The kickoff, status and memo loops use
   per-row claims and are safe either way.
-- **No Kubernetes manifests ship here.** That includes the RBAC muster's
-  ServiceAccount needs for the `kubernetes` driver. Without it, every dispatch
-  fails with a 403 from the API server, which looks like a driver bug rather than
-  a missing Role.
+- **Kubernetes manifests ship only as the Helm chart**
+  ([kubernetes.md](kubernetes.md)). With agents on, it also creates the RBAC
+  muster's ServiceAccount needs for the `kubernetes` driver. If you deploy
+  without the chart, or set `agents.rbac.create: false`, you must create that
+  RBAC yourself ([provisioner.md](provisioner.md#kubernetes-rbac)): without it,
+  every dispatch fails with a 403 from the API server, which looks like a driver
+  bug rather than a missing Role.
 
 ## Pages
 
@@ -52,9 +62,10 @@ mirror being a shell on its host are under [Deployment](#deployment) and
   API, with no opt-out) keeps its newest **1000**, dropping its oldest
   unreferenced version instead of filling. Each version is at most 512 KiB of
   blocks, so a normal page's versions are at worst 100 × 512 KiB (50 MiB) and
-  a rolling page's 1000 × 512 KiB (500 MiB); an owner has at most 200 pages,
-  so 200 times the larger of those in all, apart from files and assets
-  ([pages.md](pages.md#limits)). A real version is a few KiB.
+  a rolling page's 1000 × 512 KiB (500 MiB), apart from files and
+  assets ([pages.md](pages.md#limits)). A real version is a few KiB.
+- **An owner may have any number of pages.** The Pages screen and `page_list`
+  show the newest 500 and say so; an older page is found by its number.
 - **A page's screens show its newest 50 versions** (and its current one,
   always) and fold the rest under
   *Show N older versions*, which opens in place; `page_get` lists the newest
@@ -185,7 +196,13 @@ mirror being a shell on its host are under [Deployment](#deployment) and
   Terminal view has none in this release. Its page wires no scroll gesture and
   sends no scroll requests.
 - **Per host:** 512 windows, 8 terminals, 8 rendered views. **Per server:** 64
-  hosts.
+  hosts. muster's own transcript reads use the rendered views' slots, at most
+  6 of the 8: 4 sessions watched for an answer to a question (more take turns
+  of 30 seconds) and 2 reads of waiting windows after a restart. So at least
+  2 stay free, and 4 when no such read is running
+  ([mirroring.md](mirroring.md#answering-claudes-questions)). Other short reads
+  (the question log, the chief's nudges and tools) share the free slots for up
+  to 30 seconds each, so a view can still be refused while they hold them.
 - **Messages to an existing agent are not step-up gated** (by operator
   decision), and neither is an agent's Stop. **Starting an agent is**: its
   page's Start, and a start the chief makes on a turn you typed (with a stale
@@ -203,11 +220,15 @@ mirror being a shell on its host are under [Deployment](#deployment) and
   decision.** The step-up window is a browser session's; these doors hold no
   session, and each is its own credential with its own rule:
   - a mirrored Claude Code session's `attention_answer`,
-    `connector_request_decide` and the dispatch tools (`dispatch_request`,
-    `dispatch_approve`): the host's mirror token decides as you
+    `connector_request_decide`, the dispatch tools (`dispatch_request`,
+    `dispatch_approve`) and `session_route` (which no machine cards, by
+    operator decision): the host's mirror token decides as you
     ([auth.md](auth.md#machine-credentials), the accepted risk there). On a
     host that starts agents for the chief they file a confirmation card for
-    your paired phone instead;
+    your paired phone instead. An opencode or Codex session's always does. That rule
+    stops a steered session's tool calls, not a program that runs commands as you: one
+    can read the machine's mirror token, or type into a Claude Code window
+    ([what still gets around it](attention.md#what-needs-your-tap));
   - a paired phone's signed action (its step-up key is the proof);
   - a personal access key (`mst_`) or the hook token answering an ask over the
     machine API. A key minted now needs a fresh sign-in; one that already

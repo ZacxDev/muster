@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/mirror"
+	"github.com/ZacxDev/muster/internal/redact"
 )
 
 // THE COMPOSER MENU'S CATALOG, read on this host (the wire half is
@@ -419,7 +420,7 @@ func parseHead(b []byte, firstLine bool) entryHead {
 	// What is cached and sent is the cleaned, bounded text — never the raw
 	// (up to maxCatalogHead) block a description can be.
 	h.name = mirror.CleanText(h.name, mirror.MaxCatalogName)
-	h.description = mirror.CleanText(h.description, mirror.MaxCatalogDescription)
+	h.description = mirror.CleanText(redact.Secrets(h.description), mirror.MaxCatalogDescription)
 	return h
 }
 
@@ -605,6 +606,10 @@ func (h *hostSide) catalog(m mirror.Msg) {
 	}
 	if err := h.allowed(m); err != nil {
 		reply(nil, err)
+		return
+	}
+	if c, ours, err := h.runtimeCatalog(m); ours {
+		reply(c, err)
 		return
 	}
 	cwd := ""

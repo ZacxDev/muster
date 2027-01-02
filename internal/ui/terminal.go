@@ -81,16 +81,23 @@ type AgentTerminalView struct {
 	// Unavailable, when set, is why this deployment cannot attach a terminal;
 	// the page says so instead of opening a socket that would be refused.
 	Unavailable string
-	// BackHref is where the back arrow goes ("" = the agent's own page). A
-	// mirrored session has no agent page — its terminal is its page — so it goes
-	// back to the list.
+	// BackHref is where the back arrow goes ("" = the agent's own page): the
+	// link's own href, so it works with no script, in a new tab, framed. A
+	// mirrored window's is its Rendered view (MirrorTerminalBack), or home
+	// leaving the window when it has none.
 	BackHref string
+	// BackLabel is the back arrow's accessible name ("" = "Back to the agent").
+	BackLabel string
+	// BackHistory upgrades a plain click on the back arrow to history.back()
+	// when the entry before this page is one of this origin's (termBackScript):
+	// back to where the reader was. Anywhere else BackHref is followed.
+	BackHistory bool
 	// Badge is a short label beside the title ("On <host>", MirrorBadgeText); "" = none.
 	Badge string
 	// BadgeHost and BadgeHostIcon are the mirrored host the badge names and its
 	// icon key (HostIconFor): the badge leads with the icon its cards draw.
 	BadgeHost, BadgeHostIcon string
-	// RawName, when set, is the title's tooltip (mirrorSessionTitle): a
+	// RawName, when set, is the title's tooltip (mirrorEntryTitle): a
 	// mirrored session titled by its host's label ("mango:1") keeps its real
 	// tmux session name findable (no longer drawn beside it: the header's room
 	// is the tags'). "" = the title alone.
@@ -118,7 +125,7 @@ type AgentTerminalView struct {
 	// ReadOnlyOnly turns the keys off: the far side cannot be typed into (a
 	// mirrored host that did not advertise -interactive). The server refuses an
 	// interactive attach regardless; this keeps the page from asking for one,
-	// and its keys are drawn disabled.
+	// and the quick-key bar is not drawn at all.
 	ReadOnlyOnly bool
 	// InteractiveNote, when set, is the tooltip of the status line and of the
 	// key bar: what typing into this terminal really reaches.
@@ -281,8 +288,8 @@ const AgentSendFromTerminal = "terminal"
 //     sign-in is fresh; otherwise it attaches without and the first key
 //     pressed asks "Confirm it's you" (passkey or password). The server
 //     refuses an interactive attach on a stale sign-in whatever the page does;
-//   - a host that did not advertise -interactive takes no keys: they are drawn
-//     disabled (ReadOnlyOnly), and the hub refuses an interactive attach to it.
+//   - a host that did not advertise -interactive takes no keys: the key bar is
+//     not drawn (ReadOnlyOnly), and the hub refuses an interactive attach to it.
 //
 // A terminal hidden behind the other view (view_swap.go) keeps its attach as
 // it is — its frame is inert there, so nothing can type into it — rather than
@@ -308,9 +315,12 @@ const AgentSendFromTerminal = "terminal"
 // size and says so in-band; the page renders that size inside #term-scroll,
 // which scrolls both ways and can be pinch-zoomed, and offers "Fit width".
 func AgentTerminalPage(v AgentTerminalView) g.Node {
-	back := v.BackHref
+	back, backLabel := v.BackHref, v.BackLabel
 	if back == "" {
 		back = AgentSessionHref(v.Name, 0)
+	}
+	if backLabel == "" {
+		backLabel = "Back to the agent"
 	}
 	return Doctype(
 		HTML(Class("dark"), Lang("en"),
@@ -348,10 +358,12 @@ func AgentTerminalPage(v AgentTerminalView) g.Node {
 					A(
 						ID("term-back"),
 						Href(back),
-						g.Attr("aria-label", "Back to the agent"),
+						g.Attr("aria-label", backLabel),
+						g.If(v.BackHistory, g.Attr(termBackHistoryAttr, "")),
 						Class("press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-fg2 transition hover:bg-s2"),
 						g.Raw(`<svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>`),
 					),
+					g.If(v.BackHistory, termBackScript()),
 					Div(
 						// relative: a restore's Updating… chip (restore.go) sits at
 						// the right of the status line, taking none of its width.
@@ -408,6 +420,8 @@ func AgentTerminalPage(v AgentTerminalView) g.Node {
 						g.Text("Reconnect"),
 					),
 				),
+				// The skip link's target (skip_link.go).
+				mainTargetBefore(),
 				Main(
 					Class("relative min-h-0 flex-1 overflow-hidden bg-black"),
 					// #term-scroll is the viewport onto the terminal: the size the
@@ -449,7 +463,11 @@ func AgentTerminalPage(v AgentTerminalView) g.Node {
 						g.Text(ScrollGaveUpNote),
 					)),
 				),
-				quickKeyBar(v.Composer == nil && v.Switcher == nil, displayOr(v.InteractiveNote, liveKeysTitle)),
+				// 🔴 NO KEY BAR WHERE NO KEY CAN BE SENT (ReadOnlyOnly): ↑ ↓ ⏎
+				// drawn disabled over a "View only" box read as keys that were
+				// broken, not keys that do not apply. The status line says typing
+				// is off; the composer's note says why.
+				g.If(!v.ReadOnlyOnly, quickKeyBar(v.Composer == nil && v.Switcher == nil, displayOr(v.InteractiveNote, liveKeysTitle))),
 				// 🔴 NO SCRIPT TAG BEFORE THE COMPOSER. The key bar sits above
 				// the composer in a column whose terminal takes the rest, so
 				// the composer's arrival moves the bar up by its height. A

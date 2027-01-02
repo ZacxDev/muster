@@ -46,6 +46,16 @@ type costProvider struct {
 	*httptest.Server
 	mu    sync.Mutex
 	costs []float64
+	// stall, when set, is run by the next request before it answers (then
+	// cleared): a request held in flight.
+	stall func()
+}
+
+// stallNext holds the next request in flight: it runs stall before answering.
+func (p *costProvider) stallNext(stall func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.stall = stall
 }
 
 func (p *costProvider) queue(costs ...float64) {
@@ -67,7 +77,12 @@ func newCostProvider(t *testing.T) *costProvider {
 		}
 		cost := p.costs[0]
 		p.costs = p.costs[1:]
+		stall := p.stall
+		p.stall = nil
 		p.mu.Unlock()
+		if stall != nil {
+			stall()
+		}
 		ev := func(typ string, data any) {
 			b, _ := json.Marshal(data)
 			_, _ = io.WriteString(w, "event: "+typ+"\ndata: "+string(b)+"\n\n")

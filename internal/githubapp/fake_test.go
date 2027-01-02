@@ -150,12 +150,6 @@ func (f *fakeGitHub) setPull(fullName string, n int, p pull) {
 	f.pulls[fullName+"#"+strconv.Itoa(n)] = p
 }
 
-func (f *fakeGitHub) pullReadCount() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.pullReads
-}
-
 // servePull answers GET /repos/<owner>/<name>/pulls/<n>: 404 unless the token
 // was minted with pull_requests read (or write) for that repository, then the
 // scripted answer after its delay (unlocked, and cut short by the request's

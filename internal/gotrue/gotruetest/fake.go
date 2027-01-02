@@ -45,6 +45,17 @@ const (
 	Audience = "authenticated"
 )
 
+// FailDeleteUser makes DELETE /admin/users/{id} answer 500 for user id while
+// fail is true: a GoTrue that cannot delete one user just now.
+func (f *Fake) FailDeleteUser(id string, fail bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.deleteUserFailures == nil {
+		f.deleteUserFailures = map[string]bool{}
+	}
+	f.deleteUserFailures[id] = fail
+}
+
 // User is a fake account.
 type User struct {
 	ID        string
@@ -119,6 +130,9 @@ type Fake struct {
 	lastPasskeySID   string
 	// deletePasskeyFailures: the next N user passkey deletes answer 500.
 	deletePasskeyFailures int
+	// deleteUserFailures: DELETE /admin/users/{id} answers 500 for these
+	// users, until FailDeleteUser clears it (guest removal's retries).
+	deleteUserFailures map[string]bool
 	// beforeRegister: run once before the next registration verify.
 	beforeRegister func()
 	// passkeyRate and passkeyBuckets: LimitPasskeyOptions (nil buckets: off).
@@ -609,6 +623,10 @@ func (f *Fake) adminRoute(w http.ResponseWriter, r *http.Request) {
 			}
 			writeJSON(w, 200, map[string]any{"id": id})
 		case http.MethodDelete:
+			if f.deleteUserFailures[id] {
+				writeErr(w, 500, "unexpected_failure", "failed to delete the user")
+				return
+			}
 			delete(f.users, id)
 			writeJSON(w, 200, map[string]any{})
 		default:

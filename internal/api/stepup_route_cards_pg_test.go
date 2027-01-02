@@ -13,7 +13,7 @@ import (
 )
 
 // A route_reply card whose route stopped waiting for an answer is closed
-// (stepup_route_cards.go, migration 0203): by the route sweep once the route
+// (stepup_route_cards.go, migration 0282): by the route sweep once the route
 // times out, and by the Confirm itself as a backstop — never run — and the
 // session whose call raised it is told why. A card whose route is still
 // waiting is left alone and runs on Confirm as before.
@@ -32,6 +32,12 @@ func newRouteCardWorld(t *testing.T, external string) *routeCardWorld {
 	s := newStepUpWorld(t)
 	m := s.f.deliveredMessage(t, s.f.owner, s.f.chief.ID, external)
 	id := s.f.route(t, m)
+	// The session had the message (it answers it): a route whose paste still
+	// waits for the session does not time out (plugins waitForPaste).
+	if _, err := s.f.pool.Exec(authz.System(context.Background()), `UPDATE send_queue q SET state = 'sent', claimed_at = now(), finished_at = now()
+		FROM session_routes r WHERE r.route_id = $1 AND q.id = r.send_queue_id`, id); err != nil {
+		t.Fatal(err)
+	}
 	ctx := authz.WithPrincipal(context.Background(), authz.Principal{UserID: s.f.owner, Role: authz.RoleMember, Via: authz.ViaMirrorHost})
 	out, gated := s.f.srv.hostStepUpGate(ctx, "tower", windowCaller(), routeReplyToolName, `{"route_id":"`+id+`","body":"Noon works."}`)
 	if !gated {

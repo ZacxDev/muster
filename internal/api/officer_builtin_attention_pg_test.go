@@ -121,7 +121,8 @@ func TestABuiltinEscalationNotifiesEachRecipientOnceAndNobodyInShadow(t *testing
 			t.Fatalf("%s: claim: %s", mode, out)
 		}
 		item := strconv.FormatInt(id, 10)
-		if out := srv.dispatchAgentTool(ctx, a, officers.ToolComplete, `{"item_id":"`+item+`","outcome":"escalated","summary":"the draft names an unreleased feature"}`); isToolErr(out) {
+		if out := srv.dispatchAgentTool(ctx, a, officers.ToolComplete, `{"item_id":"`+item+`","headline":"Finished the item","outcome":"escalated","summary":"the draft names an unreleased feature",`+
+			`"question":"Post the draft that names an unreleased feature?","why":"The feature is not out yet."}`); isToolErr(out) {
 			t.Fatalf("%s: complete: %s", mode, out)
 		}
 		srv.SweepOfficerAttention(context.Background())
@@ -133,9 +134,9 @@ func TestABuiltinEscalationNotifiesEachRecipientOnceAndNobodyInShadow(t *testing
 			}
 			continue
 		}
-		if len(got) != 1 || got[0].Kind == attention.KindNotice || !strings.Contains(got[0].Question, "the draft names an unreleased feature") ||
-			!strings.Contains(got[0].Question, "escalated item "+item) || !strings.HasSuffix(got[0].Question, officerEscalationTail) {
-			t.Fatalf("live: Attention after two sweeps: %+v, want exactly one answerable ask carrying the summary", got)
+		if len(got) != 1 || got[0].Kind == attention.KindNotice || got[0].Question != "Post the draft that names an unreleased feature?" ||
+			got[0].Context == nil || got[0].Context.More != "the draft names an unreleased feature" || !got[0].Context.Escalated {
+			t.Fatalf("live: Attention after two sweeps: %+v, want exactly one answerable ask headed by the question, the summary kept", got)
 		}
 		// The owner's answer flows back: the item re-opens for the officer
 		// with the answer on it, and the next claim reads it.
@@ -176,10 +177,10 @@ func TestTheAdminAPIDefinesAnOfficerAndFeedsItsQueue(t *testing.T) {
 	f := newConnFixture(t)
 	srv, _ := builtinOfficerServer(t, f, `[{"id":"`+builtinOfficerID+`","backend":"builtin"}]`, &bytes.Buffer{})
 	h := srv.Handler()
-	if code, out := adminCall(t, h, "PUT", "/api/officers/types/marketing", `{"name":"Marketing","charter":"Draft; never post."}`); code != 200 || out["charter_version"] != float64(1) {
+	if code, out := adminCall(t, h, "PUT", "/api/officers/types/marketing", `{"name":"Marketing","charter":"Draft; never post.","policy":{"starter_prompts":`+tStartersJSON+`}}`); code != 200 || out["charter_version"] != float64(1) {
 		t.Fatalf("put type: %d %v", code, out)
 	}
-	if code, out := adminCall(t, h, "PUT", "/api/officers/types/marketing", `{"name":"Marketing","charter":"Draft; never post. v2"}`); code != 200 || out["charter_version"] != float64(2) {
+	if code, out := adminCall(t, h, "PUT", "/api/officers/types/marketing", `{"name":"Marketing","charter":"Draft; never post. v2","policy":{"starter_prompts":`+tStartersJSON+`}}`); code != 200 || out["charter_version"] != float64(2) {
 		t.Fatalf("re-put with a changed charter: %d %v, want version 2", code, out)
 	}
 	if code, out := adminCall(t, h, "PUT", "/api/officers/defs/"+builtinOfficerID, `{}`); code != 200 || out["enabled"] != true || out["declared"] != true {
@@ -195,7 +196,7 @@ func TestTheAdminAPIDefinesAnOfficerAndFeedsItsQueue(t *testing.T) {
 	if code, _ := adminCall(t, h, "PUT", "/api/officers/defs/nosuchtype:x", `{}`); code != http.StatusNotFound {
 		t.Fatalf("an officer of an undefined type: %d, want 404", code)
 	}
-	if code, _ := adminCall(t, h, "PUT", "/api/officers/types/Bad_Key", `{"charter":"x"}`); code != http.StatusBadRequest {
+	if code, _ := adminCall(t, h, "PUT", "/api/officers/types/Bad_Key", `{"charter":"x","policy":{"starter_prompts":`+tStartersJSON+`}}`); code != http.StatusBadRequest {
 		t.Fatalf("a malformed type key: %d, want 400", code)
 	}
 	code, out := adminCall(t, h, "POST", "/api/officers/defs/"+builtinOfficerID+"/items", `{"kind":"release.post","subject_key":"v4","payload":{"tag":"v4"}}`)
@@ -239,7 +240,7 @@ func TestTheAdminAPIIsOwnerScoped(t *testing.T) {
 	f := newConnFixture(t)
 	srv, _ := builtinOfficerServer(t, f, `[]`, &bytes.Buffer{})
 	dbtest.OwnerExec(t, dbtest.DSN(t), `INSERT INTO users (id, role) OVERRIDING SYSTEM VALUE VALUES (2, 'member') ON CONFLICT DO NOTHING`)
-	if code, _ := adminCall(t, srv.Handler(), "PUT", "/api/officers/types/marketing", `{"charter":"operator's"}`); code != 200 {
+	if code, _ := adminCall(t, srv.Handler(), "PUT", "/api/officers/types/marketing", `{"charter":"operator's","policy":{"starter_prompts":`+tStartersJSON+`}}`); code != 200 {
 		t.Fatalf("operator put: %d", code)
 	}
 	as2 := func(method, path string, h http.HandlerFunc) (int, string) {
@@ -293,7 +294,7 @@ func TestAnEscalationNobodyCanReceiveDoesNotHoldTheQueue(t *testing.T) {
 	if !strings.Contains(badN, `"suppressed": true`) {
 		t.Fatalf("the unreceivable escalation after a sweep: %s, want it given up", badN)
 	}
-	if got := officerAsks(t, srv); len(got) != 1 || !strings.Contains(got[0].Question, "escalated item "+strconv.FormatInt(good, 10)) {
+	if got := officerAsks(t, srv); len(got) != 1 || got[0].Context == nil || got[0].Context.ItemID != good {
 		t.Fatalf("the owner's escalation behind it: %+v, want it raised in the same sweep", got)
 	}
 }

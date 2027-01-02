@@ -56,9 +56,12 @@ func SetFaroConfig(c FaroSettings) { faroConfig = c }
 // — and loads the two bundles itself once the page's open is over
 // (musterOpen.quiet), in idle time; Faro then reports what was recorded, at
 // the times it was recorded. The bundles' URLs ride on the init's tag.
+//
+// It always carries the error log's reporter (page_errors.go): that one
+// reports to this server's own error log, Faro or not.
 func faroHead() g.Node {
 	if faroConfig.URL == "" {
-		return g.Text("")
+		return pageErrorsHead()
 	}
 	tracing, relay, tracingSrc := "0", "0", ""
 	if faroConfig.Tracing {
@@ -67,9 +70,9 @@ func faroHead() g.Node {
 	if faroConfig.Relay {
 		relay = "1"
 	}
-	return staticScript(faroInitSrc, Data("faro-url", faroConfig.URL), Data("faro-key", faroConfig.Key),
+	return g.Group{pageErrorsHead(), staticScript(faroInitSrc, Data("faro-url", faroConfig.URL), Data("faro-key", faroConfig.Key),
 		Data("faro-version", faroConfig.Version), Data("faro-tracing", tracing), Data("faro-relay", relay),
-		Data("faro-sdk", web.Asset("/static/vendor/faro-web-sdk.iife.js")), Data("faro-tracing-src", tracingSrc))
+		Data("faro-sdk", web.Asset("/static/vendor/faro-web-sdk.iife.js")), Data("faro-tracing-src", tracingSrc))}
 }
 
 // faroInitSrc is the initializer, a STATIC script (static_script.go): its

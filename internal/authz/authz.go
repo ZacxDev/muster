@@ -197,6 +197,20 @@ const (
 	// page's OWNER for that one page only — the link's capability, never a
 	// session. internal/api's requirePageLink, on the /s/{token}/* routes.
 	ViaPageLink Via = "page-link"
+	// ViaSessionLink is a mirrored SESSION's share link (internal/sessionshare,
+	// migration 0211): a holder with no muster account, holding /w/<token>,
+	// acting as the session's OWNER for that one session's screen and
+	// transcript only — the link's capability, never a session. internal/api's
+	// requireSessionLink, on the /w/{token}/* routes (sessionLinkRoutes).
+	ViaSessionLink Via = "session-link"
+	// ViaPreviewChat is a viewer of one PREVIEW chatting through the UI kit's
+	// <muster-chat> (internal/previewchat, migration 0228): a holder of a chat
+	// token the preview gateway minted for that viewer of that preview, who
+	// may have no muster account, acting as the preview's OWNER on that
+	// preview's own chats only — the token's capability, never a session.
+	// internal/api's requirePreviewChatToken, on the /embed/preview-chat/api/*
+	// routes.
+	ViaPreviewChat Via = "preview-chat"
 	// ViaTeamAdmin is a TEAM MANAGER's lifecycle door (team sharing phase 4,
 	// slice 4.5): a person who manages a team, signed in, stopping, starting,
 	// destroying or rotating the credentials of an agent the TEAM owns, or
@@ -263,6 +277,10 @@ var requestVias = map[Via]bool{
 	ViaHostJob: true,
 	// A page's share link (internal/api's requirePageLink).
 	ViaPageLink: true,
+	// A mirrored session's share link (internal/api's requireSessionLink).
+	ViaSessionLink: true,
+	// A preview's chat token (internal/api's requirePreviewChatToken).
+	ViaPreviewChat: true,
 	// A team manager's lifecycle door (internal/api's teamAdminContext).
 	ViaTeamAdmin: true,
 }
@@ -379,10 +397,19 @@ type Principal struct {
 	// PRINCIPAL (role member, no Teams) through one of teamActingVias, and
 	// internal/api's admit answers 403 on every door but an agent's own token.
 	Team bool
+	// Guest is true when UserID is a GUEST account (users.kind 'guest',
+	// migration 0212): a person who joined through one full-access session
+	// link. internal/api's admit serves a guest only guestRoutes; Postgres
+	// refuses a guest's insert into the estate tables (guest_none).
+	Guest bool
 	// Teams is the acting person's team memberships, read with the role (one
 	// read per request, internal/users Account). Phase 1 of team sharing reads
 	// it for nothing: no row a team owns is visible to a member yet.
 	Teams Memberships
+	// teamRead is set only by WithTeamRead: Teams reach the database
+	// (TeamScope) on a door outside teamVias, for one chief read. Unexported, so
+	// no door builds it by literal.
+	teamRead bool
 }
 
 // All reports whether this principal acts across every user's rows — true

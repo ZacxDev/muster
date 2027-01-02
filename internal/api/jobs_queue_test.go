@@ -143,6 +143,52 @@ func TestAQueuedJobWhoseAgentWasDeletedIsFailedAtThePass(t *testing.T) {
 	}
 }
 
+// TestARequeuedJobWhoseAgentWasDeletedIsNotToldNothingWasSent: a job an
+// account failover re-queued (started_at kept) whose runner died, and whose
+// agent was then deleted, is an agent-less head once its hold runs out. Its
+// turn ran, so the pass must not tell it "nothing was sent".
+func TestARequeuedJobWhoseAgentWasDeletedIsNotToldNothingWasSent(t *testing.T) {
+	f := newJobFixture(t, testServiceToken)
+	ran := time.Now().Add(-2 * time.Hour)
+	j := f.store.putQueued(jobs.Job{Agent: "deleted-wren", Prompt: "p", TimeoutSeconds: 60,
+		CreatedAt: ran.Add(-time.Minute), StartedAt: ran,
+		Failovers: []jobs.Failover{{From: "alpha", To: "south", Reason: "rate_limited"}}})
+	f.s.reapJobsOnce(context.Background())
+	got := f.store.row(j.ID)
+	const want = `agent "deleted-wren" was deleted after the job ran on it and was re-queued by an account failover. ` +
+		"The agent may have done some or all of the work, so re-submit it only if repeating that is safe"
+	if got.Status != jobs.StatusFailed || got.Reason != jobs.ReasonAgentUnavailable || got.Error != want {
+		t.Fatalf("job = %s/%s %q, want failed/%s %q", got.Status, got.Reason, got.Error, jobs.ReasonAgentUnavailable, want)
+	}
+}
+
+// TestAShutdownLeavesATakenRequeuedJobQueued: this process took from the
+// queue a job an account failover re-queued after its turn ran elsewhere, and
+// shuts down before starting it. It must not fail it with "nothing was sent";
+// it is left queued for another server, as runJob's stopping check leaves it.
+// The control: a job this process accepted and never started IS failed, so the
+// zero is the skip's doing, not a shutdown that fails nothing.
+func TestAShutdownLeavesATakenRequeuedJobQueued(t *testing.T) {
+	f := newJobFixture(t, testServiceToken)
+	ran := time.Now().Add(-2 * time.Hour)
+	taken := f.store.putQueued(jobs.Job{AgentID: 7, Agent: "keen-wren", Prompt: "taken", TimeoutSeconds: 60,
+		CreatedAt: ran.Add(-time.Minute), StartedAt: ran,
+		Failovers: []jobs.Failover{{From: "alpha", To: "south", Reason: "rate_limited"}}})
+	f.s.ownJobs.adopt(taken.ID, serviceCtx())
+	mine := f.store.putQueued(jobs.Job{AgentID: 8, Agent: "calm-wren", Prompt: "mine", TimeoutSeconds: 60})
+	f.s.ownJobs.add(mine.ID, serviceCtx())
+
+	if n := f.s.FailOwnJobs(time.Second); n != 1 {
+		t.Fatalf("FailOwnJobs failed %d job(s), want 1 (the control only)", n)
+	}
+	if got := f.store.row(mine.ID); got.Status != jobs.StatusFailed || got.Error != jobs.ShutdownQueuedError {
+		t.Fatalf("control: the accepted, never-started job = %s %q; want failed with the queued message", got.Status, got.Error)
+	}
+	if got := f.store.row(taken.ID); got.Status != jobs.StatusQueued || got.Reason != "" || got.Error != "" {
+		t.Fatalf("the taken re-queued job after shutdown = %s/%s %q; want still queued", got.Status, got.Reason, got.Error)
+	}
+}
+
 // TestAShutdownLeavesAJobAnotherProcessStarted: this process accepted a job it
 // never started; another process's queue runner has since started it. The
 // graceful shutdown fails this process's jobs, but a job it never started only
@@ -152,7 +198,7 @@ func TestAShutdownLeavesAJobAnotherProcessStarted(t *testing.T) {
 	j := leftQueued(f, "taken-elsewhere")
 	f.s.ownJobs.add(j.ID, authz.WithPrincipal(context.Background(),
 		authz.Principal{UserID: 1, Role: authz.RoleAdmin, Via: authz.ViaService}))
-	if ok, err := f.store.Start(context.Background(), j.ID, "alpha", 0); !ok || err != nil {
+	if _, ok, err := f.store.Start(context.Background(), j.ID, "alpha", 0); !ok || err != nil {
 		t.Fatalf("start = %v, %v", ok, err)
 	}
 	if n := f.s.FailOwnJobs(time.Second); n != 0 {
@@ -261,14 +307,15 @@ func TestAPreStartFailureLeavesTheWinnersRunningJob(t *testing.T) {
 	f := newJobFixture(t, testServiceToken)
 	// The loser's snapshot: queued, on an agent its read cannot load.
 	stale := f.store.putQueued(jobs.Job{AgentID: 99, Agent: "vanishing-wren", Prompt: "p", TimeoutSeconds: 60})
-	if ok, err := f.store.Start(context.Background(), stale.ID, "alpha", 0); !ok || err != nil {
+	winnerHeld, ok, err := f.store.Start(context.Background(), stale.ID, "alpha", 0)
+	if !ok || err != nil {
 		t.Fatalf("the winner's start = %v, %v", ok, err)
 	}
 	f.s.runJob(serviceCtx(), stale)
 	if got := f.store.row(stale.ID); got.Status != jobs.StatusRunning {
 		t.Fatalf("after the loser's failure the winner's job = %s/%s %q, want running", got.Status, got.Reason, got.Error)
 	}
-	if ok, err := f.store.Finish(context.Background(), stale.ID, jobs.Outcome{Status: jobs.StatusSucceeded, Result: "the winner's review"}); !ok || err != nil {
+	if ok, err := f.store.Finish(context.Background(), stale.ID, winnerHeld, jobs.Outcome{Status: jobs.StatusSucceeded, Result: "the winner's review"}); !ok || err != nil {
 		t.Fatalf("the winner's finish = %v, %v; want it recorded", ok, err)
 	}
 	if got := f.store.row(stale.ID); got.Status != jobs.StatusSucceeded || got.Result != "the winner's review" {
@@ -283,10 +330,11 @@ func TestAJobAnotherServerRanLeavesThisProcessesHands(t *testing.T) {
 	f := newJobFixture(t, testServiceToken)
 	j := leftQueued(f, "ran-elsewhere")
 	f.s.ownJobs.add(j.ID, serviceCtx())
-	if ok, _ := f.store.Start(context.Background(), j.ID, "alpha", 0); !ok {
+	startedAt, ok, _ := f.store.Start(context.Background(), j.ID, "alpha", 0)
+	if !ok {
 		t.Fatal("start")
 	}
-	if ok, _ := f.store.Finish(context.Background(), j.ID, jobs.Outcome{Status: jobs.StatusSucceeded, Result: "r"}); !ok {
+	if ok, _ := f.store.Finish(context.Background(), j.ID, startedAt, jobs.Outcome{Status: jobs.StatusSucceeded, Result: "r"}); !ok {
 		t.Fatal("finish")
 	}
 	f.s.reapJobsOnce(context.Background())
@@ -306,7 +354,7 @@ func TestAShutdownLeavesAJobAnotherServerRequeued(t *testing.T) {
 	f := newJobFixture(t, testServiceToken)
 	j := leftQueued(f, "requeued-elsewhere")
 	f.s.ownJobs.add(j.ID, serviceCtx())
-	if ok, _ := f.store.Start(context.Background(), j.ID, "alpha", 0); !ok {
+	if _, ok, _ := f.store.Start(context.Background(), j.ID, "alpha", 0); !ok {
 		t.Fatal("start")
 	}
 	f.store.mu.Lock()

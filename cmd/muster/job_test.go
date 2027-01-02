@@ -5,8 +5,9 @@ import (
 	"testing"
 )
 
-// TestJobVerbsReachTheirRoutesWithTheirFlags: `job list`, `job runs <name>`
-// and `job run <name>` each send exactly one request to their own route, the
+// TestJobVerbsReachTheirRoutesWithTheirFlags: `job list`, `job runs <name>`,
+// `job run <name>`, `job pause <name>`, `job resume <name>` and `job forget`
+// each send exactly one request to their own route, the
 // name in the path and --host / --limit under the server's own parameter
 // names, with no body (no verb sends a command), and print the server's JSON
 // indented. A 409 (a name declared on several hosts) is a failure, not a
@@ -25,6 +26,12 @@ func TestJobVerbsReachTheirRoutesWithTheirFlags(t *testing.T) {
 		{"runs, no flags", []string{"job", "runs", "nightly-report"}, "GET /api/host-jobs/nightly-report/runs", "/api/host-jobs/nightly-report/runs", http.MethodGet},
 		{"run", []string{"job", "run", "nightly-report", "--host", "build-02"}, "POST /api/host-jobs/nightly-report/run",
 			"/api/host-jobs/nightly-report/run?host=build-02", http.MethodPost},
+		{"pause", []string{"job", "pause", "nightly-report", "--host", "build-02"}, "POST /api/host-jobs/nightly-report/pause",
+			"/api/host-jobs/nightly-report/pause?host=build-02", http.MethodPost},
+		{"resume", []string{"job", "resume", "nightly-report", "--host", "build-02"}, "POST /api/host-jobs/nightly-report/resume",
+			"/api/host-jobs/nightly-report/resume?host=build-02", http.MethodPost},
+		{"resume, no flags", []string{"job", "resume", "nightly-report"}, "POST /api/host-jobs/nightly-report/resume",
+			"/api/host-jobs/nightly-report/resume", http.MethodPost},
 		{"forget", []string{"job", "forget", "build-02", "nightly-report"}, "DELETE /api/host-jobs/nightly-report",
 			"/api/host-jobs/nightly-report?host=build-02", http.MethodDelete},
 	} {

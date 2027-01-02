@@ -21,8 +21,10 @@ import (
 const (
 	// AsksGroupClass is one group's <li> (its label, then its <ul>).
 	AsksGroupClass = "flex flex-col gap-2"
-	// AsksGroupListClass is a group's own <ul> of cards.
-	AsksGroupListClass = "flex flex-col gap-2"
+	// AsksGroupListClass is a group's own <ul> of cards: one column, capped at
+	// the prose measure (ProseWidthClass) — on the wide nav column a
+	// one-column list at full width is a card ~2400px wide on an ultrawide.
+	AsksGroupListClass = "flex flex-col gap-2 " + ProseWidthClass
 	// AsksCardClass is every Asks card that is not the Open/Answered feed's
 	// expandable one — a draft, an outreach batch, a nudge, a log row, a
 	// stalled session — and since the design review it IS the feed card
@@ -65,7 +67,7 @@ const (
 	// the same full-width buttons, half as many rows (the design review's
 	// density target). A long option keeps the column.
 	AsksOptionsPairClass = "grid grid-cols-2 gap-1.5"
-	AsksOptionClass      = "press min-h-[44px] w-full rounded-lg bg-bg px-3 py-2 text-left text-sm leading-snug text-fg ring-1 ring-inset ring-edge transition hover:bg-s2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+	AsksOptionClass      = "press min-h-[44px] w-full rounded-lg bg-s2 px-3 py-2 text-center text-sm font-medium leading-snug text-fg ring-1 ring-inset ring-edge transition hover:bg-s3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
 	// AsksOptionsCheckClass is THE MULTI-SELECT FORM's options (migration 0175,
 	// attention.Ask.Multi): each option is a CHECKBOX on a row; the whole row
 	// is a 44px target that toggles it. A multi ask records every box ticked,

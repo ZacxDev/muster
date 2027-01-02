@@ -74,7 +74,7 @@ func TestAWaitingSessionPushTitleIsPlain(t *testing.T) {
 	for _, p := range pusher.to(ep("plain-title")) {
 		got[p.ID] = p.Title + " | " + p.Body
 	}
-	if got["session-0011223344556677"] != "A session is waiting on you | Waiting: Fix auth for C# @ host-b" || got["ask-9"] != "agent_7 chief is asking | q" {
+	if got["session-0011223344556677"] != "A session is waiting on you | Waiting: Fix auth for C# @ host-b" || got["ask-9"] != "agent_7 chief asks | q" {
 		t.Errorf("pushes = %q", got)
 	}
 }

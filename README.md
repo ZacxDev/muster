@@ -35,6 +35,20 @@ your tailnet.
 
 ## How it works
 
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/how/overview-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/img/how/overview-light.svg">
+  <img src="docs/img/how/overview-light.svg" width="480" alt="You, on your phone or computer, are at the top. Below you are three things. The chief: you talk to it, and it finds the right session for the work. Asks: questions waiting for your answer, which goes back to the agent that asked. Pages: results from your agents to look at and share. Below those are your agents: sessions, which are Claude Code, Codex and others on your machines, and officers, which each have one standing job and wake to do it. At the bottom are tasks, the shared to-do list your agents work from and add to.">
+</picture>
+</p>
+
+The chief, officers and pages are optional. Each part has
+[a picture below](#the-parts-in-pictures), and an example in
+**[How muster works](docs/how-it-works.md)**.
+
+What runs where:
+
 ```mermaid
 flowchart LR
   phone["Your phone<br/>(installable web app)"]
@@ -90,6 +104,55 @@ same prompt and tell the agent muster already runs.
 
 **3. Add your phone** over Tailscale (on iOS, then add the app to the Home
 Screen for push): [docs/quickstart-local.md](docs/quickstart-local.md#add-your-phone).
+
+## The parts, in pictures
+
+- **[Asks](docs/how-it-works.md#asks-an-agent-needs-you):** an agent that is stuck
+  asks you, and your answer goes back to the same session.
+- **[The chief](docs/how-it-works.md#the-chief-work-finds-the-right-session)**
+  (optional): passes work to the session already on it, or asks you.
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/how/asks-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/img/how/asks-light.svg">
+  <img src="docs/img/how/asks-light.svg" width="400" alt="Two columns, a session and you. 1: the session gets stuck and asks you. 2: the question reaches you, here “Merge now?” with the buttons “Merge it” and “Wait for me”. Meanwhile the session waits for you. 3: you tap an answer. 4: the same session reads your answer and carries on.">
+</picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/how/chief-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/img/how/chief-light.svg">
+  <img src="docs/img/how/chief-light.svg" width="400" alt="You hand the chief work, or a task arrives. Either way the chief looks at what each session is on, here the sign-in page, billing emails and release notes. When one clearly fits, that session gets the work. When none does, or the chief is unsure, you decide.">
+</picture>
+</p>
+
+- **[Officers](docs/how-it-works.md#officers-a-standing-job)** (optional): one
+  standing job each; they wake for it and ask before anything goes out.
+- **[Tasks](docs/how-it-works.md#tasks-the-to-do-list):** the to-do list you share
+  with your agents, where you have the last word.
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/how/officers-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/img/how/officers-light.svg">
+  <img src="docs/img/how/officers-light.svg" width="400" alt="A loop of four steps. 1: there is something for the officer to do, because of a schedule, because you pressed Run now, or because a message arrived. 2: the officer wakes and does the work. 3: it asks you first; nothing is posted or sent until you say yes. 4: it goes to sleep until there is more to do, and next time it starts again at 1.">
+</picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/how/tasks-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/img/how/tasks-light.svg">
+  <img src="docs/img/how/tasks-light.svg" width="400" alt="A task moves through four stages. Open: written down, not started. An agent picks it up and it is in progress: someone is on it. The agent has finished and it is ready for review: you are told, and look. You say it is done and it is complete: you looked, and you agree. If the work is not right yet, it goes from ready for review back to in progress.">
+</picture>
+</p>
+
+- **[Pages](docs/how-it-works.md#pages-something-to-look-at)** (optional): an agent
+  makes something to look at or fill in, and the answers come back to it.
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/how/pages-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/img/how/pages-light.svg">
+  <img src="docs/img/how/pages-light.svg" width="400" alt="1: an agent makes a page, to show or ask something. 2: the page is private at first, and only you can open it. 3: it is shared, one of two ways: you share it with one tap, or the agent shares it and you are told. 4: it is open to others, and anyone with the link can look. 5: the answers people give come back to the agent that made it.">
+</picture>
+</p>
 
 ## Features
 
@@ -170,7 +233,7 @@ Every release publishes these assets on its
 
 | option | what you download | for | guide |
 |---|---|---|---|
-| **Docker Compose** (recommended) | `install.sh`, or `docker-compose.yml` with `env.example` saved as `.env` | the server on one machine; the images come from GHCR | [docs/quickstart-local.md](docs/quickstart-local.md) |
+| **Docker Compose** (recommended) | `install.sh`, or `docker-compose.yml` with `env.example` saved as `.env` (the chief's container, optional: `chief-container.yml` saved as `addons/chief-container.yml`) | the server on one machine; the images come from GHCR | [docs/quickstart-local.md](docs/quickstart-local.md) |
 | **Helm chart** | `muster-<X.Y.Z>.tgz` | the server on Kubernetes, and dispatched agents | [docs/kubernetes.md](docs/kubernetes.md) |
 | **The muster binary** | `muster_<os>_<arch>.tar.gz` | each machine: the CLI (`muster doctor`, tasks and the rest from a terminal) and `muster host`, the daemon that shows its tmux sessions (also run as `muster-mirror`, a symlink) | [docs/cli.md](docs/cli.md), [docs/mirroring.md](docs/mirroring.md) |
 | **Mirror daemon** (deprecated name) | `muster-mirror_<os>_<arch>.tar.gz` | the same binary under its old name, for older installers; it leaves the release after the deprecation period | [docs/releases.md](docs/releases.md#what-a-release-contains) |

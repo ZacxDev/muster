@@ -1,0 +1,14 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Color ✔   Pets   Name   Submit                                             
+
+  Which pets do you have?                                                                           
+  ❯ 1. [ ] Cat
+           Feline                                                                                   
+    2. [ ] Dog                                                        
+           Canine
+    3. [ ] Fish
+           Aquatic
+    4. [ ] Type something else
+       Next
+
+  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel

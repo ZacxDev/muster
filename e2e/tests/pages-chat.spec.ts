@@ -190,6 +190,111 @@ test('Feedback unfolds its note, refuses an empty one, and Ctrl+Enter in it send
   expect(stored.data).toEqual({ decision: 'feedback', feedback: 'Say the price first.' });
 });
 
+// ONE TAP SETTLES (render.go decided). The owner once tapped Approve four
+// times in 13 s on one chat — four responses — because after the first the
+// chat looked as before: the "Sending…" line was under the fold, and the
+// buttons came back unchanged half a second after "Sent". Now the tapped
+// decision itself reads "Sending…", then the buttons give way to a large
+// "Sent: …" and a Change; a tap where Approve was records nothing. /submit is
+// held back 1.5 s here, as a slow phone's network would.
+for (const [name, opts] of [
+  ['phone', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }],
+  ['desktop', { viewport: { width: 1280, height: 720 } }],
+] as const) {
+  test(`${name}: one tap of Approve settles the chat — Sending…, then Sent and Change — and a second tap records nothing`, async ({ browser }) => {
+    const ctx = await browser.newContext(opts);
+    try {
+      const page = await ctx.newPage();
+      await signIn(page, origin);
+      const submits: string[] = [];
+      await page.route('**/submit', async (route) => {
+        submits.push(route.request().postData() ?? '');
+        await new Promise((r) => setTimeout(r, 1500));
+        await route.continue();
+      });
+      await page.goto(`${origin}/pages/${pageID}/view`);
+      const f = page.frameLocator('iframe#page');
+      const ana = chat(f, 'ana');
+      const approve = ana.locator('button[value="approve"]');
+      const form = ana.locator('form[data-muster-form]');
+      await approve.scrollIntoViewIfNeeded();
+      const where = (await approve.boundingBox())!;
+      const box0 = (await form.boundingBox())!;
+      // Approve's centre, relative to its form: where a repeat tap lands.
+      const dx = where.x + where.width / 2 - box0.x;
+      const dy = where.y + where.height / 2 - box0.y;
+      const tapAt = async () => {
+        const b = (await form.boundingBox())!;
+        if ('hasTouch' in opts) await page.touchscreen.tap(b.x + dx, b.y + dy);
+        else await page.mouse.click(b.x + dx, b.y + dy);
+      };
+      await tapAt();
+      // Pending, at the tap itself.
+      await expect(approve, 'the tapped decision says it is sending').toHaveText('Sending…');
+      await expect(approve).toBeDisabled();
+      await expect(ana.locator('button[value="dont_reply"]')).toBeDisabled();
+      // Settled.
+      const status = ana.locator('[data-muster-status]');
+      await expect(status).toHaveText('Sent: Approve & send.');
+      await expect(ana.locator('.mp-buttons'), 'the decision buttons give way').toBeHidden();
+      const change = ana.locator('[data-muster-change]');
+      await expect(change).toBeVisible();
+      await expect(status).toBeInViewport();
+      expect(await status.evaluate((e) => parseFloat(getComputedStyle(e).fontSize)), 'the Sent line is body-sized, not a footnote').toBeGreaterThanOrEqual(16);
+      // A second tap where Approve was, seconds later: nothing.
+      await page.waitForTimeout(2000);
+      await form.scrollIntoViewIfNeeded();
+      await tapAt();
+      await page.waitForTimeout(2000);
+      await expect(change, 'the repeat tap did not land on Change either').toBeVisible();
+      expect(submits.map((s) => JSON.parse(s)), 'exactly one response').toEqual([{ component: 'ana', data: { decision: 'approve' } }]);
+      await expect(status).toHaveText('Sent: Approve & send.');
+      // Change gives the buttons back; a deliberate press records another.
+      await change.click();
+      await expect(ana.locator('.mp-buttons')).toBeVisible();
+      await expect(approve).toBeEnabled();
+      await expect(approve).toHaveText('Approve & send');
+      await ana.locator('button[value="dont_reply"]').click();
+      await expect(status).toHaveText("Sent: Don't reply.");
+      expect(submits.map((s) => JSON.parse(s).data), 'Change, then another decision: a second response').toEqual([{ decision: 'approve' }, { decision: 'dont_reply' }]);
+    } finally {
+      await ctx.close();
+    }
+  });
+}
+
+test('a refused send gives the decision its words and buttons back at once, says why, and a retry sends', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  try {
+    const page = await ctx.newPage();
+    await signIn(page, origin);
+    let refuse = true;
+    const submits: string[] = [];
+    await page.route('**/submit', async (route) => {
+      submits.push(route.request().postData() ?? '');
+      if (refuse) return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"down for a moment"}' });
+      return route.continue();
+    });
+    await page.goto(`${origin}/pages/${pageID}/view`);
+    const f = page.frameLocator('iframe#page');
+    const ben = chat(f, 'ben');
+    const approve = ben.locator('button[value="approve"]');
+    await approve.tap();
+    const status = ben.locator('[data-muster-status]');
+    await expect(status).toHaveClass(/mp-bad/);
+    await expect(approve).toBeEnabled();
+    await expect(approve).toHaveText('Approve');
+    await expect(ben.locator('.mp-buttons')).toBeVisible();
+    await expect(ben.locator('[data-muster-change]')).toBeHidden();
+    refuse = false;
+    await approve.tap();
+    await expect(status).toHaveText('Sent: Approve.');
+    expect(submits, 'the refused send, then the retry').toHaveLength(2);
+  } finally {
+    await ctx.close();
+  }
+});
+
 test.describe('phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   test('nothing is wider than the screen, and every decision is a 44px tap target', async ({ page }) => {

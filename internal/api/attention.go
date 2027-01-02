@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ZacxDev/muster/internal/askq"
+	"github.com/ZacxDev/muster/internal/askref"
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/focus"
@@ -54,7 +56,9 @@ import (
 // ---------------------------------------------------------------------------
 
 const (
-	attentionPath = "/attention"
+	// attentionPath is the Asks page (it was /attention: asks_legacy.go
+	// answers every old address).
+	attentionPath = "/asks"
 	// attentionSweepInterval is how often lapsed asks are expired.
 	attentionSweepInterval = 30 * time.Second
 	// attentionMaxWait bounds one attention_wait call (the long poll).
@@ -177,9 +181,19 @@ func (st *attentionState) wakeFor(owner int64) *draftSignal {
 
 // attentionItem is one entry of the unified read model.
 type attentionItem struct {
+	// refs are an ask's references (attention.Ask.Refs, migration 0206);
+	// refCards what they name NOW, as the reader may read them
+	// (Server.askRefCards: set by withAskBoxes and the ask page, nil
+	// everywhere else — a push, attention_list). Not serialised.
+	refs     []askref.Ref
+	refCards []askRefCard
 	// ownerCard: a chief's owner card (attention.Ask.OwnerCard), which may be
 	// a proposal's card (withAskBoxes looks).
 	ownerCard bool
+	// saySoAsk: an open ask whose answer would be its owner's say-so
+	// (chief_say_so.go saySoAsk), read from the ask as the item is built, so
+	// drawing its step-up reads nothing more.
+	saySoAsk bool
 	// proposal is a chief proposal card's body (proposalKickoffBody: its
 	// kickoff, read from the proposal row), drawn under the question; set by
 	// withAskBoxes for the owner's pages only, nil everywhere else (a push,
@@ -195,6 +209,29 @@ type attentionItem struct {
 	// noActions: its notification offers no chips and no signed answer
 	// actions (a chief proposal's card, proposalCardFiled). Not serialised.
 	noActions bool
+	// optionsOnly: its notification's only buttons are its options, each a
+	// signed answer — no inline Answer, no Dismiss, no suggestion (an
+	// officer's task's dispatch card: officerCardItem). Its title is
+	// pushTitle and its body pushText, whole lines, no options line. Not
+	// serialised.
+	optionsOnly bool
+	// pushTitle, when set, is the notification's title (optionsOnly's card;
+	// the chief's slots card).
+	pushTitle string
+	// phoneDraft, when set, is a phone decision card's draft as a
+	// draft_media phone checks it (push.V2Draft, phoneDraftOf): payload v2's
+	// `draft`. Not serialised.
+	phoneDraft *push.V2Draft
+	// chiefSlotsCard: the item is THE CHIEF'S SLOTS CARD (chief_slots_card.go,
+	// attention.Ask.ChiefSlots); slots its rows, read now for the reader
+	// (withAskBoxes, the ask page), nil everywhere else (a push,
+	// attention_list). Not serialised.
+	chiefSlotsCard bool
+	slots          *chiefSlotsView
+	// pushURL, when set, is where the notification's tap opens: a phone
+	// decision card's (phone_decisions.go) is its subject's own card, never
+	// the ask's page. Not serialised.
+	pushURL string
 	// showSession is an officer's ask's "Show session" button on its
 	// officer's page (officer_origin.go), "" everywhere else. Not serialised.
 	showSession string
@@ -355,21 +392,29 @@ type attentionItem struct {
 	// withAskBoxes for the pages that draw them, never by askItem: the item is
 	// built where no server is in reach (a push, attention_list).
 	dictate, sessionLink string
-	// fleetNotice: the fleet's "N proposals waiting" notice (fleetNoticeSync),
-	// whose link is the digest's Proposed group (attentionSessionPathIn).
-	fleetNotice bool
 	// pageOpen is the owner's view of the page a share link's card asks about
 	// (Server.pageAskOpen), "" for every other ask: the card's "Open the
 	// page" button, so its question needs no address. Set by withAskBoxes and
 	// the ask page, for the pages that draw cards; not serialised.
 	pageOpen string
+	// hostJob is a scheduled host job's notice's card (hostJobCardFor): its
+	// summary as it is now, its stderr folded, and its buttons; nil for
+	// every other item. Set by withAskBoxes and the ask page; not
+	// serialised.
+	hostJob *hostJobCard
 	// dictateOff: the server has no dictation, so the box draws the muted mic
 	// linking to its Features ⓘ sheet (answerMic). Set with dictate.
 	dictateOff bool
 	// systemAsk: an ask muster raised itself (attention.Asker.System) — a task
 	// ask, an unrouted message, a chief nudge. It names no session; a chief
-	// nudge's is found through its decision (nudgeSessionPath).
+	// nudge's is found through its decision (nudgeSessionPathIn).
 	systemAsk bool
+	// fromLander: a notice of the Lander's (noticeItem), which has its own
+	// title (noticeTitleSuffix). Not serialised.
+	fromLander bool
+	// ask is the ask this item was made from (askItem), nil for any other
+	// item: its notification asks askAnswersByTap of it (push_kinds.go).
+	ask *attention.Ask
 	// officerAsk: an ask muster raised for a builtin officer
 	// (officerSystemAsk): its push opens officerDecisionCard's card.
 	officerAsk bool
@@ -394,8 +439,46 @@ type attentionItem struct {
 	// answer form is drawn data-step-up-form. Set by withAskBoxes.
 	stepUpWhy string
 	// taskID is the task an ask is about (attention.Ask.TaskID), 0 for none:
-	// its card's footer links to it (askFeedCardHTML). Set by askItem.
+	// its card's source row links to it (askSourceChips). Set by askItem.
 	taskID int64
+	// officerPage, aboutSession and followsAsk are what an ask's or a
+	// notice's source row links to besides its session and task
+	// (ask_source.go): the officer's page, the session a chief's proposal is
+	// about, and the earlier ask it follows (0 for none). Set by
+	// withAskSources; not serialised.
+	officerPage, aboutSession string
+	followsAsk                int64
+	// originSession is where an officer's ask was made (askOriginLink, from
+	// the ask's stored origin), "" when none is stored or it cannot be
+	// linked; originExact: it is the session the ask was made from (else its
+	// instance's current one: a host officer's window, a pod with no session
+	// recorded). Set on the ask's own page only (withAskOrigins).
+	originSession string
+	originExact   bool
+	// defaultOff: this contract ask's officer has switched its no-answer
+	// defaults OFF since the ask was filed, so expiry will not apply the
+	// default its snapshot showed (officers.ApplyAtExpiry) — the card says so
+	// (askDefaultApplies). Read by withAskSources, one read per owner.
+	defaultOff bool
+	// headline and headlineSummary are an ask's asker-given headline and
+	// muster's summary of its question (attention.Ask's, migration 0218):
+	// askHeadline picks what the card, page and push show. Set by askItem.
+	headline, headlineSummary string
+	// senderFull: this item's ask title is drawn on a screen (askSenderTitle),
+	// so its asker's name is never cut (capSenderWho); a push's is.
+	senderFull bool
+	// sender is the ask's sender line as its reader's push would title it
+	// (askSenderTitle, with the reader's codename-first choice), set by the
+	// pages that draw cards (withAskSenders); "" draws askSenderTitle's
+	// default (no codename first).
+	sender string
+	// reply is where a waiting window's card's reply box sends
+	// (withSessionReplies: the reader's own window, its host -interactive),
+	// nil for no box. Set for the Asks page only; not serialised.
+	reply *sessionReply
+	// doneKept: a Done of this waiting window can be kept (the Done store is
+	// on, asks_inline.go). Set with reply; no Done is drawn without it.
+	doneKept bool
 	// settledHTML, when set, is this ask closed by a decision just made,
 	// drawn settled in its old spot on the Open feed (asks_done.go
 	// settledFeedItem) in place of its open card, and not counted.
@@ -560,7 +643,8 @@ func askItem(a attention.Ask, hosts ...mirror.HostView) attentionItem {
 	src, target, at := askSourceAt(a, hosts)
 	it := attentionItem{Key: attentionAskKey(a.ID), Kind: attentionKindAsk, Source: src, OfficerID: officerAskID(a), target: target, at: at, windowName: windowDisplayName(hosts, at), Text: a.Question,
 		Options: a.Options, multi: a.Multi, Since: a.CreatedAt, Link: attentionPath + "#" + attentionAskKey(a.ID), AskID: a.ID, suggestions: a.Suggestions,
-		ownerCard: a.OwnerCard, owner: a.Owner, toChief: a.ToChief, taskID: a.TaskID, Why: a.Why, Attachments: a.Attachments}
+		ownerCard: a.OwnerCard, saySoAsk: saySoAsk(a), owner: a.Owner, toChief: a.ToChief, taskID: a.TaskID, Why: a.Why, Attachments: a.Attachments, refs: a.Refs,
+		headline: a.Headline, headlineSummary: a.HeadlineSummary}
 	if a.Asker.System {
 		it.systemAsk = true
 		it.officerAsk = officerSystemAsk(a)
@@ -568,11 +652,11 @@ func askItem(a attention.Ask, hosts ...mirror.HostView) attentionItem {
 		if t, ok := unroutedPushText(a.Question); ok {
 			it.pushText = t
 		}
-		// A builtin officer's ask about an item a plugin message became:
-		// officer, item, the note's first line (officerContextPushText).
+		// A builtin officer's ask: what it is about (its ⓘ, its folded
+		// details). 🔴 Its push says the question alone (decision 4: never a
+		// preamble naming the officer or the item).
 		if a.Context != nil {
 			it.Context = a.Context
-			it.pushText = officerContextPushText(a.Context, a.Question)
 		}
 		// A step-up card: its title, why and preview (host_stepup_card.go).
 		if a.StepUp != nil {
@@ -588,6 +672,7 @@ func askItem(a attention.Ask, hosts ...mirror.HostView) attentionItem {
 		it.subject = focus.MirrorSubject(a.Asker.MirrorSession)
 		it.card.ref.Host, it.card.claudeSession = a.Asker.MirrorHost, a.Asker.MirrorSession
 	}
+	it.ask = &a
 	return it
 }
 
@@ -664,7 +749,7 @@ func (s *Server) waitingSessionsIn(ctx context.Context, hs []mirror.HostView) []
 		}
 		for _, w := range h.Windows {
 			k := sessionKey(h.Host, w.Session, w.ID)
-			if rt, ok := w.Spec(); ok && rt.PendingNamesAsk {
+			if rt, ok := w.Spec(); ok && rt.PendingNamesAsk && !(rt.WaitsUnnamed && (w.Pending == nil || w.Pending.Kind == "")) {
 				// A waiting window of a runtime that names its asks
 				// (opencode): what its host says it waits on (opencode's asks,
 				// attention_opencode.go). Its Pending names the ask; a host
@@ -675,6 +760,12 @@ func (s *Server) waitingSessionsIn(ctx context.Context, hs []mirror.HostView) []
 				continue
 			}
 			if !w.Claude {
+				// A window whose host says what it waits on without naming an ask
+				// (the prompt in Codex's own terminal): one waiting session,
+				// answered there.
+				if rt, ok := w.Spec(); ok && rt.Caps.Prompts && w.Status == mirror.StatusWaiting {
+					waiting[k] = wait{since: w.StatusSince, pending: w.Pending, offline: !h.Online}
+				}
 				continue
 			}
 			if e, ok := held[h.Host+"\x00"+w.ClaudeSession]; ok && w.ClaudeSession != "" {
@@ -698,6 +789,9 @@ func (s *Server) waitingSessionsIn(ctx context.Context, hs []mirror.HostView) []
 			claudeSession: e.ClaudeSession, Offline: wt.offline, Link: ref.ViewPath(), card: attentionCard{ref: ref}}
 		if e.ClaudeSession != "" {
 			it.subject = focus.MirrorSubject(e.ClaudeSession)
+		} else if key := e.SessionKey(); key != "" && !wt.openCode {
+			// Another runtime's session (Codex), by its key, as openCodeItem's.
+			it.claudeSession, it.subject = key, focus.MirrorSubject(key)
 		}
 		if wt.openCode {
 			s.openCodeItem(&it, e, wt.pending, wt.answers)
@@ -736,6 +830,19 @@ func (s *Server) waitingSessionsIn(ctx context.Context, hs []mirror.HostView) []
 			it.Since = time.UnixMilli(wt.since)
 		}
 		out = append(out, it)
+	}
+	// A window its owner marked Done on the Asks page, still waiting the wait
+	// it was Done for, is out of the queue — of the page, the count and the
+	// diff, whose push it clears (asks_inline.go). One session state covers is
+	// an episode's, never left out here.
+	if owner := requestOwner(ctx); owner > 0 {
+		out = s.withoutWaitsDone(ctx, owner, out, func(it attentionItem) bool {
+			if !s.sessionStateOn() {
+				return false
+			}
+			_, _, _, ok := episodeCover(hs, it)
+			return ok
+		})
 	}
 	// 🔴 NAMED HERE, NOT ONLY IN withFocus: a held question or a waiting
 	// window is PUSHED from this list directly (the queue's diff, an
@@ -861,6 +968,23 @@ func (s *Server) attentionItems(ctx context.Context) ([]attentionItem, error) {
 type asksRead struct {
 	hosts   []mirror.HostView
 	waiting []attentionItem
+	// inline: the read is for a render that draws the cards' controls — the
+	// Asks page and its live list (asksPageRead). The counts and the badges
+	// read the same rows without them: no reply form is built and no send
+	// queue is read for a row nobody draws.
+	inline bool
+	// unnamed: the caller names the stalled rows itself, from a read it makes
+	// once (the phone's summary, phone_summary.go), so none is made per row.
+	// Which rows there are does not depend on it.
+	unnamed bool
+}
+
+// asksPageRead is readAsks for the Asks page and its live list: the rows'
+// inline controls drawn (asksRead.inline).
+func (s *Server) asksPageRead(ctx context.Context) asksRead {
+	rd := s.readAsks(ctx)
+	rd.inline = true
+	return rd
 }
 
 // readAsks is the one asksRead of an Asks render.
@@ -894,6 +1018,12 @@ func (s *Server) attentionItemsWith(ctx context.Context, hs []mirror.HostView, w
 			// A question to the chief is the chief's (chief_ask_tool.go), not
 			// the owner's: the chief asks the owner with attention_ask if it must.
 			if a.ToChief {
+				continue
+			}
+			// A phone decision card is the PHONE's face of an item the queue
+			// already lists (its draft, its batch, its officer's page):
+			// listed once, there (phone_decisions.go).
+			if a.PhoneDecision != nil {
 				continue
 			}
 			// A mirrored session's ask (and a notice's window) is named from
@@ -1053,15 +1183,41 @@ func attentionFocusHTML(title string, age ui.FocusAge) string {
 // asks are that very session's, and a link to the page already open is noise.
 func (s *Server) withAskBoxes(ctx context.Context, items []attentionItem, links bool) {
 	withAskPages(ctx, items)
+	s.withAskSenders(ctx, items)
+	defer s.withAskSources(ctx, items, links)
 	owner := requestOwner(ctx)
 	dict := s.dictatePath()
 	// The step-up cards whose draft the reader may decide here: their drafts
 	// are read together after the loop (stepUpDraftsFor, one batch, no sweep).
 	var stepUps []int
+	// Whether the viewer's browser sign-in is stale now, read once (a say-so
+	// ask's step-up, below).
+	stale, staleRead := false, false
+	staleSignIn := func() bool {
+		if !staleRead {
+			stale, staleRead = s.staleBrowserSignIn(ctx), true
+		}
+		return stale
+	}
 	for i := range items {
-		if items[i].Kind == attentionKindNotice && links && owner > 0 {
-			// A notice has no answer box (so no mic): only its session.
-			items[i].sessionLink = s.attentionSessionPath(ctx, owner, items[i])
+		if (len(items[i].refs) > 0 || items[i].Context != nil) && (items[i].Kind == attentionKindAsk || items[i].Kind == attentionKindNotice) {
+			// Its reference cards and work chips, the item it was raised from
+			// first, read NOW as the reader (ask_refs.go).
+			items[i].refCards = s.askRefCards(ctx, askReadRefs(items[i].refs, items[i].Context))
+		}
+		if items[i].Kind == attentionKindNotice && owner > 0 {
+			// A notice has no answer box (so no mic): only its session — and,
+			// for a scheduled job's, the job's card (hostjobs_notice.go); for
+			// the chief's slots card, its rows (chief_slots_card.go).
+			if s.hostJobs != nil && strings.HasPrefix(items[i].Source, hostJobNoticeLabelPrefix) {
+				items[i].hostJob = s.hostJobCardByID(ctx, items[i].AskID)
+			}
+			if items[i].chiefSlotsCard {
+				items[i].slots = s.chiefSlotsViewByID(ctx, items[i].AskID, chiefSlotsBackFeed)
+			}
+			if links {
+				items[i].sessionLink = s.attentionSessionPath(ctx, owner, items[i])
+			}
 			continue
 		}
 		if items[i].Kind != attentionKindAsk {
@@ -1100,6 +1256,12 @@ func (s *Server) withAskBoxes(ctx context.Context, items []attentionItem, links 
 				items[i].proposal = proposalUnreadBody
 			}
 			items[i].Options = withoutProposalStarts(items[i].proposal, items[i].Options)
+		} else if items[i].saySoAsk && owner > 0 && items[i].owner == owner && items[i].watchOnly == "" && staleSignIn() {
+			// A plain question whose answer would be the owner's say-so, on
+			// a stale sign-in, confirms first (chief_say_so.go). The stamp
+			// came with the item (askItem): no read here, so a list composed
+			// without a full store draws as before.
+			items[i].stepUpWhy = SaySoAskStepUpWhy()
 		}
 		if links && owner > 0 {
 			items[i].sessionLink = s.attentionSessionPath(ctx, owner, items[i])
@@ -1133,10 +1295,9 @@ func (s *Server) withAskBoxes(ctx context.Context, items []attentionItem, links 
 	}
 }
 
-// askViewInSession is the label of the ask page's link to the session an ask
-// is about (attention_ask_page.go), for a mirrored session and an agent alike.
-// The Asks list says no words for it: its card's head IS that link
-// (attentionHeadHTML).
+// askViewInSession is the label of the link to the session an ask is about,
+// for a mirrored session and an agent alike: the first chip of an ask's
+// source row (askSourceChips), and a waiting session's footer link.
 const askViewInSession = "View in session"
 
 // --- changes: SSE, push, waiters ---------------------------------------------
@@ -1174,8 +1335,12 @@ func attentionNotification(it attentionItem, update bool) RouterNotification {
 	keep := it.target
 	if it.Name != "" {
 		// The name is plain already (internal/sessionname): kept whole, so
-		// the push's own title rule does not plain it a second time.
+		// the push's own title rule does not plain it a second time — as the
+		// title names it (an ask's: capSenderWho).
 		keep = it.Name
+		if it.Kind == attentionKindAsk {
+			keep = capSenderWho(it, it.Name)
+		}
 	}
 	url := attentionOpenURL(it.Key)
 	if it.officerAsk {
@@ -1183,6 +1348,9 @@ func attentionNotification(it attentionItem, update bool) RouterNotification {
 		// (officer_push.go). Read here, not at the filing, so a re-push
 		// (repushAsk, the suggestions) opens the same card.
 		url = officerDecisionCard(officerPushAsk, officerCardRef{ID: it.Key})
+	}
+	if it.pushURL != "" {
+		url = it.pushURL
 	}
 	n := RouterNotification{Type: attentionNotificationType, ID: it.Key, Title: attentionPushTitle(it), Body: attentionPushBody(it),
 		Tag: attentionTag(it.Key), Data: map[string]string{"url": url}, Update: update, TitleKeep: keep}
@@ -1197,7 +1365,14 @@ func attentionNotification(it attentionItem, update bool) RouterNotification {
 		// The signed ask actions are routed wherever the asks are
 		// (device_actions.go): this item is one, so they are offered.
 		n.AskActions = true
+		// An officer's task's dispatch card: its two buttons only.
+		n.AskOptionsOnly = it.optionsOnly
+		// An officer draft's card for a draft_media phone: what to fetch and
+		// check before it draws Approve.
+		n.Draft = it.phoneDraft
 	}
+	// Its kind and, for a plain ask, the ask its buttons may answer.
+	n.pushKind, n.inlineAsk = attentionPushKind(it)
 	return n
 }
 
@@ -1218,10 +1393,16 @@ func cleanChips(chips []string) []string {
 // in its body (attentionPushBody).
 const sessionPushTitle = "A session is waiting on you"
 
-// attentionPushTitle names WHO: "<asker> is asking" for an ask and a held
-// question (the source is a title, plained once at the sink, goNotify); a
-// waiting session's fixed sessionPushTitle.
+// attentionPushTitle names WHO: "<asker> asks" for an ask (the frame's who:
+// ask_frame.go), "<where> is asking" for a held question (the source is a
+// title, plained once at the sink, goNotify); a waiting session's fixed
+// sessionPushTitle.
 func attentionPushTitle(it attentionItem) string {
+	if it.pushTitle != "" && (it.Kind == attentionKindAsk || it.chiefSlotsCard) {
+		// An officer's task's dispatch card names what it asks to do; the
+		// chief's slots card, that its slots are full.
+		return it.pushTitle
+	}
 	if it.stepUp != nil && it.Kind == attentionKindAsk {
 		// A step-up card names what it asks to do ("Post to X?").
 		return stepUpTitleText(it.stepUp)
@@ -1232,9 +1413,11 @@ func attentionPushTitle(it attentionItem) string {
 	case attentionKindNotice:
 		// A notice asks nothing: it names the session (its stable name when
 		// it has one, else where to look: sessionKeyWhere).
-		return itemWho(it) + noticePushTitleSuffix
+		return itemWho(it) + noticeTitleSuffix(it)
+	case attentionKindQuestion:
+		return itemWho(it) + heldPushTitleSuffix
 	}
-	return itemWho(it) + askPushTitleSuffix
+	return capSenderWho(it, itemWho(it)) + askPushTitleSuffix
 }
 
 // stepUpPushText is step-up card c's push body before its cut: its why, its
@@ -1254,9 +1437,13 @@ func stepUpPushText(c *attention.StepUpCard) string {
 	return strings.Join(parts, " · ")
 }
 
-// askPushTitleSuffix follows the asker in an ask's or a held question's
-// notification title.
-const askPushTitleSuffix = " is asking"
+// askPushTitleSuffix follows the asker in an ask's notification title
+// ("Product officer (Acme) asks"), and heldPushTitleSuffix a held question's
+// (a session's own AskUserQuestion: "fern is asking").
+const (
+	askPushTitleSuffix  = " asks"
+	heldPushTitleSuffix = " is asking"
+)
 
 // attentionCodenameTitle is item it's push title with its window's codename
 // first (names.go codenameTitle), for an owner who turned on "Start
@@ -1267,17 +1454,20 @@ const askPushTitleSuffix = " is asking"
 // before notifyName's decorated one. "" (the title as it is) for no window, or
 // for an ask, question or notice with no human name.
 func attentionCodenameTitle(it attentionItem) (title, keep string) {
-	if it.stepUp != nil && it.Kind == attentionKindAsk {
-		// A step-up card is muster's own: no window to name.
+	if (it.stepUp != nil || it.pushTitle != "") && (it.Kind == attentionKindAsk || it.chiefSlotsCard) {
+		// A step-up card is muster's own: no window to name (nor has the
+		// chief's slots card).
 		return "", ""
 	}
 	switch it.Kind {
 	case attentionKindSession:
 		return codenameLed(sessionPushTitle, it.at)
 	case attentionKindNotice:
-		return codenameTitle(it.human, noticePushTitleSuffix, it.at)
+		return codenameTitle(it.human, noticeTitleSuffix(it), it.at)
+	case attentionKindQuestion:
+		return codenameTitle(it.human, heldPushTitleSuffix, it.at)
 	}
-	return codenameTitle(it.human, askPushTitleSuffix, it.at)
+	return codenameTitle(capSenderWho(it, it.human), askPushTitleSuffix, it.at)
 }
 
 // itemWho is who an item's push title names: the session's stable name when it
@@ -1291,6 +1481,19 @@ func itemWho(it attentionItem) string {
 
 // noticePushTitleSuffix follows a notice's place in its notification title.
 const noticePushTitleSuffix = " may be waiting on you"
+
+// landerNoticeTitleSuffix is that of the Lander's notices: most of them report
+// and ask nothing, and one that needs its owner says so in its text.
+const landerNoticeTitleSuffix = " has news for you"
+
+// noticeTitleSuffix is what follows notice it's name, in its notification's
+// title and as its page's heading.
+func noticeTitleSuffix(it attentionItem) string {
+	if it.fromLander {
+		return landerNoticeTitleSuffix
+	}
+	return noticePushTitleSuffix
+}
 
 // attentionPushBody is an item's notification body.
 //
@@ -1317,8 +1520,14 @@ const noticePushTitleSuffix = " may be waiting on you"
 // through the title rule: textplain drops a fenced code block whole, and the
 // command a question asks about is exactly what must not vanish from it.
 //
-// Other notifications are unchanged: a reply draft's (draftPushBody) still
-// says who and where only — and so does its body here, so this is every
+// 🔴 AN OFFICER'S DRAFT THE PHONE SHOWS WHOLE CARRIES ITS TEXT (owner decision
+// "Drafts Approve/Reject with full text shown", so the owner approves only what
+// they read): its phone decision card is an ask item whose pushText is the
+// draft's exact text (phoneCardItem, fileDraftCard), drawn here like an ask's.
+//
+// A draft ITEM (attentionKindPlugin: any pending draft as the Asks page and
+// the attention summary list it) still says who and where only —
+// draftPushBody — and so does its body here, so this is every
 // item's lock-screen text (the attention summary reads it,
 // attention_summary.go): a draft item carries its draftPushBody in pushText,
 // and one without (built elsewhere) says DraftPushBody, never its message.
@@ -1331,6 +1540,10 @@ func attentionPushBody(it attentionItem) string {
 		}
 		return DraftPushBody
 	case attentionKindNotice:
+		if it.chiefSlotsCard && it.pushText != "" {
+			// The chief's slots card: what it asks, under its title.
+			return push.CutClusters(pushLine(it.pushText), attentionPushBodyMax)
+		}
 		// The session's focus title, then the chief's message: no options
 		// line, because a notice has none (and no buttons, payload v2's `ask`
 		// is not sent for it: attentionNotification).
@@ -1354,6 +1567,18 @@ func attentionPushBody(it attentionItem) string {
 		// line (Confirm and Refuse are the notification's own buttons).
 		return push.CutClusters(pushLine(it.pushText), attentionPushBodyMax)
 	}
+	if it.optionsOnly && it.pushText != "" && it.Kind == attentionKindAsk {
+		// An officer's task's dispatch card: its lines (task, where, repository,
+		// brief), each one line, no options line (Approve and start and Don't
+		// start are the notification's own buttons).
+		var parts []string
+		for _, l := range strings.Split(it.pushText, "\n") {
+			if l = pushLine(l); l != "" {
+				parts = append(parts, l)
+			}
+		}
+		return push.CutClusters(strings.Join(parts, "\n"), attentionPushBodyMax)
+	}
 	opts := ""
 	listed := it.Options
 	if it.Kind == attentionKindQuestion {
@@ -1369,6 +1594,9 @@ func attentionPushBody(it attentionItem) string {
 		if len(parts) > 0 {
 			opts = push.CutClusters("Options: "+strings.Join(parts, " · "), attentionPushOptionsMax)
 		}
+	}
+	if it.Kind == attentionKindAsk && it.pushText == "" {
+		return askPushBodyOf(it, opts)
 	}
 	room := attentionPushBodyMax
 	if opts != "" {
@@ -1397,6 +1625,43 @@ func attentionPushBody(it attentionItem) string {
 		return opts
 	}
 	return q + "\n" + opts
+}
+
+// askPushBodyOf is an ask's notification body (operator decision: the
+// headline and the options, the full question after them): its headline
+// (askPushHeadline — "Summary: …" when it is muster's), then its options line
+// (opts, already cut), then — when the question says more than its headline
+// (askPushHasMore) — the question, one line, cut to what is left of
+// attentionPushBodyMax. The phone shows the first line collapsed and the
+// whole body expanded (payload v2's body, BigTextStyle: docs/push.md).
+func askPushBodyOf(it attentionItem, opts string) string {
+	var parts []string
+	if h := askPushHeadline(it); h != "" {
+		parts = append(parts, h)
+	}
+	// a contract ask: its recommendation (or what the answer is used for)
+	// before the options, the no-answer line after them
+	before, after := askContractPushLines(it)
+	parts = append(parts, before...)
+	if opts != "" {
+		parts = append(parts, opts)
+	}
+	parts = append(parts, after...)
+	// Judged on the redacted text, as the headline was made (askPushHeadline).
+	red := it
+	red.Text, red.headline, red.headlineSummary = redact.Secrets(it.Text), redact.Secrets(it.headline), redact.Secrets(it.headlineSummary)
+	if askPushHasMore(red) || len(parts) == 0 {
+		used := 0
+		for _, p := range parts {
+			used += utf8.RuneCountInString(p) + 1 // and its line break
+		}
+		if room := attentionPushBodyMax - used; room > 1 {
+			if q := push.CutClusters(pushLine(it.Text), room); q != "" {
+				parts = append(parts, q)
+			}
+		}
+	}
+	return push.CutClusters(strings.Join(parts, "\n"), attentionPushBodyMax)
 }
 
 // noticePushFocusLine is a notice's push line for its session's focus title
@@ -1431,8 +1696,29 @@ func pushLine(s string) string {
 }
 
 // attentionClear closes an item's notification on owner's devices.
+//
+// 🔴 THE ONE WITHDRAWAL OF AN ATTENTION ITEM, whatever settled it: every path
+// that answers, decides, cancels, expires or withdraws an ask reaches it
+// through askSettled, and an ended episode through clearEpisode
+// (TestEveryAttentionSettleReachesTheOneWithdrawal holds the callers). It goes
+// to every device of the owner's (goNotify's fan-out) and is never muted (a
+// withdrawal is not a notification; the `resolved` toggle is a task's own).
+// An ask's is sent in order with its tag's other ordered sends and AGAIN after
+// one fan-out while the ask is still settled (withdrawSettled,
+// attentionKeySettled), so one that overtook its own push, or was lost on the
+// way, does not leave the notification up for good. An episode's is sent once:
+// clearEpisode already holds it until its push has landed, claims it, and the
+// state pass's backstop retries it.
 func (s *Server) attentionClear(owner int64, key string) {
-	s.goNotify(owner, push.EventResolved, RouterNotification{Type: push.TypeResolved, ID: key, Tag: attentionTag(key)}, nil)
+	if episodeKeyID(key) > 0 {
+		s.goNotify(owner, push.EventResolved, RouterNotification{Type: push.TypeResolved, ID: key, Tag: attentionTag(key), unmuted: true}, nil)
+		return
+	}
+	s.withdrawSettled(context.Background(), owner, key, attentionTag(key), func(rctx context.Context) bool {
+		// Read as the owner, at the re-check (no read on the caller's path).
+		settled, known := s.attentionKeySettled(s.attentionPrincipal(rctx, owner), key)
+		return known && settled
+	})
 }
 
 // attentionTag is an item's notification tag.
@@ -1443,6 +1729,12 @@ func attentionTag(key string) string { return "attention-" + key }
 func (s *Server) askSettled(a attention.Ask) {
 	s.attentionClear(a.Owner, attentionAskKey(a.ID))
 	s.attentionChanged(a.Owner, attentionAskKey(a.ID))
+	// A confirmation card that would answer this ask can only be refused now:
+	// it is closed with it (host_stepup.go).
+	s.closeAnswerStepUps(a)
+	// The one notification about several dropped messages goes with the last of them
+	// (dropped_messages.go).
+	s.clearDroppedPush(a)
 }
 
 // attentionRepushAfter: a session that goes waiting again within this long of
@@ -1761,14 +2053,22 @@ func (s *Server) RunAttentionSweep(ctx context.Context, interval time.Duration) 
 		s.wakeDraftOutcomesDue(ctx)
 		s.deliverDueWakes(ctx)
 		s.putDueQuestions(ctx)
+		// An officer's task handed to the chief (officer_task_handoff.go).
+		s.putDueHandoffs(ctx)
 		s.expireDraftNotes(ctx)
 		// A plugin pairing request that expired undecided (plugin_pairing.go).
 		s.withdrawExpiredPairs(ctx)
 		s.lapseDraftChecks(ctx)
 		s.recheckOfflineHosts()
+		// A message the chief took and did nothing with (dropped_messages.go).
+		s.sweepDroppedMessages(ctx)
 		s.sweepUnroutedMessages(ctx)
+		// A task the chief took and did nothing with (task_turn_ended.go).
+		s.sweepUnansweredTasks(ctx)
 		// The answer-attempt log's retention (ask_attempts.go): hourly.
 		s.pruneAskAttempts(ctx)
+		// The error log's retention (errors.go): hourly.
+		s.pruneErrorLog(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -1794,6 +2094,8 @@ func (s *Server) expireAsks(ctx context.Context) {
 func (s *Server) registerAttentionRoutes(mux Mux) {
 	mux.HandleFunc("GET "+attentionPath, s.requireSession(s.handleAttentionPage))
 	mux.HandleFunc("GET "+attentionPath+"/items", s.requireSession(s.handleAttentionItems))
+	// The History page (asks_history.go): Done, the decided drafts, Nudges, the Log.
+	mux.HandleFunc("GET "+asksHistoryPath, s.requireSession(s.handleAsksHistory))
 	mux.HandleFunc("GET "+asksDraftsPath, s.requireSession(s.handleAsksDrafts))
 	mux.HandleFunc("GET "+attentionAskerPath, s.requireSession(s.handleAttentionAsker))
 	mux.HandleFunc("GET "+attentionOpenPath+"{key}", s.requireSession(s.handleAttentionOpen))
@@ -1805,6 +2107,15 @@ func (s *Server) registerAttentionRoutes(mux Mux) {
 	mux.HandleFunc("GET "+attentionSummaryPath, s.requireAPIToken(s.handleAttentionSummary))
 	mux.HandleFunc("POST "+attentionPath+"/asks/{id}/answer", s.requireOperatorWrite(s.handleAttentionAnswerForm))
 	mux.HandleFunc("POST "+attentionPath+"/asks/{id}/cancel", s.requireOperatorWrite(s.handleAttentionCancelForm))
+	// A row's Stop on the chief's slots card (chief_slots_card.go): the
+	// owner's session, the provisioner and same-origin are its wrappers; the
+	// handler checks the card is the reader's own and the agent one of its
+	// listed slots, and stops through the agent page's own lifecycle.
+	// The pattern is spelled literally (provisioner_seam_test derives the
+	// provisioner's routes from literal patterns); it equals chiefSlotsStopPath.
+	mux.HandleFunc("POST /asks/chief-slots/{ask}/agents/{id}/stop", s.requireSession(s.requireLifecycleProvisioner(s.requireSameOrigin(s.handleChiefSlotsStop))))
+	// …and at its old address (asks_legacy.go), spelled literally too.
+	mux.HandleFunc("POST /attention/chief-slots/{ask}/agents/{id}/stop", s.requireSession(s.requireLifecycleProvisioner(s.requireSameOrigin(s.handleChiefSlotsStop))))
 	// A step-up card's Confirm or Refuse in the browser, each behind a passkey
 	// ceremony made for that card (stepup_web_confirm.go).
 	mux.HandleFunc("POST "+attentionPath+"/asks/{id}/stepup/passkey/options", s.requireOperatorWrite(s.handleStepUpCardPasskeyOptions))
@@ -1812,11 +2123,19 @@ func (s *Server) registerAttentionRoutes(mux Mux) {
 	mux.HandleFunc("POST "+attentionPath+"/asks/{id}/redeliver", s.requireOperatorWrite(s.handleAttentionRedeliverForm))
 	// A session wake's Retry delivery (session_wake.go): a draft card's.
 	mux.HandleFunc("POST "+attentionPath+"/wakes/{id}/retry", s.requireOperatorWrite(s.handleSessionWakeRetry))
+	// A waiting window's Done and a stalled row's Dismiss (asks_inline.go).
+	mux.HandleFunc("POST "+asksWaitDonePath, s.requireOperatorWrite(s.handleAsksWaitDone))
+	mux.HandleFunc("POST "+asksEpisodeDismissPath, s.requireOperatorWrite(s.handleAsksEpisodeDismiss))
 	mux.HandleFunc("POST "+attentionOpenCodePath, s.requireOperatorWrite(s.handleAttentionOpenCodeAnswer))
+	// THE OLD ADDRESS, /attention (asks_legacy.go): every page under it
+	// redirects to its /asks address; its forms' posts are still taken.
+	s.registerLegacyAttentionRoutes(mux)
 }
 
-// handleAttentionPage is GET /attention, the Asks page (asks_drafts.go):
-// served when the queue or plugins (its Reply drafts tab) is.
+// handleAttentionPage is GET /asks, the Asks page: ONE feed of
+// everything waiting on the owner (asks_history.go). An old ?tab= naming
+// what is no longer waiting (Done, the decided drafts, Nudges, the Log) goes
+// to the History page on that tab (asksTabDestination).
 func (s *Server) handleAttentionPage(w http.ResponseWriter, r *http.Request) {
 	if s.ext.Attention == nil && s.ext.Plugins == nil && !s.chiefNudgesOn() {
 		http.NotFound(w, r)
@@ -1829,21 +2148,36 @@ func (s *Server) handleAttentionPage(w http.ResponseWriter, r *http.Request) {
 		s.writeAsksSearchLive(w, r)
 		return
 	}
+	if to := asksTabDestination(r.URL.Query()); to != "" {
+		http.Redirect(w, r, to, http.StatusFound)
+		return
+	}
 	s.renderAttentionPage(w, r, http.StatusOK, "")
 }
 
-// renderAttentionPage is the Asks page on the tab the request names.
+// renderAttentionPage is the Asks page the request names: the feed, or — for
+// a ?tab= that names one of its tabs — the History page.
 func (s *Server) renderAttentionPage(w http.ResponseWriter, r *http.Request, code int, problem string) {
-	s.renderAsksPage(w, r, code, problem, asksTab(r), asksFocus(r))
+	s.renderAsksPage(w, r, code, problem, r.URL.Query().Get(asksTabParam), asksFocus(r))
 }
 
-// renderAsksPage writes the Asks page on tab: with plugins served, the Ask
-// and Reply drafts tabs (asks_drafts.go); without, the Ask list alone. focus
-// (0 for none) is a draft drawn whatever the views' cut (readDraftViews).
+// renderAsksPage writes the Asks page for tab — the History page on its tab
+// when tab names one of them (asksHistoryTabOf: Done, the decided drafts,
+// Nudges, the Log), else the feed. focus (0 for none) is a draft drawn
+// whatever the views' cut (readDraftViews).
 func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int, problem, tab string, focus int64) {
+	if h := asksHistoryTabOf(tab); h != "" {
+		s.renderAsksHistory(w, r, code, problem, h)
+		return
+	}
+	// THE STREAM'S MARK, read BEFORE any list below: the live script re-reads
+	// the list when its stream's hello says an event was published since
+	// (ui.AttentionLiveScript). Read after, an ask filed in between would be
+	// missing from the page AND match the hello.
+	mark := s.streamMark(r.Context())
 	// THE SEARCH (asks_search.go): ?q= on the page itself. Submitted (Enter,
 	// or a link), an id that finds exactly one thing goes straight to it;
-	// anything else lists its results where the tabs would be. (The box's
+	// anything else lists its results where the feed would be. (The box's
 	// live request never reaches here: handleAttentionPage answers it.)
 	searchRaw, search, searching := asksSearchRequest(r)
 	var found asksSearchResult
@@ -1852,7 +2186,7 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 	} else {
 		searching = false
 	}
-	rd := s.readAsks(r.Context()) // the render's one hub read (asksRead)
+	rd := s.asksPageRead(r.Context()) // the render's one hub read (asksRead)
 	// THE FILTER (asks_filter.go): ?type= and ?from=, over every list below.
 	flt := s.requestAsksFilter(r, func() []mirror.HostView { return rd.hosts })
 	if searching {
@@ -1867,6 +2201,7 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 	items, err := s.attentionItemsWith(r.Context(), rd.hosts, rd.waiting)
 	s.withFocus(r.Context(), items)
 	s.withAskBoxes(r.Context(), items, true)
+	s.withSessionReplies(r.Context(), items, rd.hosts)
 	if err != nil {
 		s.logger.Printf("attention: page: %v", err)
 		if problem == "" {
@@ -1875,26 +2210,30 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 	}
 	var b strings.Builder
 	now := s.now() // the server's clock: a focus title's age is the chief's and the push's (FocusAgeOf)
-	// The lists the filter and its chips read: the drafts, the answers.
+	// The drafts awaiting a decision: cards of the feed.
 	var pending, archived []plugins.DraftCard
 	draftsOK := true
 	if s.ext.Plugins != nil {
 		pending, archived, draftsOK = s.readDraftViews(r.Context(), focus)
 	}
-	// THE DONE TAB's page (asks_done.go): ?before= names it, the filter
-	// narrows it.
-	done := s.readDone(r.Context(), parseDoneCursor(r.URL.Query().Get(asksBeforeParam)), flt, func() []mirror.HostView { return rd.hosts })
+	// A DECIDED draft a link names (?draft=, an old ?tab=drafts#draft-4 for
+	// a draft decided meanwhile) is no longer in the feed: it is the History
+	// page's, where its card is.
+	if focus > 0 && code == http.StatusOK && problem == "" && !searching && slices.ContainsFunc(archived, func(c plugins.DraftCard) bool { return c.Draft.ID == focus }) &&
+		!slices.ContainsFunc(pending, func(c plugins.DraftCard) bool { return c.Draft.ID == focus }) {
+		http.Redirect(w, r, draftDecidedLink(focus), http.StatusFound)
+		return
+	}
 	var searchItems []attentionItem
 	for _, a := range found.asks {
 		searchItems = append(searchItems, searchItem(a))
 	}
-	seen := make([]plugins.DraftCard, 0, len(pending)+len(archived)+len(found.drafts))
-	seen = append(append(append(seen, pending...), archived...), found.drafts...)
-	x := s.readAskSources(r.Context(), seen, items, done.read, searchItems)
+	seen := make([]plugins.DraftCard, 0, len(pending)+len(found.drafts))
+	seen = append(append(seen, pending...), found.drafts...)
+	x := s.readAskSources(r.Context(), seen, items, searchItems)
 	var feed string
 	var open int
-	// The Open feed's items (askFeedNow's): read once, for the feed and the
-	// chips.
+	// The feed's items (askFeedNow's): read once, for the feed and the count.
 	page, rows, rowsN := s.asksPage(r.Context(), items, rd, now)
 	// A card a decision just closed (?settled=, asks_done.go): drawn settled
 	// in its old spot, never counted, whatever the filter.
@@ -1920,75 +2259,51 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 		}
 		feed, _ = askFeedHTML(page, rows, rowsN, now)
 	}
-	// THE CARD FEED (asks_feed.go): the heading and the open count, then the
-	// tabs, each a feed of cards.
+	// THE HEADING: the name, the open count, the way to History and the
+	// search box (asks_search.go) — on one row, so the feed starts right
+	// under it. A filter rides along on the search's submit and its live
+	// search.
 	b.WriteString(`<section class="flex flex-col gap-3" data-testid="attention-page">
 <div class="flex items-center gap-2 px-1"><h1 class="text-balance text-base font-semibold text-fg">Asks</h1>` + ui.AsksOpenCountHTML(open) +
-		// THE SEARCH BOX ends the heading's row (asks_search.go): on it, not
-		// under it, so the feed starts where it did but for a few pixels. A
-		// filter rides along on its submit and its live search.
-		ui.AsksSearchFormHTML(attentionPath, searchRaw, asksSearchKeep(flt)...) + `</div>
+		asksHistoryLinkHTML() + ui.AsksSearchFormHTML(attentionPath, searchRaw, asksSearchKeep(flt)...) + `</div>
 `)
-	// THE CHIPS (asks_filter.go), under the search box: counted over what the
-	// page shows — the search's results while it searches, else the Open,
-	// Done (the page of it read) and Drafts tabs.
-	counts := newAsksChipCounts(flt)
-	if searching {
-		counts.addItems(x, searchItems)
-		counts.addDrafts(x, found.drafts)
-	} else {
-		counts.addItems(x, askTabItems(withoutSettled(page)))
-		counts.addItems(x, done.read)
-		counts.addDrafts(x, pending)
-		counts.addDrafts(x, archived)
-	}
-	b.WriteString(ui.AsksChipsHTML(asksChipsView(flt, counts, r.URL.Query())))
 	b.WriteString(problemNode(problem))
-	// THE RESULTS REGION, then THE PAGE (tabs and what goes over them), both
-	// always drawn: while the region holds results the stylesheet hides the
-	// page, so the search as you type can empty it and the page is back, live,
-	// with no reload (ui/asks_search.go).
+	// THE RESULTS REGION, then THE FEED (and what goes over it), both always
+	// drawn: while the region holds results the stylesheet hides the feed, so
+	// the search as you type can empty it and the feed is back, live, with no
+	// reload (ui/asks_search.go).
 	results := ""
 	if searching {
 		results = asksSearchHTML(searchRaw, searchFiltered(found, flt, x), now)
 	}
 	b.WriteString(ui.AsksSearchRegionHTML(results))
 	b.WriteString(`<div class="` + ui.AsksMainClass + `" data-asks-main>`)
-	if flt.window != nil {
-		// A session page's badge (a window: no chip names it) says whose asks
-		// these are.
-		b.WriteString(ui.AsksFilterHTML(flt.label, asksChipHref(r.URL.Query(), flt.typ, "")))
+	if flt.on() {
+		// The address's filter (a session page's badge links with ?from=)
+		// says whose asks these are, and how to see all of them.
+		b.WriteString(ui.AsksFilterHTML(flt.label, asksFilterHref(attentionPath, r.URL.Query(), "", "")))
 	}
 	b.WriteString(attentionNotice(r))
 	// The feed's notice: a card post refused after the card left the page.
 	b.WriteString(ui.AsksFeedNoticeHTML)
-	askList := `<ul id="attention-items" class="` + ui.AsksFeedClass + `" data-testid="attention-items" data-asks-feed aria-live="polite">` + feed + `</ul>`
-	// The Done feed keeps its old id (#attention-answered): asks_done.go.
-	answered := `<ul id="attention-answered" class="` + ui.AsksFeedClass + `" data-testid="attention-answered" data-asks-feed>` + doneFeedHTML(done, flt, r.URL.Query(), now) + `</ul>`
-	// ALWAYS TABS (Open and Done at least). The Log tab
-	// (ask_log_read.go) is drawn only with the ask log on.
 	if !draftsOK && problem == "" {
 		b.WriteString(problemNode("The reply drafts could not be read."))
 	}
-	pending, archived = flt.draftCards(x, pending), flt.draftCards(x, archived)
-	nudges := ""
-	if s.chiefNudgesOn() {
-		nudges = s.chiefNudgesPanelHTML(r.Context(), now)
-	}
-	// The log is read only when the page is opened ON its tab; otherwise the
-	// panel is a placeholder the page's script fills when the tab is opened.
-	logPanel := ""
-	switch {
-	case s.askLogStore() == nil:
-		// The ask log off: no Log tab (asksTabsHTML), and ?tab=log opens Open.
-	case tab == asksTabLog:
-		logPanel = s.askLogPanelHTML(r.Context(), r.URL.Query())
-	default:
-		logPanel = askLogLazyHTML(r.URL.Query())
-	}
+	b.WriteString(draftsFeedChangedHTML)
+	pending = feedDrafts(flt.draftCards(x, pending), flt)
 	contentPending, contentReview := s.readContentCards(r.Context())
-	content := contentCardsHTML(contentPending, contentReview, time.Now(), cardPlace{})
-	b.WriteString(s.asksTabsHTMLWith(askList, answered, s.ext.Plugins != nil, pending, archived, content, nudges, logPanel, tab))
+	// THE ONE FEED (asks_history.go): one auto-fill grid (ui.AsksFeedGridClass)
+	// whose cards are three lists' — the content sets, the queue's
+	// (#attention-items, kept live by the queue's event) and the reply
+	// drafts awaiting a decision (#asks-drafts-pending, re-drawn only when
+	// their set is unchanged: APPROVE WHAT YOU SAW, asks_drafts.go) — each a
+	// part of the grid (display: contents), so they read as one list.
+	b.WriteString(`<div class="` + ui.AsksFeedGridClass + `" data-asks-feed-grid>`)
+	b.WriteString(contentCardsListHTML(contentPending, contentReview, time.Now(), cardPlace{}, ui.AsksFeedPartClass))
+	b.WriteString(`<ul id="attention-items" class="` + ui.AsksFeedPartClass + `" data-testid="attention-items" data-asks-feed aria-live="polite">` + feed + `</ul>`)
+	b.WriteString(`<ul id="asks-drafts-pending" class="` + ui.AsksFeedPartClass + `" data-testid="drafts-pending" data-draft-ids="` + draftIDs(pending) + `">` +
+		draftsFeedHTML(pending, s.withDictation(cardPlace{})) + `</ul>`)
+	b.WriteString(`</div>`)
 	empty := ui.AsksAllClearHTML
 	if flt.on() {
 		empty = asksFilterEmptyHTML("")
@@ -1996,29 +2311,25 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 	b.WriteString(`</div>
 </section>
 <template id="asks-empty-tpl">` + empty + `</template>
-<template id="asks-drafts-wait-tpl">` + ui.AsksDraftsWaitHTML(2) + `</template>
 `)
 	if flt.on() {
 		// The live lists keep the filter.
-		b.WriteString(ui.AttentionLiveScript("attention-items", "/attention/items?"+flt.query(), EventAttentionChanged))
+		b.WriteString(ui.AttentionLiveScript("attention-items", attentionPath+"/items?"+flt.query(), EventAttentionChanged, mark))
 	} else {
-		b.WriteString(attentionPageScript)
+		b.WriteString(attentionPageScript(mark))
 	}
 	// The answer boxes' mic (once, after the list it reveals; the live
 	// refresh's new boxes are shown by ui.DictateRevealEvent).
 	b.WriteString(ui.DictateScriptHTML(s.dictatePath()))
 	b.WriteString(asksPageScript)
-	b.WriteString(ui.AsksChipsScriptHTML())
 	b.WriteString(ui.AsksFeedScriptHTML())
 	// The cards' id chips (ui/ask_id.go): plain text until this runs.
 	b.WriteString(ui.IDCopyScriptHTML())
-	// The feed area's tab swipe (ui/tab_swipe.go, the session panel's too).
-	b.WriteString(ui.TabSwipeScriptHTML())
 	// The search box's script (ui/asks_search.go).
 	b.WriteString(ui.AsksSearchScriptHTML())
 	// The confirm dialog, ALWAYS: a gated form can arrive with the list's live
-	// refresh (a team's card), not only with the drafts tab. Its default
-	// sentence is the drafts'; a team card's form carries its own.
+	// refresh (a team's card, a reply box), not only with the drafts. Its
+	// default sentence is the drafts'; a gated form carries its own.
 	b.WriteString(s.draftStepUpHTML(r))
 	// A step-up card's Confirm and Refuse behind a passkey, ALWAYS: a card can
 	// arrive with the live refresh (stepup_web_confirm.go).
@@ -2027,12 +2338,16 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 	if searching {
 		title = "Search asks"
 	}
-	// The Asks page is a page of cards: the wide column on a desktop.
-	s.writeNavDocument(w, r, code, title, ui.NavAttention, false, b.String(), navWide)
+	// The Asks page is a page of cards in an auto-fill grid
+	// (ui.AsksFeedGridClass): it fills the width, no column cap (navFull).
+	s.writeNavDocument(w, r, code, title, ui.NavAttention, false, b.String(), navFull)
 }
 
-// attentionPageScript keeps the queue's list live (ui.AttentionLiveScript).
-var attentionPageScript = ui.AttentionLiveScript("attention-items", "/attention/items", EventAttentionChanged)
+// attentionPageScript keeps the queue's list live (ui.AttentionLiveScript),
+// drawn at the stream's mark.
+func attentionPageScript(mark string) string {
+	return ui.AttentionLiveScript("attention-items", attentionPath+"/items", EventAttentionChanged, mark)
+}
 
 func (s *Server) handleAttentionItems(w http.ResponseWriter, r *http.Request) {
 	if s.ext.Attention == nil && s.ext.Plugins == nil {
@@ -2045,13 +2360,14 @@ func (s *Server) handleAttentionItems(w http.ResponseWriter, r *http.Request) {
 		s.handleAttentionDone(w, r)
 		return
 	}
-	rd := s.readAsks(r.Context()) // the refresh's one hub read (asksRead)
+	rd := s.asksPageRead(r.Context()) // the refresh's one hub read (asksRead)
 	items, err := s.attentionItemsWith(r.Context(), rd.hosts, rd.waiting)
 	if err != nil {
 		s.logger.Printf("attention: items: %v", err)
 	}
 	s.withFocus(r.Context(), items)
 	s.withAskBoxes(r.Context(), items, true)
+	s.withSessionReplies(r.Context(), items, rd.hosts)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	now := s.now() // as renderAsksPage
@@ -2071,7 +2387,7 @@ func (s *Server) handleAttentionItems(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(s.askListHTML(r.Context(), items, rd, now)))
 }
 
-// handleAttentionDone is GET /attention/items?part=done[&before=…]: the Done
+// handleAttentionDone is GET /asks/items?part=done[&before=…]: the Done
 // tab's feed, its filter and page kept, for the page's live refresh
 // (asksPageScript).
 func (s *Server) handleAttentionDone(w http.ResponseWriter, r *http.Request) {
@@ -2121,7 +2437,7 @@ func attentionItemsHTML(items []attentionItem, now time.Time) string {
 
 // attentionItemsHTMLTo is attentionItemsHTML whose ask forms send the browser
 // back to returnTo once answered or dismissed ("" = the queue): THE item and
-// answer partial, shared by /attention and the session pages
+// answer partial, shared by /asks and the session pages
 // (attention_asker.go). A form on a session page opts out of htmx's boost, so
 // it is a plain POST whose redirect reloads that page.
 func attentionItemsHTMLTo(items []attentionItem, now time.Time, returnTo string) string {
@@ -2234,17 +2550,40 @@ func attentionItemHTML(it attentionItem, now time.Time, returnTo string) string 
 	default:
 		href = it.Link
 	}
+	// THE ASK FRAME (ask_frame.go): who (the head), headline, why, refs, the
+	// answer, then the escalation line, the officer's account and Details.
 	b.WriteString(attentionHeadHTML(it, now, href) + "\n")
+	if it.Kind == attentionKindAsk || it.Kind == attentionKindNotice {
+		// THE SOURCE ROW (ask_source.go): where it came from — less "View in
+		// session", which this card's head already is (href).
+		b.WriteString(askSourceRowHTML(askSourceChips(it, "", askCardSourceAttrs), ""))
+	}
 	b.WriteString(focus)
-	b.WriteString(officerNoteLabelHTML(it.Context))
-	b.WriteString(`<p class="` + ui.AsksTextClass + `" data-attention-text>` + text + `</p>
+	if it.hostJob != nil {
+		// A scheduled job's notice: its card IN PLACE of its stored text
+		// (headline, summary and raw stderr as one block), as the Asks feed
+		// and the item's page draw it — the raw stderr only under its
+		// folded Details.
+		b.WriteString(hostJobCardHTML(it.hostJob))
+	} else if it.slots != nil {
+		// The chief's slots card: its rows, read now (chief_slots_card.go).
+		b.WriteString(chiefSlotsCardHTML(it.slots))
+	} else {
+		b.WriteString(`<p class="` + ui.AsksTextClass + `" data-attention-text>` + text + `</p>
 `)
-	if it.Detail != "" {
+	}
+	if it.Detail != "" && !it.saysAll() {
 		b.WriteString(`<p class="break-words text-sm text-fg2" data-attention-detail>` + detail + `</p>
 `)
 	}
+	if h := askWhyNowHTML(it); h != "" {
+		// a contract ask's "Why now:", as the feed's card and its page draw it
+		b.WriteString(asksCardContextRow(h, ""))
+	} else if w := askCardWhy(it); w != (ui.AskWhy{}) {
+		b.WriteString(asksCardContextRow(ui.AskContextInline(w), ""))
+	}
+	b.WriteString(askRefsHTML(it.Key, it.refCards))
 	b.WriteString(proposalBodyHTML(it.proposal))
-	b.WriteString(officerContextHTML(it.Context))
 	b.WriteString(it.showSession)
 	b.WriteString(pageAskOpenHTML(it.pageOpen))
 	switch {
@@ -2279,6 +2618,7 @@ func attentionItemHTML(it attentionItem, now time.Time, returnTo string) string 
 		// answered here.
 		b.WriteString(openCodeAskHTML(it))
 	}
+	b.WriteString(askTailHTML(it))
 	b.WriteString("</li>\n")
 	return b.String()
 }
@@ -2395,6 +2735,16 @@ func attentionPlaceHost(it attentionItem) string {
 	return it.at.Host
 }
 
+// attentionPlace is the place of the window an item names (its host, and the
+// codename its ⓘ leads with: ui.SessionPlaceSheet), the zero value for an
+// item that names none.
+func attentionPlace(it attentionItem) mirror.Place {
+	if it.target == "" {
+		return mirror.Place{}
+	}
+	return it.at
+}
+
 // windowDisplayName is the plain name the session lists give the window at
 // (mirror.Ordered's DisplayTitle, qualified over the whole list), found by
 // its host and tmux address; "" when hosts does not list it.
@@ -2418,7 +2768,7 @@ func attentionPlaceSheetHTML(it attentionItem, key string) string {
 		return ""
 	}
 	name, _, _ := attentionTitle(it)
-	return ui.InfoSheetHTML(ui.SessionPlaceSheet(attentionPlaceSheetID(key), name, attentionPlaceHost(it), it.target))
+	return ui.InfoSheetHTML(ui.SessionPlaceSheet(attentionPlaceSheetID(key), name, attentionPlace(it), it.target))
 }
 
 // attentionPlaceSheetID is the ⓘ sheet's element id for an item keyed key: an
@@ -2504,6 +2854,12 @@ func (s *Server) answerAskFrom(ctx context.Context, id int64, answer string, src
 		s.answerRecorded(ctx, rec)
 		return rec, nil
 	}
+	// A phone decision card (phone_decisions.go): answered only by the
+	// owner's signed phone action, and on its button its decision is made
+	// once — after the answer is recorded (the claim on the open card).
+	if handled, rec, err := s.phoneDecisionAnswer(ctx, id, answer, src); handled {
+		return rec, err
+	}
 	// A dispatch card whose hold lapsed (hold_lapse.go): nothing is recorded;
 	// the card is withdrawn, the chief told, and the owner reads why.
 	if err := s.lapsedCardRefusal(ctx, id); err != nil {
@@ -2512,7 +2868,24 @@ func (s *Server) answerAskFrom(ctx context.Context, id int64, answer string, src
 	// A chief's dispatch APPROVAL card (dispatch_approval.go): never answered
 	// from the phone's notification action, which cannot show the brief —
 	// refused before anything is recorded or done; the card stays open.
-	if err := s.approvalSurfaceRefusal(ctx, id); err != nil {
+	if err := s.approvalSurfaceRefusal(ctx, id, answer); err != nil {
+		return a, err
+	}
+	// An ask whose answer would be the owner's say-so (chief_say_so.go): a
+	// stale browser sign-in confirms first, as an approval card's does.
+	if err := s.saySoSurfaceRefusal(ctx, id); err != nil {
+		return a, err
+	}
+	// An officer's hand-off card whose task changed since it was filed
+	// (officer_card.go): its approval is refused on every door, the
+	// card left open, because the brief it shows is no longer what would start.
+	if err := s.handoffCardRefusal(ctx, id, answer); err != nil {
+		return a, err
+	}
+	// The approving answer to a card that proposed a route
+	// (ask_answer_authority.go): only from the card itself, by the owner —
+	// refused before anything is recorded; the card stays open.
+	if err := s.proposalAnswerRefusal(ctx, id, answer, src); err != nil {
 		return a, err
 	}
 	// A Release option of a routed task's ask (answer_release.go): checked
@@ -2524,6 +2897,12 @@ func (s *Server) answerAskFrom(ctx context.Context, id int64, answer string, src
 	// An auto-start's Stop ask (plugin_autostart.go): the agent is stopped
 	// before the answer is recorded; a stop that failed leaves the ask open.
 	if err := s.autostartStopForAnswer(ctx, id, answer); err != nil {
+		return a, err
+	}
+	// An owner start card's Start agent (owner_start_card.go): the agent is
+	// started before the answer is recorded; a start that did not happen
+	// leaves the card open.
+	if err := s.ownerStartForAnswer(ctx, id, answer, src); err != nil {
 		return a, err
 	}
 	// A chief proposal's card (chief_proposal.go): the owner's tap DOES what
@@ -2548,10 +2927,24 @@ func (s *Server) answerAskFrom(ctx context.Context, id int64, answer string, src
 			return a, err
 		}
 	}
+	// A page's capability request card (page_caps.go): the owner's own door,
+	// one of its two options, the request still waiting — then it is granted
+	// or declined.
+	if note == nil && !teamCard {
+		if _, err := s.pageCapsForAnswer(ctx, id, answer, src); err != nil {
+			return a, err
+		}
+	}
 	if teamCard {
 		// A team member's answer to a team agent's page share card: its own
 		// recording door (page_share.go recordTeamPageCardAnswer).
 		a, err = s.recordTeamPageCardAnswer(ctx, id, answer)
+	} else if src.ViaSession() && (declineOnly(ctx) || s.startCardDecline(ctx, id, answer)) {
+		// Under declineOnly (the step-up gate's carve-out) ONLY this transition
+		// may record: the store moves nothing but an open owner card's own option.
+		// The refusal of a chief's "start this agent?" card: the one answer
+		// attention_answer records on an owner card (startCardDecline says why).
+		a, err = s.ext.Attention.DeclineCardFromSession(ctx, id, answer, src.Host, src.Session)
 	} else if src.ViaSession() {
 		a, err = s.ext.Attention.AnswerFromSession(ctx, id, answer, src.Host, src.Session)
 	} else {
@@ -2575,6 +2968,12 @@ func (s *Server) answerAskFrom(ctx context.Context, id int64, answer string, src
 		s.noteProposalToChief(ctx, *note)
 	}
 	if err == nil {
+		// The route that card proposed, made once, now — before the answer's
+		// delivery can start, which tells the chief what was done.
+		s.routeApprovedProposal(ctx, &a)
+		// Given on a fresh sign-in: the answer may count as the owner's
+		// say-so (chief_say_so.go), noted before its delivery can start.
+		s.noteFreshAnswer(ctx, a)
 		s.answerRecorded(ctx, a)
 	}
 	return a, err
@@ -2598,7 +2997,9 @@ func (s *Server) answerRecorded(ctx context.Context, a attention.Ask) {
 	// nothing of a nudge's is relayed from here.
 }
 
-// cancelAsk withdraws an ask and settles it.
+// cancelAsk withdraws an ask and settles it. Its record names who withdrew
+// it (attention.Cancel: the actor ctx is marked with, else the owner's own
+// door, else the system).
 func (s *Server) cancelAsk(ctx context.Context, id int64) (attention.Ask, error) {
 	a, err := s.ext.Attention.Cancel(ctx, id)
 	if err == nil {
@@ -2684,6 +3085,12 @@ func (s *Server) handleAttentionAnswerForm(w http.ResponseWriter, r *http.Reques
 		s.renderAttentionPage(w, r, http.StatusNotFound, "No such question.")
 		return
 	}
+	if pushAnswerRequest(r) {
+		// A notification's button (push_answer.go): its own checks, then
+		// the same answerAsk.
+		s.handlePushAnswer(w, r, id)
+		return
+	}
 	// 🔴 AN OPTION WINS OVER THE FREE TEXT: a tapped button — or, on a
 	// MULTI-SELECT ask (migration 0175), every box ticked — is what was
 	// chosen, and the free-text box is a fallback. answerFromForm is THE one
@@ -2713,7 +3120,7 @@ func (s *Server) handleAttentionAnswerForm(w http.ResponseWriter, r *http.Reques
 }
 
 // settledReturn is where an answer or a dismissal posted as a plain form
-// lands: the page it named (attentionReturn), or — the Asks page itself —
+// lands: the page it named (attentionReturnPage), or — the Asks page itself —
 // the page with the ask drawn settled in its old spot (settledLink).
 func settledReturn(r *http.Request, a attention.Ask) string {
 	if v, ok := attentionReturnPage(r); ok {
@@ -2732,7 +3139,7 @@ func (s *Server) handleAttentionCancelForm(w http.ResponseWriter, r *http.Reques
 		s.renderAttentionPage(w, r, http.StatusNotFound, "No such question.")
 		return
 	}
-	a, err := s.cancelAsk(r.Context(), id)
+	a, err := s.cancelAsk(attention.WithCancelActor(r.Context(), attention.CancelledByOwner), id)
 	if err != nil {
 		s.attentionFormFailed(w, r, err, a)
 		return
@@ -2830,6 +3237,11 @@ func answerDeliveryText(a attention.Ask, who string, proposal bool) (string, boo
 	case attention.DeliveryUnconfirmed:
 		return "Delivery failed: " + firstNonBlank(a.DeliveryDetail, "unknown") + ".", true
 	case attention.DeliveryPull:
+		if rt, _, named := mirror.AgentMCPCaller(a.Asker.MirrorSession); named {
+			// With a wake the card has the wake's line instead (session_wake.go).
+			return "Not sent to " + who + ": sending messages to " + rt.Kind + " from muster is not turned on for its computer. " +
+				"It gets your answer when it next checks for it.", false
+		}
 		return "Waiting for " + who + " to read it: a mirrored session reads its answer itself (attention_wait); muster does not type into it.", false
 	}
 	if a.Asker.System {
@@ -2867,30 +3279,55 @@ func nonNilItems(items []attentionItem) []attentionItem {
 
 // --- answered in the session -------------------------------------------------
 
-// askerAddressed is the operator writing to an asker DIRECTLY — a message
+// askerAddressedCard is the operator writing to an asker DIRECTLY — a message
 // pasted into a mirrored session's window (mirrorDeliver), queued for it
 // (sendQueueAdd), or sent to a dispatched agent's chat (handleAgentSend,
-// handleAgentWS) — never a line typed to the chief from a session's view
-// (handleViewChief: the chief's asks are settled only from its own chat;
-// operator decision, PR #537 round 1): every ask that asker raised before the message that is still
-// open leaves the queue as
-// answered_in_session, the message (capped) its answer — its notification
-// cleared, its waiters woken (askSettled), so the asker's attention_wait
-// returns {status: "answered_in_session", answer}.
+// handleAgentWS): every ask that asker raised before the message that is still
+// open leaves the queue as answered_in_session, the message (capped) its
+// answer — its notification cleared, its waiters woken (askSettled), so the
+// asker's attention_wait returns {status: "answered_in_session", answer}.
+//
+// 🔴 NEVER THE CHIEF'S (operator decision "Chief: never close", replacing PR
+// #537 round 1's "the chief's asks are settled only from its own chat"). The
+// owner talks to the chief all day, about everything, so a line typed to it is
+// not an answer to whatever it asked: one such line closed every open chief
+// ask at once — task-release gates among them — and they vanished from the
+// queue unanswered. A chief's ask closes only when it is answered on its card
+// or in the queue, dismissed, or expires. The one exception is the chief's own
+// ask_owner card, whose option or Other answer is SENT as the owner's next
+// chat message by the card itself: that message names the card (card, its
+// ask id) and settles that card alone. Keyed on the asker
+// being the chief (agentIsChief), never on the message's text; a chief that
+// cannot be read is treated as the chief (nothing is closed).
 //
 // 🔴 ONLY THE OPERATOR'S OWN MESSAGES CALL THIS. A routed message (session
 // routing's send-queue rows), the chief's hand-back turn, a machine-token
 // message and anything an agent sends are not the operator answering, and
-// none of those paths call it. ctx is the operator's principal (row-level
-// security keeps it to their own asks).
-func (s *Server) askerAddressed(ctx context.Context, asker attention.Asker, message string) {
-	s.askerAddressedBy(ctx, asker, message, 0)
+// none of those paths call it. A line typed to the chief from a session's
+// view (handleViewChief) never did. ctx is the operator's principal
+// (row-level security keeps it to their own asks).
+//
+// card is the ask_owner card the message answers when the card itself sent it
+// (its ask id), 0 for a message the owner typed.
+func (s *Server) askerAddressedCard(ctx context.Context, asker attention.Asker, message string, card int64) {
+	s.askerAddressedBy(ctx, asker, message, 0, card)
 }
 
-// askerAddressedBy is askerAddressed, recording the send-queue row (queueID,
-// 0 = none) the message is, so that row can say it answered a question.
-func (s *Server) askerAddressedBy(ctx context.Context, asker attention.Asker, message string, queueID int64) {
+// askerAddressedBy is askerAddressedCard, recording the send-queue row (queueID,
+// 0 = none) the message is, so that row can say it answered a question; card
+// is the ask_owner card the message answers (askerAddressedCard), 0 for none.
+func (s *Server) askerAddressedBy(ctx context.Context, asker attention.Asker, message string, queueID, card int64) {
 	if s.ext.Attention == nil || asker.Valid() != nil {
+		return
+	}
+	bg := context.WithoutCancel(ctx)
+	// A chief's asks (chiefAsker; failing closed on an unreadable list).
+	if asker.AgentID > 0 && s.askerIsChief(bg, asker.AgentID) {
+		// Chief: never close (above) — but for the ask_owner card the message
+		// names, whichever of the chief's open cards it is.
+		if card > 0 {
+			s.chiefCardAnswered(bg, asker, card, message)
+		}
 		return
 	}
 	// 🔴 A TYPED LINE NEVER SETTLES A TEAM'S DISPATCH CARD (PR #682 round 1):
@@ -2898,9 +3335,8 @@ func (s *Server) askerAddressedBy(ctx context.Context, asker attention.Asker, me
 	// (teamCardRefusal), and a line typed into the team's room — by a stale
 	// or any other member — would close it as answered in the chat, leaving
 	// nothing to approve. It stays open (teamDispatchCardKept).
-	bg := context.WithoutCancel(ctx)
-	asks, err := s.ext.Attention.AnswerInSession(bg, asker, message, queueID,
-		func(a attention.Ask) bool { return s.teamDispatchCardKept(bg, a) })
+	keep := func(a attention.Ask) bool { return s.teamDispatchCardKept(bg, a) }
+	asks, err := s.ext.Attention.AnswerInSession(bg, asker, message, queueID, keep)
 	if err != nil {
 		s.logger.Printf("attention: answered in session by a message to %s: %v", askerName(asker), err)
 		return
@@ -2911,17 +3347,43 @@ func (s *Server) askerAddressedBy(ctx context.Context, asker attention.Asker, me
 	}
 }
 
-// mirrorAddressed is askerAddressed for a mirrored window's Claude Code
-// session — ONLY for a message pasted into that session's CLAUDE PANE
-// (mirror.PasteClaude: the rendered view's Send, a queued message). A Terminal
-// send goes to the window's ACTIVE pane, which may be a shell beside Claude
-// Code, so it answers nothing. queueID is the send-queue row the message is,
-// 0 for a direct Send. Nothing for a window that runs no Claude Code.
-func (s *Server) mirrorAddressed(ctx context.Context, host string, e mirror.SessionView, target mirror.PasteTarget, message string, queueID int64) {
-	if target != mirror.PasteClaude || !e.Claude || e.ClaudeSession == "" {
+// chiefCardAnswered settles the chief's ask_owner card id with message, the
+// answer that card itself sent — never a team's dispatch card (approved only on
+// the card, teamDispatchCardKept), and nothing when it is not an open owner
+// card of this chief's.
+func (s *Server) chiefCardAnswered(ctx context.Context, asker attention.Asker, id int64, message string) {
+	a, err := s.ext.Attention.Get(ctx, id)
+	if err != nil || !a.OwnerCard || a.Asker.AgentID != asker.AgentID || s.teamDispatchCardKept(ctx, a) {
 		return
 	}
-	s.askerAddressedBy(ctx, attention.Asker{MirrorHost: host, MirrorSession: e.ClaudeSession}, message, queueID)
+	// 🔴 A CARD WHOSE ANSWER STARTS SOMETHING (a held start, a proposal, a
+	// rule, a page share, a proposed route) is answered only through the
+	// answer route, with its step-up: a chat line naming it settles nothing.
+	if a.Proposes != nil || s.startsSomething(ctx, a) {
+		return
+	}
+	a, err = s.ext.Attention.AnswerCardInSession(ctx, asker, id, message)
+	if err != nil {
+		if !errors.Is(err, attention.ErrNotOpen) {
+			s.logger.Printf("attention: the chief's card %d answered in its chat: %v", id, err)
+		}
+		return
+	}
+	s.logger.Printf("attention: ask %d answered in session (its card's answer, to %s)", a.ID, askerName(asker))
+	s.askSettled(a)
+}
+
+// mirrorAddressed is askerAddressedCard for a mirrored window's session, of any
+// runtime — ONLY for a message sent to that session (mirror.PasteClaude: the
+// rendered view's Send, a queued message). A Terminal send goes to the window's
+// ACTIVE pane, which may be a shell beside the agent, so it answers nothing. queueID is
+// the send-queue row the message is, 0 for a direct Send. Nothing for a window that
+// names no session.
+func (s *Server) mirrorAddressed(ctx context.Context, host string, e mirror.SessionView, target mirror.PasteTarget, message string, queueID int64) {
+	if target != mirror.PasteClaude || e.SessionKey() == "" {
+		return
+	}
+	s.askerAddressedBy(ctx, attention.Asker{MirrorHost: host, MirrorSession: e.SessionKey()}, message, queueID, 0)
 }
 
 // askerName names an asker in the log: its ids, never its label.

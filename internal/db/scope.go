@@ -25,6 +25,8 @@ import (
 //	muster.teams  the principal's TEAM memberships, '<team>:<role>,…', for a
 //	              person's own request doors only (authz.Principal.TeamScope);
 //	              '' for everything else (migration 0127, team access)
+//	muster.grant  the session share grant a request acts through
+//	              (WithShareGrant, migration 0212), '' for everything else
 //
 // 🔴 THEY ARE SET ON EVERY ACQUIRE — pgxpool's PrepareConn, which every pool
 // operation goes through (Exec, Query, QueryRow, SendBatch, CopyFrom, Begin and
@@ -114,7 +116,7 @@ func scopeSettings(ctx context.Context) (role, uid, scope string, scoped bool) {
 // for every statement until the next acquire overwrites it. (A
 // transaction-local value would vanish at the first COMMIT inside the
 // acquire.)
-const applyScopeSQL = `SELECT set_config('role', $1, false), set_config('` + settingUID + `', $2, false), set_config('` + settingScope + `', $3, false), set_config('` + settingTeams + `', $4, false)`
+const applyScopeSQL = `SELECT set_config('role', $1, false), set_config('` + settingUID + `', $2, false), set_config('` + settingScope + `', $3, false), set_config('` + settingTeams + `', $4, false), set_config('` + settingGrant + `', $5, false)`
 
 // teamsSetting is what one acquire under ctx sets muster.teams to: the
 // principal's team scope (authz.Principal.TeamScope), or ” with no principal,
@@ -143,7 +145,7 @@ func prepareConn(ctx context.Context, conn *pgx.Conn) (bool, error) {
 	if !scoped {
 		reportUnscoped()
 	}
-	if _, err := conn.Exec(ctx, applyScopeSQL, role, uid, scope, teamsSetting(ctx)); err != nil {
+	if _, err := conn.Exec(ctx, applyScopeSQL, role, uid, scope, teamsSetting(ctx), grantSetting(ctx)); err != nil {
 		return false, fmt.Errorf("db: set connection scope (role %s): %w", role, err)
 	}
 	return true, nil
@@ -160,7 +162,7 @@ const releaseResetTimeout = 5 * time.Second
 func afterRelease(conn *pgx.Conn) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), releaseResetTimeout)
 	defer cancel()
-	_, err := conn.Exec(ctx, applyScopeSQL, AppRole, "", "", "")
+	_, err := conn.Exec(ctx, applyScopeSQL, AppRole, "", "", "", "")
 	return err == nil
 }
 

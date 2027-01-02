@@ -223,8 +223,16 @@ for (const vp of [
       // window's codename prefix, and only a word of the agent's repository.
       await input(page).fill('wheatfield');
       await expect.poll(labels).toEqual([AGENT_TITLE]);
+      // Its result draws the repository as a chip: the name alone, the whole
+      // <owner>/<name> as its tooltip and accessible name (entryRepoAttrs).
+      const chip = options(page).first().locator('[data-repo-chip]');
+      await expect(chip).toHaveText('wheatfield');
+      await expect(chip).toHaveAttribute('title', 'Repository ' + AGENT_REPO);
+      await expect(chip).toHaveAttribute('aria-label', 'Repository ' + AGENT_REPO);
       await input(page).fill('wheat');
       await expect.poll(labels).toEqual(['wheat', AGENT_TITLE]);
+      // CONTROL: the window has no working directory, so no repository and no chip.
+      await expect(options(page).first().locator('[data-repo-chip]')).toHaveCount(0);
       // THE HOST (the host tabs' successor): this host's name finds every one
       // of its windows but the page's own — and no dispatched agent; the
       // cluster's finds the dispatched agents, and none of this host's windows.
@@ -598,5 +606,31 @@ test.describe('the Terminal view at 390×844', () => {
     await expect(bar(page)).toBeVisible();
     const bb = (await bar(page).boundingBox())!;
     expect(Math.round(bb.y + bb.height), 'back at the bottom of the screen').toBe(844);
+  });
+
+  // The operator's report: "the chat is cut off and I can't fully scroll down".
+  // The bar is in the composer's PADDING, so its leaving and coming back change
+  // no content box; with no resize beside them (the box loses focus) the page
+  // kept the room it had measured without the bar, and the conversation's last
+  // 45px stayed behind the composer.
+  test('the conversation ends above the composer when the bar comes back without a resize', async ({ page }) => {
+    test.setTimeout(60_000);
+    await ready(page);
+    await page.goto(MANGO);
+    await expect(bar(page)).toBeVisible();
+    await revealBox(page);
+    // hidden: how much of the page's column is behind the composer.
+    const hidden = () =>
+      page.evaluate(() => {
+        const c = document.getElementById('mv-compose')!.getBoundingClientRect();
+        const b = document.body.getBoundingClientRect();
+        return Math.round(b.bottom - parseFloat(getComputedStyle(document.body).paddingBottom) - c.top);
+      });
+    await page.setViewportSize({ width: 390, height: 500 });
+    await expect(bar(page)).toBeHidden();
+    await expect.poll(hidden, { message: 'the keyboard up' }).toBe(0);
+    await page.locator('#mv-input').blur();
+    await expect(bar(page)).toBeVisible();
+    await expect.poll(hidden, { message: 'the bar back, the screen the same size' }).toBe(0);
   });
 });

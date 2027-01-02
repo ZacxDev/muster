@@ -41,6 +41,50 @@ func TestAHostRowIsNeverReapable(t *testing.T) {
 	}
 }
 
+// TestAHostRowMovesOnlyFromItsOwnHost: MoveHostRow (the chief on a host
+// chosen again on another machine) moves a host row that runs on `from`, once;
+// a second move from the old host, a move of a provisioned row and a move to
+// "" change nothing.
+func TestAHostRowMovesOnlyFromItsOwnHost(t *testing.T) {
+	f := newReapFixture(t)
+	host, err := f.store.Create(f.ctx, Agent{Name: "move-host-" + f.stamp, Status: StatusStopped, RunsOnHost: "host-alpha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cleanupAgent(f.ctx, f.store.pool, host.ID) })
+	// A provisioned row with no namespace, account or pool: the CHECK would
+	// let it become a host row, so only MoveHostRow's own rule refuses it.
+	pod, err := f.store.Create(f.ctx, Agent{Name: "move-pod-" + f.stamp, Status: StatusStopped})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cleanupAgent(f.ctx, f.store.pool, pod.ID) })
+	if moved, err := f.store.MoveHostRow(f.ctx, host.ID, "host-alpha", "host-bravo"); err != nil || !moved {
+		t.Fatalf("move: %v %v", moved, err)
+	}
+	if got, _ := f.store.Get(f.ctx, host.ID); got.RunsOnHost != "host-bravo" {
+		t.Fatalf("after the move: %q", got.RunsOnHost)
+	}
+	for name, c := range map[string]struct {
+		id       int64
+		from, to string
+	}{
+		"from the old host again": {host.ID, "host-alpha", "host-charlie"},
+		"a provisioned row":       {pod.ID, "", "host-charlie"},
+		"to no host":              {host.ID, "host-bravo", ""},
+	} {
+		if moved, _ := f.store.MoveHostRow(f.ctx, c.id, c.from, c.to); moved {
+			t.Errorf("%s: moved", name)
+		}
+	}
+	if got, _ := f.store.Get(f.ctx, host.ID); got.RunsOnHost != "host-bravo" {
+		t.Fatalf("the refused moves changed it: %q", got.RunsOnHost)
+	}
+	if got, _ := f.store.Get(f.ctx, pod.ID); !got.Provisioned() {
+		t.Fatalf("a provisioned row became a host row: %+v", got)
+	}
+}
+
 // TestAHostRowHasNoClusterShape: agents_runs_on_host_check refuses a host row
 // with a namespace, a Claude account or a worker pool — the shapes a
 // provisioner acts on — and a malformed host name.

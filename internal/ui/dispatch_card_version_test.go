@@ -56,3 +56,31 @@ func TestTheChatLogSettlesInTheSwap(t *testing.T) {
 		t.Fatalf("#chat-log does not settle in its swap: %.2000s", html)
 	}
 }
+
+// TestEveryLiveCardIsReadAgainOnCatchUp: each wrapper hears the catch-up event,
+// and names the events that move it, so that a card drawn from before one of
+// them is read again (liveCatchUpJS; the behaviour is the browser case "a live
+// card drawn from before an event the page has heard"). A host start's card
+// names its own (the id internal/api's agent.changed carries for it), never
+// every agent's: each reply of the chief's would read it again. Only an agent
+// whose card could not be read names none.
+func TestEveryLiveCardIsReadAgainOnCatchUp(t *testing.T) {
+	for _, c := range []struct {
+		what  string
+		card  DispatchCard
+		agent string
+	}{
+		{"an agent's card", DispatchCard{AgentID: 7, Name: "brisk-otter", State: DispatchStarting}, "brisk-otter"},
+		{"an unreadable card", DispatchCard{AgentID: 7, Name: "Agent #7", Unreadable: true}, ""},
+		{"a host start's card", DispatchCard{HostDispatchID: 9, Host: "desk", Name: "Host dispatch #9", State: DispatchStarting}, "host-dispatch-9"},
+		{"an unreadable host start's card", DispatchCard{HostDispatchID: 9, Name: "Host dispatch #9", Unreadable: true}, "host-dispatch-9"},
+	} {
+		html := renderString(t, DispatchAgentCard(c.card))
+		if !strings.Contains(html, `from:body, muster:live-catch-up"`) {
+			t.Errorf("%s does not hear the catch-up: %s", c.what, html)
+		}
+		if named := strings.Contains(html, ` data-dispatch-live-agent="`+c.agent+`"`); named != (c.agent != "") {
+			t.Errorf("%s: want its wrapper to name the agent %q: %s", c.what, c.agent, html)
+		}
+	}
+}

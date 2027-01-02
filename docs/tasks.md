@@ -36,6 +36,28 @@ scripts write them through the JSON API and the [CLI](cli.md).
   takes you home (the chief's chat, or the session you opened last). Without
   JavaScript the button is a plain form (`POST /tasks/{id}/complete`) that
   completes the task and redirects home too.
+- **Start agent:** an open task of yours with no agent on it shows **Start
+  agent** on its page. It opens a small form: where the agent runs (Claude
+  Code in the cloud, what each of your machines can start now: Claude Code, Codex,
+  or opencode with the model you name, or another AI model in the cloud with the
+  model you name) and, for a
+  task with no GitHub project, which of your connected projects it works in.
+  Starting needs a **recent sign-in** (the same "Confirm it's you" as the
+  agent page's Start). It starts through the same path as a session's
+  [`dispatch_request` / `dispatch_approve`](attention.md#the-agent-tools): a
+  hold and its approval (`chief.dispatch_held` / `chief.dispatch_approved`
+  audit rows, door `browser`), the reservation and the caps, whether your
+  chief is on, off or absent. It is offered only to an admin and to an owner
+  listed in `MUSTER_CHIEF_DISPATCH_OWNERS` (it draws on the deployment's Claude
+  pool and model key); anyone else sees no button, and the route refuses them
+  in plain words. It also needs a deployment that can start agents, and its
+  task-routing ledger. The GitHub project picker loads its list only when you
+  open it. When nothing
+  starts, the form says why in plain words: the server can't start agents, the
+  running or daily limit is reached, or the project isn't connected. The
+  server's own reason is under **Details**. A task an officer filed is started
+  from its officer's approval card, not here. `POST /tasks/{id}/start-agent`
+  (`target`, `model`, `repo`); another owner's task answers 404.
 - **Completing stops the chief's agent:** see [plugins.md](plugins.md#completing-a-task-stops-the-chiefs-agent).
 - **The idle reaper:** a task idle longer than `MUSTER_TASK_REAP_AFTER` (default
   7 days) is tagged `stale`, with a system comment. The sweep runs every 30
@@ -49,6 +71,49 @@ scripts write them through the JSON API and the [CLI](cli.md).
 
 The task table is called `notes` for historical reasons (see
 [schema.md](schema.md)).
+
+## Files on a task
+
+A task's files are listed on its page; each opens the file. Files are added
+four ways:
+
+- **When it is filed:** the new-task form's Attachments.
+- **On its page, any time:** **Attach a file** under the task's text — one
+  or more files, each up to 10 MiB, as the new-task form takes them; choosing
+  them is the upload, with no second button to press. It needs a
+  signed-in session that may work the task (an operator of a team's task),
+  from muster's own page (a form posted from another site is refused). A file
+  over the limit refuses the whole request: nothing is added.
+- **With your own personal API token:** `muster task attach <id> <file>
+  [--name N]` (`POST /api/tasks/{id}/attachments`, multipart `file` parts) is
+  **Add a file** for a script or one of your sessions, with no browser: the
+  same reader and checks (each file up to 10 MiB, at most 4 at once, none
+  empty, a file over the limit refuses the whole request) and the same
+  storage, uncapped as your own door is. It answers each stored file with its
+  id and media ref (`task-<task>/<attachment>`). It takes only your own
+  `mst_…` token, on your own task (another user's task, and a team's task, is not found: a personal token carries no team memberships); the shared hook token and an agent's own token are refused
+  (403), a plugin's or a device's credential and a browser session (401). A
+  `task-delivery` key (**Task files, comments and status only**,
+  [auth.md](auth.md)) reaches this, comments and status and nothing else:
+  give a session that one. An agent adds files to its own task with
+  `task_attach` instead.
+- **By the agent working it:** `task_attach{id, attachment_ids}` adds files
+  to the ONE task the agent was started for (a dispatched agent's own task,
+  or a host-started session's running dispatch's task) — never another task,
+  the chief's board or an officer's tasks. The agent first sends each file to
+  muster as it would for a question: in a pod, `ccd ask-attach <path>` prints
+  an id to pass in `attachment_ids`; a mirrored session names paths in
+  `attachments` and its host uploads them. Each file is checked as a
+  question's is (PNG, JPEG, GIF, WebP, PDF, text, XML/SVG or ZIP, at most
+  10 MiB, at most 4 a call, an upload of the same owner's) and a task takes
+  files from agents only while it holds fewer than 20 (counted under the
+  task's lock, so parallel calls cannot pass it). Your own **Add a file** is
+  not capped, as the new-task form is not: it is your board, and nothing
+  removes a file. Every call is audited (`task.attach`). File names are
+  stored reduced to letters, digits, `.`, `_` and `-`, at most 80 characters.
+
+A task a built-in officer filed hands these files to the officer when it is
+finished ([its `task.done` item](officers-builtin.md#when-it-needs-a-person-or-a-shell-officer_task_create)).
 
 ## Claims
 

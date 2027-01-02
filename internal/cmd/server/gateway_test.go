@@ -161,7 +161,7 @@ func TestAGatewayWithoutADriverIsRefusedAtBoot(t *testing.T) {
 
 // TestAnUnknownRuntimeNameIsRefusedAtBoot pins the legality check.
 //
-// 🔴 WITHOUT IT A TYPO IS INDISTINGUISHABLE FROM "off". buildGateway's default arm
+// 🔴 WITHOUT IT A TYPO IS INDISTINGUISHABLE FROM "off". buildGatewayWith's default arm
 // would be reached, and a nil gateway means both chat routes refuse — so
 // a one-character typo in the scheme name would present as a deployment that
 // simply never turned chat on, with a banner that agrees.

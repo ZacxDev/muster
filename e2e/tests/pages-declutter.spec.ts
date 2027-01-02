@@ -25,7 +25,8 @@ import { clumsyCounts, pageWords, setupJargon } from '../lib/plainwords';
 //     revoke one only with a live one, its versions newest first, and a tap
 //     on one opens it;
 //   - a long title wraps whole words and never overflows;
-//   - the owner's view's header: "Pages ›" goes to the list, the title opens
+//   - the owner's view's header: "Pages ›" opens the page switcher,
+//     whose "All pages" goes to the list, the title opens
 //     a popover with the whole title, the page's id and Copy ID, Share
 //     copies the page's link (or hands it to the share sheet), and a title
 //     far wider than a phone keeps the header one row inside the screen;
@@ -64,6 +65,10 @@ const CAPS = { list: 64, detail: 72, versions: 34, link: 2 } as const;
 // 1 to 24 hours old, so the day is today or yesterday.
 const WHEN = String.raw`(today|yesterday) at \d{1,2}:\d{2}\s[AP]M`;
 const when = (before: string, after = '') => new RegExp('^' + before + WHEN + after + '$');
+// AGO is a Pages row's time (internal/ui relative_when.go): how long ago, in
+// words ("Updated 3 h ago"); the fixture's times are 1 to 24 hours old.
+const AGO = String.raw`Updated (\d+ h ago|1 day ago)`;
+const ago = (before: string) => new RegExp('^' + before + AGO + '$');
 
 const fix = (cmd: 'seed' | 'clear') =>
   execFileSync('go', ['run', './e2e/pagesfix', cmd, '1'], {
@@ -166,10 +171,10 @@ for (const [size, viewport] of sizes) {
       expect(await badges(seeded.survey), 'Venue survey').toEqual(['Live', '2 waiting']);
       expect(await badges(seeded.budget), 'Budget review').toEqual(['v2', 'Live', '1 waiting', '1 reply']);
       expect(await badges(seeded.long), 'the long-titled page').toEqual([]);
-      // Its number, who made it and when, in words in the reader's own zone.
+      // Its number, who made it and how long ago, in words.
       const meta = page.locator(`li[data-page-id="${seeded.plan}"] [data-page-meta]`);
-      await expect(meta).toHaveText(when(`#${seeded.plan} · by Release helper · `));
-      await expect(page.locator(`li[data-page-id="${seeded.budget}"] [data-page-meta]`)).toHaveText(when(`#${seeded.budget} · by Release helper · `));
+      await expect(meta).toHaveText(ago(`#${seeded.plan} · by Release helper · `));
+      await expect(page.locator(`li[data-page-id="${seeded.budget}"] [data-page-meta]`)).toHaveText(ago(`#${seeded.budget} · by Release helper · `));
       await layout(page, 'main', 'the list');
       if (size === 'desktop') {
         const w = (await page.locator('[data-testid="pages"]').boundingBox())!.width;
@@ -285,16 +290,34 @@ for (const [size, viewport] of sizes) {
       // Each word that fits on a line is drawn on ONE line (a word split across
       // two lines has two boxes); the one unbroken run longer than a line may
       // break — but stays inside the title's box.
-      const { split, broke } = await h1.evaluate((el) => {
+      //
+      // The run is made longer than THIS title's line before it is measured:
+      // the fixture's run (76 letters) was wider than the old narrow column,
+      // but fits on one line of the wide one at a desktop, where it then broke
+      // nothing and the control below went red with the product right. So
+      // the property is exercised at whatever width the title is drawn:
+      // the run is repeated until it is half again as wide as the line
+      // (runWider, asserted).
+      const { split, broke, runWider } = await h1.evaluate((el) => {
         const node = el.firstChild as Text;
-        const text = node.data;
-        const split: string[] = [];
-        const broke: string[] = [];
         const width = el.clientWidth;
         // A word's own width, on one line, in the title's font.
         const probe = document.createElement('span');
         probe.style.whiteSpace = 'nowrap';
         el.appendChild(probe);
+        const words0 = node.data.split(' ');
+        const seed = words0.pop() ?? '';
+        let run = seed;
+        probe.textContent = run;
+        while (probe.getBoundingClientRect().width <= width * 1.5 && run.length < 5000) {
+          run += seed;
+          probe.textContent = run;
+        }
+        node.data = [...words0, run].join(' ');
+        const runWider = probe.getBoundingClientRect().width > width;
+        const text = node.data;
+        const split: string[] = [];
+        const broke: string[] = [];
         let at = 0;
         for (const w of text.split(' ')) {
           const r = document.createRange();
@@ -307,8 +330,9 @@ for (const [size, viewport] of sizes) {
           if (lines > 1) (fits ? split : broke).push(w);
         }
         probe.remove();
-        return { split, broke };
+        return { split, broke, runWider };
       });
+      expect(runWider, 'CONTROL: the unbroken run is wider than the title\'s line').toBe(true);
       expect(split, 'words that fit on a line, split across two').toEqual([]);
       // CONTROL: the run wider than a line is the one thing that breaks — the
       // measure sees a break when there is one.
@@ -363,8 +387,8 @@ for (const [size, viewport] of sizes) {
 }
 
 // THE OWNER'S HEADER (internal/pages render.go Shell; docs/pages.md "The
-// owner's view"): "Pages ›" in the brand name's place, a link to the Pages
-// screen; the title a button whose popover holds the whole title wrapped,
+// owner's view"): "Pages ›" in the brand name's place, one button that opens
+// the page switcher, whose "All pages" goes to the Pages screen; the title a button whose popover holds the whole title wrapped,
 // "Page #<id> · v<n> · updated <when>" and Copy ID; Share at the header's
 // end. At 390px a title far wider than the phone stays one row, cut short,
 // with nothing past the screen's edge.
@@ -387,17 +411,19 @@ for (const [size, viewport] of sizes) {
       await signIn(page, origin);
       await page.goto(`/pages/${seeded.long}/view`);
       const header = page.locator('header[data-page-brand]');
-      const crumb = header.locator('a[data-page-crumb]');
+      const crumb = header.locator('button[data-page-crumb]');
       await expect(crumb).toHaveText('Pages');
-      await expect(crumb).toHaveAttribute('href', '/pages');
+      await expect(header.locator('a[data-page-crumb]')).toHaveCount(0);
       await expect(header.locator('[data-brand-name]'), 'the brand name is drawn beside the crumbs').toHaveCount(0);
       await expect(header.getByRole('button', { name: `Share “${FIXTURE[0]}”` })).toBeVisible();
+      await expect(header.locator('[data-page-share]'), 'Share is its icon alone').toHaveText('');
+      await expect(header.locator('[data-page-share]')).toHaveAttribute('title', "Share. Posted in a chat, the link shows the page's title on a plain card.");
       await shot(page, `${size}-05-owner-header`);
 
       // 1. One row; the title cut short but there; nothing past the edge.
       const fit = await header.evaluate((h) => {
         const t = h.querySelector('[data-page-title]') as HTMLElement;
-        const items = Array.from(h.querySelectorAll('img, .cr, .sep, [data-page-title], .sess, .chip, form>button')).map((e) => e.getBoundingClientRect());
+        const items = Array.from(h.querySelectorAll('.mn, img, .cr, .sep, [data-page-title], .sess, .chip, form>button')).map((e) => e.getBoundingClientRect());
         return {
           doc: document.documentElement.scrollWidth - window.innerWidth,
           past: items.filter((r) => r.width > 0 && (r.left < 0 || r.right > window.innerWidth + 0.5)).length,
@@ -460,8 +486,11 @@ for (const [size, viewport] of sizes) {
       await expect(about).toBeHidden();
       await expect(title).toHaveAttribute('aria-expanded', 'false');
 
-      // 4. Pages › goes to the Pages screen.
-      await Promise.all([page.waitForURL(`${origin}/pages`), press(viewport, crumb)]);
+      // 4. Pages › opens the switcher; its All pages goes to the Pages screen.
+      await press(viewport, crumb);
+      const all = page.locator('#page-switcher').getByRole('link', { name: 'All pages' });
+      expect((await all.boundingBox())!.height, 'All pages is at least 44px').toBeGreaterThanOrEqual(44);
+      await Promise.all([page.waitForURL(`${origin}/pages`), press(viewport, all)]);
       await expect(page.locator(`li[data-page-id="${seeded.long}"]`)).toBeVisible();
     } finally {
       await ctx.close();

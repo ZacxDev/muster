@@ -2,6 +2,7 @@ import { defineConfig, devices } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { baseURL } from './lib/env';
+import { spec } from './spec-files.mjs';
 
 // One worker, in order: every spec shares one server and one seeded database,
 // and several of them write to it (a share creates a task, the badge spec flips
@@ -15,6 +16,10 @@ const capture = process.env.MUSTER_E2E_CAPTURE === '1';
 // capture, it runs only when asked (MUSTER_E2E_DOCSHOTS=1); CI runs it as a
 // check only, its images sent to a temp dir (`make docshots-check`).
 const docshots = process.env.MUSTER_E2E_DOCSHOTS === '1';
+// The `uiledger` project shoots docs/ui-ledger.md's views and states
+// (uiledger/ui-ledger.spec.ts). Its own directory and flag, MUSTER_E2E_UILEDGER=1,
+// so `npm run capture` collects only the manifest screenshots, as before it.
+const uiledger = process.env.MUSTER_E2E_UILEDGER === '1';
 
 // 🔴 CI RUNS THE SUITE IN LEGS: MUSTER_E2E_LEG=N runs only leg N's spec files
 // from legs.json, each leg on its own runner with its own database. Unset, every
@@ -22,10 +27,10 @@ const docshots = process.env.MUSTER_E2E_DOCSHOTS === '1';
 // spec that ran in no leg or in two. An unknown or empty leg THROWS rather than
 // matching nothing, because a run of zero files is a green run.
 const leg = process.env.MUSTER_E2E_LEG ?? '';
-const { spec, legs } = JSON.parse(fs.readFileSync(path.join(__dirname, 'legs.json'), 'utf8'));
+const { legs } = JSON.parse(fs.readFileSync(path.join(__dirname, 'legs.json'), 'utf8'));
 const esc = (f: string) => f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function legMatch(): RegExp | RegExp[] {
-  // 🔴 WHAT A SPEC IS COMES FROM legs.json's `spec` — the SAME two values
+  // 🔴 WHAT A SPEC IS COMES FROM spec-files.mjs — the SAME two values
   // `specFiles()` in legs.mjs walks with, so the whole suite and the `--all`
   // seam guard cannot disagree about which files exist. They did once: this was
   // an unanchored /tests\/.*\.spec\.ts/, which also collected a
@@ -62,6 +67,8 @@ export default defineConfig({
   },
   projects: docshots
     ? [{ name: 'docshots', testMatch: under('docshots'), use: { ...devices['Desktop Chrome'] } }]
+    : uiledger
+    ? [{ name: 'uiledger', testMatch: under('uiledger'), use: { ...devices['Desktop Chrome'] } }]
     : capture
     ? [{ name: 'capture', testMatch: under('capture'), use: { ...devices['Desktop Chrome'] } }]
     : [

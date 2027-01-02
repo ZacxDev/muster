@@ -16,6 +16,19 @@ import { openMore } from '../lib/nav';
 
 test.use({ viewport: { width: 412, height: 915 }, storageState: { cookies: [], origins: [] } });
 
+test('a link that names the menu opens it on the agents, from another page and from its own', async ({ page }) => {
+  await signIn(page, baseURL);
+  await page.goto(baseURL + '/tasks#menu');
+  const root = page.locator('#sidebar-root');
+  await expect(root).toHaveAttribute('data-open', 'true');
+  await expect(page.locator('#sidebar-agents-list')).toBeVisible();
+  expect(new URL(page.url()).hash).toBe('');
+  await page.locator('#sidebar-close').click();
+  await expect(root).toHaveAttribute('data-open', 'false');
+  await page.evaluate(() => { location.hash = '#menu'; });
+  await expect(root).toHaveAttribute('data-open', 'true');
+});
+
 test('pair a phone from the app shell, see it on Account → Devices, remove it', async ({ page, request }) => {
   await page.addInitScript(() => {
     const w = window as unknown as { __appMsgs: string[]; musterApp: { postMessage(m: string): void } };

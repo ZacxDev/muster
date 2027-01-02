@@ -84,4 +84,26 @@ func TestCleanSpawnReady(t *testing.T) {
 	if c.Claude != mirror.ClaudeMissing || c.Login != mirror.LoginNo || len(c.ClaudeDetail) != mirror.MaxReadyDetail || c.Repos == nil {
 		t.Fatalf("cleaned %+v", c)
 	}
+	// The chief kind (three components PR 5a) survives the cleaning both
+	// ways, and two readinesses differing only in it are not the same.
+	for _, chief := range []bool{true, false} {
+		in := &mirror.SpawnReadiness{Claude: mirror.ClaudeFound, Scratch: true, Chief: chief}
+		if got := mirror.CleanSpawnReady(in); got.Chief != chief {
+			t.Errorf("Chief %v cleaned to %v", chief, got.Chief)
+		}
+	}
+	a, b := &mirror.SpawnReadiness{Chief: true}, &mirror.SpawnReadiness{}
+	if a.Same(b) {
+		t.Error("a readiness that starts the chief is Same as one that does not")
+	}
+	// So does "the chief, but no MCP endpoint" (audit round 1, F1).
+	for _, no := range []bool{true, false} {
+		in := &mirror.SpawnReadiness{Claude: mirror.ClaudeFound, Scratch: true, ChiefNoMCP: no}
+		if got := mirror.CleanSpawnReady(in); got.ChiefNoMCP != no {
+			t.Errorf("ChiefNoMCP %v cleaned to %v", no, got.ChiefNoMCP)
+		}
+	}
+	if (&mirror.SpawnReadiness{ChiefNoMCP: true}).Same(&mirror.SpawnReadiness{}) {
+		t.Error("a readiness without the MCP endpoint is Same as one that says nothing of it")
+	}
 }

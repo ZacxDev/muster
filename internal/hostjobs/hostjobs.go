@@ -52,7 +52,22 @@ const (
 	StatusRefused = "refused"
 	// StatusLost: muster never got its result (LostRuns).
 	StatusLost = "lost"
+	// StatusWaiting: the command exited ExitWaiting — it is waiting on
+	// setup (its prerequisites are missing), which is not a failure (0204).
+	StatusWaiting = "waiting"
 )
+
+// ExitWaiting is the exit status a job's command uses to say "waiting on
+// setup": EX_TEMPFAIL (sysexits.h). Its run is StatusWaiting.
+const ExitWaiting = 75
+
+// Ignored reports whether a run of status st says nothing about whether the
+// job works: a skip, a run still going, or one waiting on setup. A failure
+// streak and a job's last success are counted over the other runs
+// (Summarize).
+func Ignored(st string) bool {
+	return st == StatusSkipped || st == StatusRunning || st == StatusWaiting
+}
 
 // Triggers (0166's CHECK).
 const (
@@ -83,11 +98,38 @@ type Job struct {
 	NextFireAt  *time.Time `json:"next_fire_at"`
 	LastFiredAt *time.Time `json:"last_fired_at"`
 	ReportedAt  time.Time  `json:"reported_at"`
+	// Paused: its owner paused it (SetPaused, 0204); the scheduler does not
+	// fire it. Muster's, never the host's.
+	Paused bool `json:"paused"`
+	// ExpectFailure: its host declared it as failing on purpose (a test job,
+	// mirror.HostJob.ExpectFailure): a failed run raises no item.
+	ExpectFailure bool `json:"expect_failure"`
+	// State is how the job list shows Paused and ExpectFailure (JobState).
+	State string `json:"state"`
+}
+
+// The job list's words for a job's switches (JobState).
+const (
+	StatePaused        = "Paused"
+	StateExpectFailure = "fails on purpose (test)"
+)
+
+// JobState is how the job list shows a job paused and/or failing on purpose,
+// "" for neither.
+func JobState(paused, expectFailure bool) string {
+	var parts []string
+	if paused {
+		parts = append(parts, StatePaused)
+	}
+	if expectFailure {
+		parts = append(parts, StateExpectFailure)
+	}
+	return strings.Join(parts, " · ")
 }
 
 // Decl is j as its host declared it (mirror.HostJob).
 func (j Job) Decl() mirror.HostJob {
-	return mirror.HostJob{Name: j.Name, Cron: j.Cron, Command: j.Command, Title: j.Title, Output: j.Output, TimeoutSeconds: j.TimeoutS}
+	return mirror.HostJob{Name: j.Name, Cron: j.Cron, Command: j.Command, Title: j.Title, Output: j.Output, TimeoutSeconds: j.TimeoutS, ExpectFailure: j.ExpectFailure}
 }
 
 // Run is one run of a job.
@@ -125,14 +167,15 @@ func NewPG(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 // acted on as that owner.
 func sys(ctx context.Context) context.Context { return authz.System(ctx) }
 
-const jobCols = `id, owner_id, host, name, cron, command, coalesce(page_id, 0), title, output, timeout_s, declared, next_fire_at, last_fired_at, reported_at`
+const jobCols = `id, owner_id, host, name, cron, command, coalesce(page_id, 0), title, output, timeout_s, declared, next_fire_at, last_fired_at, reported_at, paused, expect_failure`
 
 func scanJob(row pgx.Row) (Job, error) {
 	var j Job
-	err := row.Scan(&j.ID, &j.Owner, &j.Host, &j.Name, &j.Cron, &j.Command, &j.PageID, &j.Title, &j.Output, &j.TimeoutS, &j.Declared, &j.NextFireAt, &j.LastFiredAt, &j.ReportedAt)
+	err := row.Scan(&j.ID, &j.Owner, &j.Host, &j.Name, &j.Cron, &j.Command, &j.PageID, &j.Title, &j.Output, &j.TimeoutS, &j.Declared, &j.NextFireAt, &j.LastFiredAt, &j.ReportedAt, &j.Paused, &j.ExpectFailure)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Job{}, ErrNotFound
 	}
+	j.State = JobState(j.Paused, j.ExpectFailure)
 	return j, err
 }
 
@@ -196,14 +239,16 @@ func (s *Store) Report(ctx context.Context, host string, jobs []mirror.HostJob, 
 			nextAt = &next
 		}
 		names = append(names, j.Name)
-		_, err = tx.Exec(ctx, `INSERT INTO host_jobs AS h (host, name, cron, command, title, output, timeout_s, declared, next_fire_at, reported_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, true, $8, $9)
+		// paused is muster's (SetPaused): a report never changes it.
+		_, err = tx.Exec(ctx, `INSERT INTO host_jobs AS h (host, name, cron, command, title, output, timeout_s, declared, next_fire_at, reported_at, expect_failure)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, true, $8, $9, $10)
 			ON CONFLICT (owner_id, host, name) DO UPDATE SET
 				command = EXCLUDED.command, title = EXCLUDED.title, output = EXCLUDED.output,
 				timeout_s = EXCLUDED.timeout_s, reported_at = EXCLUDED.reported_at, updated_at = EXCLUDED.reported_at,
+				expect_failure = EXCLUDED.expect_failure,
 				next_fire_at = CASE WHEN h.declared AND h.cron = EXCLUDED.cron AND h.next_fire_at IS NOT NULL THEN h.next_fire_at ELSE EXCLUDED.next_fire_at END,
 				cron = EXCLUDED.cron, declared = true`,
-			host, j.Name, j.Cron, j.Command, j.Title, j.OutputFormat(), int(j.Timeout()/time.Second), nextAt, now)
+			host, j.Name, j.Cron, j.Command, j.Title, j.OutputFormat(), int(j.Timeout()/time.Second), nextAt, now, j.ExpectFailure)
 		if err != nil {
 			return err
 		}
@@ -240,6 +285,29 @@ func (s *Store) SetPage(ctx context.Context, id, page int64) error {
 	return err
 }
 
+// SetPaused pauses (or resumes) the caller's job id at now, and answers it.
+// A paused job is never fired by the scheduler (FireDue); a run by hand still
+// runs. RESUMING computes its next fire from now, as a new cron's is, so a
+// job resumed after its due time passed does not fire at once for the time
+// it was paused. ErrNotFound when it is not the caller's.
+func (s *Store) SetPaused(ctx context.Context, id int64, paused bool, now time.Time) (Job, error) {
+	j, err := s.Job(ctx, id)
+	if err != nil {
+		return Job{}, err
+	}
+	next := j.NextFireAt
+	if !paused && j.Declared {
+		next = nil
+		if c, err := cronspec.Parse(j.Cron); err == nil {
+			if n, ok := c.Next(now); ok {
+				next = &n
+			}
+		}
+	}
+	return scanJob(s.pool.QueryRow(ctx, `UPDATE host_jobs SET paused = $2, next_fire_at = CASE WHEN declared THEN $3::timestamptz END, updated_at = $4
+		WHERE id = $1 RETURNING `+jobCols, id, paused, next, now))
+}
+
 // Fire is one due job FireDue fired: the job (its owner set) and the time it
 // was due.
 type Fire struct {
@@ -247,7 +315,8 @@ type Fire struct {
 	DueAt time.Time
 }
 
-// FireDue advances every job due at now, at most limit, each at most once —
+// FireDue advances every job due at now — a PAUSED one is never due
+// (SetPaused) — at most limit, each at most once —
 // a compare-and-set on next_fire_at (… WHERE id = $1 AND next_fire_at = <the
 // value read>), so of two replicas reading the same due job exactly one moves
 // it — and answers the jobs THIS caller moved. Missed fires collapse to one:
@@ -256,7 +325,7 @@ type Fire struct {
 func (s *Store) FireDue(ctx context.Context, now time.Time, limit int) ([]Fire, error) {
 	ctx = sys(ctx)
 	due, err := collectJobs(s.pool.Query(ctx, `SELECT `+jobCols+` FROM host_jobs
-		WHERE declared AND next_fire_at IS NOT NULL AND next_fire_at <= $1 ORDER BY next_fire_at, id LIMIT $2`, now, limit))
+		WHERE declared AND NOT paused AND next_fire_at IS NOT NULL AND next_fire_at <= $1 ORDER BY next_fire_at, id LIMIT $2`, now, limit))
 	if err != nil {
 		return nil, err
 	}
@@ -270,7 +339,7 @@ func (s *Store) FireDue(ctx context.Context, now time.Time, limit int) ([]Fire, 
 			}
 		}
 		tag, err := s.pool.Exec(ctx, `UPDATE host_jobs SET next_fire_at = $3, last_fired_at = $4, updated_at = $4
-			WHERE id = $1 AND declared AND next_fire_at = $2`, j.ID, j.NextFireAt, next, now)
+			WHERE id = $1 AND declared AND NOT paused AND next_fire_at = $2`, j.ID, j.NextFireAt, next, now)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("job %s on %s: %w", j.Name, j.Host, err))
 			continue
@@ -337,6 +406,105 @@ func startDetail(status string) string {
 		return "the host was not connected"
 	}
 	return ""
+}
+
+// History is the caller's job's runs up to and including run through,
+// newest first: every run the job keeps (maxRunsPerJob), so a streak and the
+// last success are counted over the whole history (Summarize).
+func (s *Store) History(ctx context.Context, job, through int64) ([]Run, error) {
+	return collectRuns(s.pool.Query(ctx, `SELECT `+runCols+` FROM host_job_runs WHERE job_id = $1 AND id <= $2 ORDER BY id DESC LIMIT $3`, job, through, maxRunsPerJob))
+}
+
+// RunByNotice is the caller's newest run that recorded Attention item ask
+// (consecutive offline runs share one), ErrNotFound for none: what a job
+// notice's card and buttons act on. Row-level security makes another
+// owner's item find none.
+func (s *Store) RunByNotice(ctx context.Context, ask int64) (Run, error) {
+	return scanRun(s.pool.QueryRow(ctx, `SELECT `+runCols+` FROM host_job_runs WHERE notice_id = $1 ORDER BY id DESC LIMIT 1`, ask))
+}
+
+// LastGood is the caller's job's newest ok run that WROTE a page version
+// (a run whose output was unchanged wrote none: the version before it is the
+// same output), ErrNotFound for none: what "Open the last good output" opens.
+func (s *Store) LastGood(ctx context.Context, job int64) (Run, error) {
+	return scanRun(s.pool.QueryRow(ctx, `SELECT `+runCols+` FROM host_job_runs
+		WHERE job_id = $1 AND status = 'ok' AND page_version IS NOT NULL ORDER BY id DESC LIMIT 1`, job))
+}
+
+// NoticesSince is the distinct Attention items the caller's job's runs
+// recorded after its newest ok run before run (all of them when it has
+// none): what a run that succeeded withdraws.
+func (s *Store) NoticesSince(ctx context.Context, job, run int64) ([]int64, error) {
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT notice_id FROM host_job_runs
+		WHERE job_id = $1 AND notice_id IS NOT NULL AND id < $2
+		AND id > coalesce((SELECT max(id) FROM host_job_runs WHERE job_id = $1 AND id < $2 AND status = 'ok'), 0)
+		ORDER BY notice_id`, job, run)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
+}
+
+// Summary is a run's place in its job's history, as its notice says it
+// (Summarize).
+type Summary struct {
+	// LastOK is the job's newest ok run before it, nil for none.
+	LastOK *Run
+	// Streak is how many failures in a row end with it (1: the first);
+	// 0 when the run is ok or Ignored.
+	Streak int
+	// GoodBefore is how many ok runs in a row came before the streak.
+	GoodBefore int
+	// FirstRun: no run before it counts (Ignored ones aside).
+	FirstRun bool
+}
+
+// Summarize is the summary of runs[0], runs being its job's runs up to it,
+// newest first (History). Skipped, running and waiting runs are passed over
+// (Ignored): they say nothing about whether the job works.
+func Summarize(runs []Run) Summary {
+	var sum Summary
+	if len(runs) == 0 {
+		return sum
+	}
+	i := 1
+	if st := runs[0].Status; st != StatusOK && !Ignored(st) {
+		sum.Streak = 1
+		for ; i < len(runs); i++ {
+			if Ignored(runs[i].Status) {
+				continue
+			}
+			if runs[i].Status == StatusOK {
+				break
+			}
+			sum.Streak++
+		}
+	}
+	counted := sum.Streak > 1
+	for ; i < len(runs); i++ {
+		st := runs[i].Status
+		if Ignored(st) {
+			continue
+		}
+		counted = true
+		if st != StatusOK {
+			if sum.Streak > 0 || sum.LastOK != nil {
+				break
+			}
+			continue
+		}
+		if sum.LastOK == nil {
+			r := runs[i]
+			sum.LastOK = &r
+		}
+		if sum.Streak > 0 {
+			sum.GoodBefore++
+		} else {
+			break
+		}
+	}
+	sum.FirstRun = !counted
+	return sum
 }
 
 // Run is the caller's run id.

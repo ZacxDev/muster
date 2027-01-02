@@ -249,7 +249,11 @@ var pwaScriptSrc = staticJS("pwa", `
   // kickoff and an end card's subtitle at phone width. The card arrives after
   // the page settled (the view's own fetch, no htmx swap), so the view's
   // script says so ('muster:layout') and a pill on it moves off.
-  var CONTROLS = 'a[href], button, input, select, textarea, [role=button], [tabindex], [data-proposal]';
+  //
+  // The skip link's target (#main-content, skip_link.go) carries tabindex="-1"
+  // only so the fragment can focus it: it is the page's whole content region,
+  // not a control, and counted as one it left the pill no free spot at all.
+  var CONTROLS = 'a[href], button, input, select, textarea, [role=button], [tabindex]:not(#main-content), [data-proposal]';
   // controlBoxes: the boxes of visible controls (and proposal cards) in the
   // pill's column.
   function controlBoxes(t, pill) {
@@ -654,6 +658,18 @@ var pwaScriptSrc = staticJS("pwa", `
     location.assign(u.href);
   });
   navigator.serviceWorker.startMessages();
+  // --- notifications about things no longer open ------------------------------
+  // A withdrawal can be lost on its way to this device; each time a muster
+  // page opens or comes back to the front, the worker closes the attention
+  // notifications the server says are settled (sw.js sweepStale).
+  function sweepNotifications() {
+    var c = navigator.serviceWorker.controller;
+    if (c) c.postMessage({ type: 'SWEEP_NOTIFICATIONS' });
+  }
+  sweepNotifications();
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') sweepNotifications();
+  });
   // 🔴 RELOAD ASKS THE REGISTRATION WHAT IS WAITING *NOW*, AND ALWAYS RELOADS.
   // This used to post SKIP_WAITING to the worker captured when the toast was
   // shown, and then wait for a controllerchange. When ANOTHER client — a second

@@ -284,6 +284,38 @@ func TestTheTerminalOffersTheRenderedViewForAClaudePane(t *testing.T) {
 	}
 }
 
+// TestTheTerminalBackArrowGoesToTheWindowsRenderedView: a mirrored window's
+// terminal sends its back arrow to that window's Rendered view (its Chat) when
+// it has one, and home LEAVING the window when it has none. The href is the
+// fallback a plain click upgrades to history.back() (data-back-history,
+// ui.termBackScript), so it is what works with no script, framed or not.
+// REGRESSION TEST: the arrow went home from every window.
+func TestTheTerminalBackArrowGoesToTheWindowsRenderedView(t *testing.T) {
+	s, ts := viewServer(t, &fakeMirror{online: true, v2: &fakeMirrorV2{}})
+	for _, c := range []struct {
+		session, href, label string
+	}{
+		// main: a Claude Code pane, with a Rendered view.
+		{"main", `/mirror/view?host=ws&amp;session=main`, "Back to the chat"},
+		// chief: not Claude Code, no Rendered view: home, leaving the window.
+		{"chief", `/?leave_host=ws&amp;leave_session=chief`, "Back to home"},
+	} {
+		_, page := mirrorGet(t, s, ts, ui.MirrorTerminalPath("ws", c.session))
+		tag := tagOf(page, "term-back")
+		if tag == "" {
+			t.Fatalf("%s: no back arrow:\n%s", c.session, page)
+		}
+		for _, want := range []string{`href="` + c.href + `"`, `aria-label="` + c.label + `"`, ` data-back-history`} {
+			if !strings.Contains(tag, want) {
+				t.Errorf("%s: the back arrow lacks %s: %s", c.session, want, tag)
+			}
+		}
+		if !strings.Contains(page, `/static/js/term-back.`) {
+			t.Errorf("%s: the page does not load the back arrow's script", c.session)
+		}
+	}
+}
+
 func readBatch(t *testing.T, c *websocket.Conn) map[string]any {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

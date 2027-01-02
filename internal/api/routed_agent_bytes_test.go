@@ -70,7 +70,7 @@ func routedAgentSide(t *testing.T) string {
 		"== message, PR review\n" + renderRoutedMessageBy(routedByPR, prReview, p, m, nonce),
 		"== message, no-mail review\n" + renderRoutedMessageBy(routedByPR, noMailReview, p, m, nonce),
 		"== message, cut to one paste\n" + renderRoutedMessageBy(routedByChief, r, p, long, nonce),
-		"== request\n" + renderRoutedRequest(req, owner, nonce),
+		"== request\n" + renderRoutedRequest(req, owner, nil, nonce),
 		"== request answer (chief's chat)\n" + s.routeAnswerText(ctx, req),
 		"== combined answers head\n" + routeAnswersHead(2),
 	}

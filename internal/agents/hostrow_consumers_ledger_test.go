@@ -46,6 +46,8 @@ var hostRowConsumers = map[string]string{
 	"internal/agentkickoff/agentkickoff.go:Tick":            "skips: delivers first turns through the gateway and errors stuck rows",
 	"internal/agentstatus/agentstatus.go:Tick":              "skips: polls the provisioner for provisioning rows",
 	"internal/api/agent_watchdog.go:AgentWatchdogPass":      "skips: marks stuck agents and pushes about them",
+	"internal/api/agent_sleep.go:startSleepPass":            "skips: stops idle agents (ProvisionedOnly)",
+	"internal/api/agent_sleep.go:idleHolders":               "skips: the idle agents holding a slot (ProvisionedOnly)",
 	"internal/api/consumer_usage.go:consumerUsageInstances": "skips: reads Claude usage from pods",
 	"internal/api/chief_nudge.go:stallFacts":                "skips: nudges stalled agents",
 	"internal/api/focus.go:Candidates":                      "skips: spends a model describing each agent",
@@ -54,26 +56,44 @@ var hostRowConsumers = map[string]string{
 	"internal/api/palette.go:paletteTargets":                "skips: the command palette's agents",
 	"internal/api/mentions.go:mentionIndex":                 "skips: the agents a chat reply's mention links to (the instance is its mirrored window)",
 	"internal/api/session_cards.go:sessionCards":            "skips: a host officer's row is no session card — [[session:agent:<n>]] for it draws \"a session\"; its instance's card is its mirrored window's (mirror:<key>)",
-	"internal/api/fleet_read.go:readFleet":                  "skips: the fleet reader (the chief's fleet list and the digest card)",
+	"internal/api/fleet_read.go:readFleetWith":              "skips: the fleet reader (the chief's fleet list, the digest card and a phone's summary)",
 	"internal/api/focus_tools.go:focusSearchHistory":        "skips: the live agents a focus search ranks",
 	"internal/api/sessions_overview.go:liveSessions":        "skips: the chief's live sessions overview",
 	"internal/api/fleet_report.go:collectFleet":             "skips: the fleet report's agents",
 	"internal/api/morning_report.go:morningStuck":           "skips: the morning report's failed agents (ProvisionedOnly)",
+	// The chief's automatic primary rollover: it lists every agent only to find
+	// the owners of provisioned chief-labelled rows (ProvisionedOnly), resolves
+	// each owner's chief with chiefAgent (which refuses a host row:
+	// ErrChiefOnHost) and refuses an unprovisioned row again before rolling.
+	"internal/api/chief_primary_rollover.go:ChiefPrimaryRolloverPass": "skips: rolls a chief's primary chat (ProvisionedOnly, chiefAgent, and Provisioned in rollChiefPrimary)",
+	// THE CHIEF ON A HOST (api chief_host.go) has a host row too, named with
+	// the reserved chief slug. PR 5b: resolveOwnChief is chiefAgent's and
+	// turnChief's one read. It returns the owner's chief whatever it runs on,
+	// and each caller decides: chiefAgent (muster's own turns: recaps,
+	// digests, triage) skips a host row (ErrChiefOnHost, branching on
+	// Provisioned); turnChief hands it on only with MUSTER_CHIEF_RUNTIME=host,
+	// to a paste into its window (hostChiefTurn), never to a gateway or a
+	// provisioner (TestTurnChiefIsTheHostChiefOnlyWithTheOptIn).
+	"internal/api/chief_host.go:ensureHostChiefRow":        "reads: the chief by name (moved only from a host whose chief is not up), and the labelled-chief shadow check",
+	"internal/api/chief_host_move.go:moveChiefToHost":      "reads: the chief by name; only a provisioned row is moved (a host row is handed back to ensureHostChiefRow)",
+	"internal/api/chief_host_move.go:ownersContainerChief": "skips: the owner's chief row only when it is provisioned (in a container)",
+	"internal/api/chief_agent.go:resolveOwnChief":          "reads: the owner's chief by label, host row included; chiefAgent skips it (Provisioned → ErrChiefOnHost), turnChief hands it only to hostChiefTurn",
 	// READS: lookups that cannot select a host row, or read it harmlessly.
-	"internal/api/agent_outcome.go:outcomeIsChief":        "reads: the chief by name; a host row is named officer-…",
+	"internal/api/agent_outcome.go:outcomeIsChief":        "reads: the chief by name; a host chief's row is the chief too, rightly",
 	"internal/api/agent_outcome.go:outcomeTaskDone":       "reads: agents on a task; a host row has no note",
 	"internal/api/agents.go:agentPageCard":                "reads: the one agent a page shows, by id",
 	"internal/api/chief_agent.go:agentIsChief":            "reads: the chief by name",
-	"internal/api/chief_agent.go:chiefAgent":              "reads: the chief by name",
+	"internal/api/chief_agent.go:askerIsChief":            "reads: whose asks are a chief's (chiefAsker) — a host chief's row is a chief's too, its asks never closed by a typed line",
+	"internal/api/chief_agent.go:chiefAskerIDs":           "reads: the chiefs whose asks are the chief's own pool (chiefAsker) — a host chief's row included",
 	"internal/api/chief_replace.go:replaceChief":          "reads: the chief by name",
 	"internal/api/chief_restart_tool.go:toolChiefRestart": "reads: the chief by name",
 	"internal/api/chief_toggle.go:accountChiefSection":    "reads: the chief by name",
 	"internal/api/chief_toggle.go:chiefOnFor":             "reads: the chief by name",
-	"internal/api/chief_toggle.go:handleAccountChief":     "reads: the chief by name",
+	"internal/api/chief_toggle.go:handleAccountChief":     "reads: the chief by name; a host chief's row is never started or stopped (Provisioned)",
 	"internal/api/compose_chief.go:reapplyComposeChief":   "reads: the Compose chief only",
 	"internal/api/jobs.go:createPoolJobOnce":              "reads: worker-pool members; a host row has no pool (agents_runs_on_host_check)",
 	"internal/api/machine_agents.go:handleAPIAgentList":   "reads: GET /api/agents shows every row, runsOnHost included, for `muster agent ls`",
-	"internal/api/nav_agents.go:homeResolve":              "reads: the chief by name, then agentsListEntries (which skips)",
+	"internal/api/nav_agents.go:homeResolve":              "reads: the chief by name (a host chief opens its window's Rendered view, hostChiefChatHref, or is not home: never its agent chat), then agentsListEntries (which skips)",
 	"internal/api/notes.go:actorIsAgent":                  "reads: an agent by name as a task comment's author",
 	"internal/api/notes.go:apiAgentsByNote":               "reads: agents on a task; a host row has no note",
 	"internal/api/notes.go:dismissTask":                   "reads: agents on a task; a host row has no note",

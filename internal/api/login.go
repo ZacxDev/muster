@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/auth"
+	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/loopback"
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/web"
@@ -403,14 +404,13 @@ func clearCachesHTML() string {
 // for the independence reason at the top of this file.
 func (s *Server) renderLoginPage(w http.ResponseWriter, code int, next, problem string) {
 	inner := s.loginBrandHTML(context.Background()) + `<form method="POST" action="` + loginPath + `" class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
-<h1 class="text-balance text-base font-semibold text-fg">Sign in to muster</h1>
-<p class="text-sm text-fg2">Enter the password to continue.</p>
+<h1 class="text-balance text-base font-semibold text-fg">Sign in</h1>
 ` + problemNode(problem) + `
 <label for="muster-password" class="text-sm font-medium text-fg">Password</label>
 <input id="muster-password" name="password" type="password" autocomplete="current-password" autofocus required
  class="min-h-[44px] rounded-md bg-bg px-3 py-2 text-base text-fg ring-1 ring-inset ring-edge focus:outline-none focus:ring-2 focus:ring-focus">
 <input type="hidden" name="next" value="` + html.EscapeString(safeReturnTo(next)) + `">
-<button type="submit" class="press min-h-[44px] rounded-md bg-accent px-3 py-2 text-base font-semibold text-on-accent transition hover:bg-accent/90">Sign in</button>
+<button type="submit" class="press min-h-[44px] rounded-md bg-accent px-3 py-2 text-base font-semibold text-on-accent transition hover:bg-accent/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-bg">Sign in</button>
 </form>` + signInProgressJS
 	inner += s.appSignInHTML(next)
 	writeAuthDocument(w, code, s.uiBrand(context.Background()), "Sign in", inner)
@@ -450,13 +450,29 @@ type authDocOpt int
 // background cache clear every signed-out page runs.
 const keepSignedIn authDocOpt = 1
 
+// authDocTop holds the page's card at a fixed distance from the top instead
+// of centring it: for a card that changes height in place (a session link's
+// join page, whose Sign up opens a taller form in the same card), so its
+// heading does not move when it does.
+const authDocTop authDocOpt = 2
+
+// The body's layout: centred, or held at the top (authDocTop).
+const (
+	authDocBodyCentred = "flex min-h-dvh items-center justify-center bg-bg px-4 text-fg antialiased"
+	authDocBodyTop     = "flex min-h-dvh items-start justify-center bg-bg px-4 pb-8 pt-[12dvh] text-fg antialiased"
+)
+
 func writeAuthDocument(w http.ResponseWriter, code int, brand ui.Brand, title, inner string, opts ...authDocOpt) {
 	signedOut := `
 ` + ui.SnapPurgeHTML() + `
 ` + clearCachesHTML()
+	body := authDocBodyCentred
 	for _, o := range opts {
-		if o == keepSignedIn {
+		switch o {
+		case keepSignedIn:
 			signedOut = ""
+		case authDocTop:
+			body = authDocBodyTop
 		}
 	}
 	doc := `<!doctype html>
@@ -472,7 +488,7 @@ func writeAuthDocument(w http.ResponseWriter, code int, brand ui.Brand, title, i
 <link rel="stylesheet" href="` + html.EscapeString(web.Asset("/static/app.css")) + `">` + signedOut + `
 ` + ui.ServerHandoffKeepHTML() + `
 </head>
-<body class="flex min-h-dvh items-center justify-center bg-bg px-4 text-fg antialiased">
+<body class="` + body + `">
 <main class="w-full max-w-sm">
 ` + inner + `
 </main>
@@ -501,16 +517,42 @@ func writeAuthDocument(w http.ResponseWriter, code int, brand ui.Brand, title, i
 // app, when given, lays the page out as a phone app screen (ui.NavApp: the ask
 // page a notification opens).
 //
-// opts lay the page out: a *ui.NavApp (a phone app screen), navWide (the wide
-// column: a page of cards, the Asks page).
+// opts lay the page out: a *ui.NavApp (a phone app screen), navNarrow (the
+// kept-narrow column: one small form or one message by design), or navFull
+// (no column cap: the Asks page's auto-fill feed). With none
+// the page has the wide column every page gets by default
+// (ui.NavDocumentColumnClass). Who passes navNarrow is a ledger:
+// TestTheKeptNarrowPagesAreEnumerated.
+//
+// 🔴 A GUEST IS NEVER DRAWN THE APP'S NAVIGATION. A guest (a session-share
+// account, authz.Principal.Guest) is served guestRoutes and nothing else, so
+// every link the sidebar draws — the tabs, Asks, Pages, Officers, Account,
+// Features, the agent list's own load — is a 404 to them
+// (refuseGuestElsewhere). Their page is the bare document their other pages
+// already are (handleSharedList; the shared session's page draws no sidebar),
+// signed in. This is the ONE place that decides it, for every nav writer: a
+// guest reaches one today through renderNotice (a refused redeem, a failed
+// list), and any later guest page that writes through here is bare too.
+// Bare means writeAuthDocument: the stylesheet and the snippets every sign-in
+// page carries (theme, server hand-off), and NONE of the app's page scripts
+// or its info sheet; opts (an app, a layout) are dropped. A guest page that
+// needs those must use its own writer, not this one.
 func (s *Server) writeNavDocument(w http.ResponseWriter, r *http.Request, code int, title, entry string, secret bool, inner string, opts ...any) {
+	if p, ok := authz.From(r.Context()); ok && p.Guest {
+		writeAuthDocument(w, code, s.uiBrand(r.Context()), title, inner, keepSignedIn)
+		return
+	}
 	v := ui.NavDocumentView{Title: title, Entry: entry, Feat: s.navFeatures(r), Main: inner, Secret: secret}
 	for _, o := range opts {
 		switch o := o.(type) {
 		case *ui.NavApp:
 			v.App = o
 		case navLayout:
-			v.Wide = o == navWide
+			v.Narrow = o == navNarrow
+			v.Full = o == navFull
+			v.AgentColumn = o == navAgentColumn
+		case []ui.Breadcrumb:
+			v.Crumbs = o
 		}
 	}
 	writeDocumentHeaders(w, code)
@@ -519,11 +561,21 @@ func (s *Server) writeNavDocument(w http.ResponseWriter, r *http.Request, code i
 	}
 }
 
-// navLayout is a writeNavDocument option: navWide gives the page the wide
-// column on a desktop (ui.NavDocumentView.Wide).
+// navLayout is a writeNavDocument option: navNarrow keeps the page in the
+// narrow column (ui.NavDocumentView.Narrow); navFull drops the column's cap
+// (ui.NavDocumentView.Full: a page of cards or rows that flow into columns). Who passes
+// navFull is a ledger too: TestTheFullWidthPagesAreEnumerated. navAgentColumn
+// lays the page out in the agent page's own column
+// (ui.NavDocumentView.AgentColumn); its ledger is
+// TestTheAgentColumnPagesAreEnumerated. A []ui.Breadcrumb option is the
+// page's breadcrumbs, which the layout draws above its content.
 type navLayout int
 
-const navWide navLayout = 1
+const (
+	navNarrow      navLayout = 1
+	navFull        navLayout = 2
+	navAgentColumn navLayout = 3
+)
 
 // writeDocumentHeaders is the header set both document writers send, then the
 // status.
@@ -541,4 +593,13 @@ func writeDocumentHeaders(w http.ResponseWriter, code int) {
 	// any other site, which is what no-referrer protects (a token in a URL).
 	w.Header().Set("Referrer-Policy", "same-origin")
 	w.WriteHeader(code)
+}
+
+// navCards lays a page's cards out in the card grid (ui.NavCardGridClass:
+// one column on a phone, up to four on an ultrawide), with foot — a way back,
+// "" for none — under it across the whole row. A page of cards in the wide
+// default column (ui.NavDocumentColumnClass) uses it so a lone card is a
+// card's width, never the column's.
+func navCards(cards, foot string) string {
+	return `<div class="flex min-w-0 flex-col gap-4"><div class="` + ui.NavCardGridClass + `">` + cards + `</div>` + foot + `</div>`
 }

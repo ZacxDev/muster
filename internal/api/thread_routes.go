@@ -26,16 +26,16 @@ func (s *Server) handlePluginThreadBind(w http.ResponseWriter, r *http.Request) 
 		ClaudeSession string `json:"claude_session"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil || !plugins.ValidThread(in.Thread) {
-		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": `the body is {"thread": "<thread id>", "claude_session": "<claude session id>"}`})
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": `the body is {"thread": "<thread id>", "claude_session": "<claude session id>, codex:<id> or opencode:<id>"}`})
 		return
 	}
 	sub, err := focus.ParseSubject(string(focus.KindMirror) + ":" + in.ClaudeSession)
 	if err != nil {
-		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "claude_session is not a Claude session id"})
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "claude_session is not a session id"})
 		return
 	}
-	if _, ok := s.mirrorEntryForSession(r.Context(), sub.Key); !ok {
-		s.writeJSON(w, http.StatusConflict, map[string]any{"error": "no online mirrored window shows Claude session " + sub.Key + " now, so the thread is not bound"})
+	if _, ok := s.mirrorFocusEntryFor(r.Context(), sub.Key); !ok {
+		s.writeJSON(w, http.StatusConflict, map[string]any{"error": "no online mirrored window shows session " + sub.Key + " now, so the thread is not bound"})
 		return
 	}
 	created, err := s.ext.Routes.BindThread(r.Context(), in.Thread, sub.Key)
@@ -127,7 +127,12 @@ func (s *Server) routeByMuster(ctx context.Context, p plugins.Plugin, m plugins.
 // route's refusal (a routeRefusal JSON, or a toolErr one), or a routeRefusal
 // with no code when there is no chief to own the route.
 func (s *Server) routeByMusterWhy(ctx context.Context, p plugins.Plugin, m plugins.Message, origin plugins.RouteOrigin, target, what string) (bool, string) {
-	chief, err := s.chiefAgent(ctx)
+	straight := origin.Via == plugins.RouteViaConversation
+	resolve := s.chiefAgent
+	if straight {
+		resolve = s.turnChief // its hand-back is an ordinary delivery, which a chief on a machine takes too
+	}
+	chief, err := resolve(ctx)
 	if err != nil {
 		return false, routeRefusal("", "there is no chief to own the route: "+err.Error())
 	}
@@ -152,7 +157,12 @@ func (s *Server) routeByMusterWhy(ctx context.Context, p plugins.Plugin, m plugi
 	if err != nil {
 		cur = m
 	}
-	if err := s.pluginDeliverer.Handed(ctx, p, chief, cur, note); err != nil {
+	hand := func() error { return s.pluginDeliverer.Handed(ctx, p, chief, cur, note) }
+	if straight {
+		// One line: the chief gets the message whole if it comes back.
+		hand = func() error { return s.pluginDeliverer.Note(ctx, p, chief, note) }
+	}
+	if err := hand(); err != nil {
 		s.logger.Printf("routes: message %d: record it in the chief's conversation: %v", m.ID, err)
 	}
 	if refused != "" {

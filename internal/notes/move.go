@@ -55,6 +55,10 @@ var MoveRefusals = map[string]MoveRefusal{
 	// A server app filed it for this person (migration 0172): moved to a
 	// team, the app's ledger would name a task every member reads.
 	"plugin_server_tasks.task_id": {Reason: "an app this server offers filed it for you"},
+	// An officer handed it to its owner's chief (migration 0208). Every such
+	// task is an officer's, which never moves (OfficerTaskMoveRefusal); the
+	// row refuses as well, so the ledger classifies the key the same way.
+	"officer_task_handoffs.task_id": {Reason: "an officer handed it to your chief"},
 }
 
 // AskDeliveriesFinished is THE CLOSED SET of an ask's delivery states that
@@ -81,6 +85,10 @@ func askLive() string {
 	return "NOT ((status <> 'open' OR expires_at <= now()) AND (delivery IS NULL OR delivery IN ('" +
 		strings.Join(AskDeliveriesFinished, "', '") + "')))"
 }
+
+// OfficerTaskMoveRefusal is why a task an officer filed (CreatedByOfficer)
+// does not move: it is its officer's to follow up, on its owner's board.
+const OfficerTaskMoveRefusal = "an officer filed it, and follows it up on your board (it stays yours)"
 
 // MoveRefusal is one MoveRefusals entry: the sentence the refusal names, and
 // the SQL predicate over that table's row that makes it LIVE — refusing —

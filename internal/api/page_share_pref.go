@@ -32,9 +32,7 @@ const pagesAgentShareID = "pages-agent-share"
 // Its words.
 const (
 	pagesAgentShareLabel = "Let my agents share pages without asking"
-	pagesAgentShareHelp  = "When one of your agents shares a page, its link goes live at once — anyone the agent gives it to can open the page — " +
-		"instead of waiting for you on Asks. You are told every time an agent shares a page — a new link or one you had already shared (a notification and the page's card in the chat), and can revoke it in one tap. " +
-		"On unless you turn it off. Off, you approve every link an agent asks for."
+	pagesAgentShareHelp  = "On, a page an agent shares goes live at once and you are told each time; off, you approve every link first."
 )
 
 // pagesAgentShareSwitch is the switch in notifySwitch's shape (its drawing is
@@ -57,7 +55,7 @@ func (s *Server) accountPagesSection(r *http.Request) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString(`<section id="pages" data-testid="pages-settings" class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
+	b.WriteString(`<section id="pages" data-testid="pages-settings" data-settings-card class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
 <h2 class="text-base font-semibold text-fg">Pages</h2>
 `)
 	on, err := sw.get(r.Context(), owner)

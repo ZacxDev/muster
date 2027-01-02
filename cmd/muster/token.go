@@ -13,7 +13,10 @@ import (
 //
 // 🔴 THERE IS NO `token create`. Minting is browser-session only (the server
 // has no create route on /api/tokens): a token that could mint a token would
-// let a leaked one mint a child that outlives revoking it.
+// let a leaked one mint a child that outlives revoking it. `token request`
+// (token_request.go) mints nothing either: it asks, with this machine's
+// mirror token, and the owner's Confirm on their phone is what lets one
+// narrow key be collected.
 //
 // 🔴 `token …` WORKS ONLY WITH A PERSONAL TOKEN IN envToken. The server's
 // token API (api.requireAPIToken) refuses the shared hook secret — minting a
@@ -29,9 +32,9 @@ const (
 func newTokenCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "token",
-		Short: "List and revoke your personal API tokens (mint them in the browser at /account/tokens)",
+		Short: "List and revoke your personal API tokens (mint them in the browser at /account/tokens), or request a narrow one your owner approves on their phone",
 	}
-	cmd.AddCommand(newTokenLsCmd(a), newTokenRevokeCmd(a))
+	cmd.AddCommand(newTokenLsCmd(a), newTokenRevokeCmd(a), newTokenRequestCmd(a), newTokenCollectCmd(a))
 	return cmd
 }
 

@@ -36,8 +36,9 @@ import (
 // But runEnteredTurn sets NO owner-turn marker for a line with a subject
 // (ownerTurnTyper), so owner_asked releases (chief_owner_release.go
 // ownerTurnFor) refuse while a view turn runs, and the line answers none of the
-// chief's open asks (no askerAddressed): those are settled from the
-// chief's own chat — or withdrawn, the ones about this session, when the chief
+// chief's open asks (no askerAddressedCard; and since "Chief: never close" no
+// line typed to the chief anywhere does): those are answered on their card or
+// in the queue — or withdrawn, the ones about this session, when the chief
 // files a proposal for it (withdrawAnsweredAsks). A principal that is not a
 // signed-in browser session is refused before anything is stored
 // (viewChiefNotSignedIn).
@@ -326,10 +327,11 @@ func (s *Server) handleViewChief(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	finish(true)
-	// 🔴 NO askerAddressed: a line typed from a session's view answers NONE of
-	// the chief's open asks (operator decision, PR #537 round 1). They stay
-	// open, settled from the chief's own chat (or withdrawn by a proposal
-	// about this session: withdrawAnsweredAsks).
+	// 🔴 NO askerAddressedCard: a line typed from a session's view answers
+	// NONE of the chief's open asks (PR #537 round 1; since "Chief: never
+	// close" no line typed to the chief does). They stay open until answered
+	// on their card or in the queue (or withdrawn by a proposal about this
+	// session: withdrawAnsweredAsks).
 	s.startAgentTurn(ctx, chief, sess, text, typer, &about)
 	s.logger.Printf("view chief: the owner asked the chief about %s (%s on %s)", about.SessionKey, about.Runtime, about.Host)
 	viewChiefSent(w, r, nav, back)

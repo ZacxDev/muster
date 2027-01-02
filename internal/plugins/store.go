@@ -156,6 +156,8 @@ type Store interface {
 	// RetryDraft is the owner's manual retry of an outbound draft's chain
 	// (draft_retry.go): a successor of its latest attempt, claimable now.
 	RetryDraft(ctx context.Context, id int64, via DraftDecisionSource) (Draft, error)
+	// RetryCheck is what RetryDraft would answer now, writing nothing.
+	RetryCheck(ctx context.Context, id int64) (Draft, error)
 	// DraftsAwaitingCheck is pluginID's drafts awaiting its pre-approval check
 	// (CapDraftChecks), oldest first; CheckDraft records its verdict on one.
 	DraftsAwaitingCheck(ctx context.Context, pluginID int64, limit int) ([]AwaitingCheck, error)
@@ -191,6 +193,17 @@ type Store interface {
 	// UploadDraftMedia records one ref's uploaded bytes for an outbound draft
 	// awaiting its plugin's check.
 	UploadDraftMedia(ctx context.Context, pluginID, draftID int64, m DraftMedia) (DraftMedia, bool, error)
+	// Read-backs (readbacks.go, migration 0210): an officer asks its bound
+	// plugin whether a post is live; the plugin collects and answers it, and
+	// the answer becomes the officer's item. Nothing here posts.
+	FileReadback(ctx context.Context, ownerID int64, in NewReadback) (Readback, error)
+	ClaimReadbacks(ctx context.Context, pluginID int64, limit int) ([]ReadbackClaim, error)
+	AnswerReadback(ctx context.Context, p Plugin, id int64, a ReadbackAnswer) (Readback, bool, error)
+	// The read-backs' give-up timer (internal/api SweepOfficerAttention):
+	// which owners have a due one (read under the system scope), then each
+	// owner's swept as that owner.
+	DueReadbackOwners(ctx context.Context) ([]int64, error)
+	SweepReadbacks(ctx context.Context) error
 }
 
 // PGStore is the Postgres Store.
@@ -206,6 +219,9 @@ type PGStore struct {
 	// retryEnded is told, after the sweep commits, of each retry chain that
 	// ended unsent at its expiry (WithRetryEnded; drafts.go).
 	retryEnded func(context.Context, Draft)
+	// officerLane is the officer lane's caps (WithOfficerLaneCaps;
+	// chief_dispatch.go); zero values are the defaults.
+	officerLane LaneCaps
 }
 
 // NewPG returns the Postgres store.
@@ -246,7 +262,7 @@ func scanPlugin(row pgx.Row) (Plugin, error) {
 }
 
 const messageCols = `id, owner_id, plugin_id, external_id, sender, subject, body, received_at, created_at, status,
-	attempts, last_attempt_at, delivered_at, agent_id, no_reply, sender_verified, task_id, routed_to, routed_done_at, settle_reason, thread, human_conversation, kind, venue, officer_item_id`
+	attempts, last_attempt_at, delivered_at, agent_id, no_reply, sender_verified, task_id, routed_to, routed_done_at, settle_reason, thread, human_conversation, kind, venue, officer_item_id, sender_name, message_class`
 
 // messageDest is the scan destinations for messageCols, in its order, with the
 // status into *st. THE ONE COPY: every reader of messageCols scans through it,
@@ -255,7 +271,7 @@ const messageCols = `id, owner_id, plugin_id, external_id, sender, subject, body
 func messageDest(m *Message, st *string) []any {
 	return []any{&m.ID, &m.OwnerID, &m.PluginID, &m.ExternalID, &m.Sender, &m.Subject, &m.Body, &m.ReceivedAt,
 		&m.CreatedAt, st, &m.Attempts, &m.LastAttemptAt, &m.DeliveredAt, &m.AgentID, &m.NoReply, &m.SenderVerified, &m.TaskID, &m.RoutedTo, &m.RoutedDoneAt,
-		&m.SettleReason, &m.Thread, &m.HumanConversation, &m.Kind, &m.Venue, &m.OfficerItemID}
+		&m.SettleReason, &m.Thread, &m.HumanConversation, &m.Kind, &m.Venue, &m.OfficerItemID, &m.SenderName, &m.Class}
 }
 
 func scanMessage(row pgx.Row) (Message, error) {
@@ -668,8 +684,13 @@ func (s *PGStore) SetTasks(ctx context.Context, id int64, on bool) (p Plugin, ch
 // audit row). Nothing else moves with it: bound threads stay, and are routed
 // again once threads is back on. ErrInvalid for any other capability, or a set
 // the mint's rule refuses (threads off while trusted_senders is on).
+//
+// It also turns CapPostMetrics on or off (the same owner toggle on the card;
+// the mint's rule: post_metrics needs messages). Turning it off stops new
+// reads being scheduled and closes the plugin's two routes; the rows already
+// scheduled stay, and are settled missing once past due (post_metrics.go).
 func (s *PGStore) SetThreadCapability(ctx context.Context, id int64, c Capability, on bool) (p Plugin, changed bool, err error) {
-	if c != CapThreads && c != CapTrustedSenders {
+	if c != CapThreads && c != CapTrustedSenders && c != CapPostMetrics {
 		return Plugin{}, false, invalid("%q is not a threads capability", string(c))
 	}
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
@@ -804,13 +825,13 @@ func (s *PGStore) submit(ctx context.Context, pluginID int64, in MessageIn, task
 		}
 		m, err = scanMessage(tx.QueryRow(ctx, `
 			INSERT INTO plugin_messages (plugin_id, external_id, sender, subject, body, received_at, no_reply, sender_verified, task_id,
-			                             routed_to, status, delivered_at, thread, human_conversation, kind, venue, routed_done_at)
+			                             routed_to, status, delivered_at, thread, human_conversation, kind, venue, routed_done_at, sender_name, message_class, refs)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::text,
 			        CASE WHEN $10::text IS NULL THEN 'queued' ELSE 'delivered' END,
 			        CASE WHEN $10::text IS NULL THEN NULL ELSE now() END, nullif($11, ''), $12, nullif($13, ''), nullif($14, ''),
-			        CASE WHEN $10::text = 'officer' THEN now() END) RETURNING `+messageCols,
+			        CASE WHEN $10::text = 'officer' THEN now() END, nullif(btrim($15), ''), nullif($16, ''), $17::jsonb) RETURNING `+messageCols,
 			pluginID, in.ExternalID, in.Sender, in.Subject, in.Body, in.ReceivedAt, in.NoReply, in.SenderVerified, taskID, routed, in.Thread,
-			in.HumanConversation, officerKind(officer, in.Kind), in.Venue))
+			in.HumanConversation, officerKind(officer, in.Kind), in.Venue, in.SenderName, in.Class, refsColumn(in.Messages)))
 		if err != nil {
 			return err
 		}
@@ -896,8 +917,8 @@ func (s *PGStore) AbandonDelivery(ctx context.Context, messageID, agentID int64)
 }
 
 func (s *PGStore) RecordDelivery(ctx context.Context, messageID, agentID int64, outcome Status) (bool, error) {
-	if outcome != StatusDelivered && outcome != StatusUnconfirmed {
-		return false, invalid("a delivery settles as delivered or unconfirmed, not %q", outcome)
+	if outcome != StatusDelivered && outcome != StatusUnconfirmed && outcome != StatusRefused {
+		return false, invalid("a delivery settles as delivered, unconfirmed or refused, not %q", outcome)
 	}
 	settled := false
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
@@ -914,7 +935,7 @@ func (s *PGStore) RecordDelivery(ctx context.Context, messageID, agentID int64, 
 		}
 		settled = true
 		return audit(ctx, tx, "plugin.delivered", MessageObject(messageID), map[string]any{
-			"plugin_id": pluginID, "agent_id": agentID, "outcome": string(outcome),
+			"plugin_id": pluginID, "agent_id": agentID, "outcome": string(outcome), detailWatched: true,
 		})
 	})
 	return settled, err
@@ -964,7 +985,7 @@ func (s *PGStore) RecoverDeliveries(ctx context.Context, agentID int64) (int, er
 		}
 		for _, r := range got {
 			if err := audit(ctx, tx, "plugin.delivered", MessageObject(r.id), map[string]any{
-				"plugin_id": r.plugin, "agent_id": agentID, "outcome": string(StatusUnconfirmed), "recovered": true,
+				"plugin_id": r.plugin, "agent_id": agentID, "outcome": string(StatusUnconfirmed), "recovered": true, detailWatched: true,
 			}); err != nil {
 				return err
 			}
@@ -982,4 +1003,26 @@ func prefixed(alias, cols string) string {
 		parts[i] = alias + "." + strings.TrimSpace(p)
 	}
 	return strings.Join(parts, ", ")
+}
+
+// ViewerPluginsOf is owner's live (not revoked) plugins holding viewer, read
+// under the system scope: a session share's holder (internal/api
+// session_preview.go) is not the owner, and gets the owner's Preview panel
+// for the shared window only.
+func (s *PGStore) ViewerPluginsOf(ctx context.Context, owner int64) ([]Plugin, error) {
+	rows, err := s.pool.Query(authz.System(ctx), `SELECT `+pluginCols+` FROM plugins
+		WHERE owner_id = $1 AND revoked_at IS NULL AND 'viewer' = ANY (capabilities) ORDER BY id DESC`, owner)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Plugin
+	for rows.Next() {
+		p, err := scanPlugin(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
 }

@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Finance documents</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="config.js"></script>
+  <script>
+    // Load muster's UI kit LIVE from the muster server (docs/ui-kit.md): its
+    // stylesheet and kit.js, which defines <muster-chat> and MusterKit.pdf().
+    // kit.js finds muster's origin from its own <script src>, so it must be
+    // loaded by a real script element, as here. The server comes from
+    // window.MUSTER_URL in config.js, and from nowhere else.
+    // window.musterKitLoaded resolves to true once kit.js has run, false when
+    // there is no server or it failed to load.
+    (function () {
+      var raw = String(window.MUSTER_URL || '').trim();
+      var origin = '';
+      try {
+        var u = new URL(raw);
+        if (u.protocol === 'https:' || u.protocol === 'http:') { origin = u.origin; }
+      } catch (e) { /* not a URL: no kit */ }
+      window.MUSTER_ORIGIN = origin;
+      window.musterKitLoaded = new Promise(function (resolve) {
+        if (!origin) { resolve(false); return; }
+        // The page is drawn once, with the kit's styles: hidden until
+        // kit.css has loaded (or failed, or 4 s), so nothing moves when it
+        // arrives.
+        var root = document.documentElement;
+        root.style.visibility = 'hidden';
+        var show = function () { root.style.visibility = ''; };
+        setTimeout(show, 4000);
+        var css = document.createElement('link');
+        css.rel = 'stylesheet';
+        css.onload = show;
+        css.onerror = show;
+        css.href = origin + '/ui-kit/v1/kit.css';
+        document.head.insertBefore(css, document.head.querySelector('link[href="app.css"]'));
+        var js = document.createElement('script');
+        js.src = origin + '/ui-kit/v1/kit.js';
+        js.defer = true;
+        js.onload = function () { resolve(true); };
+        js.onerror = function () { resolve(false); };
+        document.head.appendChild(js);
+      });
+    })();
+  </script>
+  <script type="module" src="app.js"></script>
+</head>
+<body class="mu-root">
+  <main class="app">
+    <header class="app-header">
+      <h1>Finance documents</h1>
+      <p class="mu-help">Read invoices, receipts and bank statements in your browser, then ask about them.
+        The documents stay on this page: the chat sees a list of them and the passages its tools look up.</p>
+    </header>
+
+    <p id="kit-notice" class="mu-card kit-notice" role="alert" hidden>
+      This page loads its look, its PDF reader and its chat from a muster server, and none is set.
+      Put the server's address in <code>config.js</code>. CSV files still load without it; PDFs and
+      images need it.
+    </p>
+
+    <div class="app-grid">
+      <section class="docs-col" aria-labelledby="docs-title">
+        <div class="mu-card">
+          <h2 id="docs-title" class="mu-card__title">Documents</h2>
+          <label id="drop-zone" class="drop-zone" for="file-input">
+            <span class="drop-zone__text">Drop PDFs, CSVs or images here, or <span class="drop-zone__link">choose files</span></span>
+            <span class="mu-help">PDFs and CSVs are read in this page. An image is read by AI (muster's vision model) and marked so.</span>
+            <input id="file-input" class="mu-visually-hidden" type="file" multiple
+                   accept=".pdf,.csv,.png,.jpg,.jpeg,.webp,.gif,application/pdf,text/csv,image/png,image/jpeg,image/webp,image/gif">
+          </label>
+          <div class="upload-actions">
+            <button id="load-samples" type="button" class="mu-btn mu-btn--secondary">Load sample documents</button>
+            <button id="clear-docs" type="button" class="mu-btn mu-btn--ghost">Clear</button>
+          </div>
+          <p id="doc-empty" class="mu-help">No documents yet.</p>
+          <ul id="doc-list" class="doc-list" aria-label="Documents"></ul>
+        </div>
+
+        <div id="doc-detail" class="mu-card" hidden>
+          <div class="detail-head">
+            <h2 id="detail-title" class="mu-card__title"></h2>
+            <button id="detail-close" type="button" class="mu-btn mu-btn--ghost mu-btn--sm">Close</button>
+          </div>
+          <p id="detail-note" class="mu-help"></p>
+          <div id="detail-fields" class="doc-row__fields"></div>
+          <img id="detail-image" class="detail-image" alt="" hidden>
+          <div id="detail-pages" class="detail-pages"></div>
+        </div>
+      </section>
+
+      <section class="chat-col mu-card" aria-labelledby="chat-title">
+        <h2 id="chat-title" class="mu-card__title">Ask about these documents</h2>
+        <div id="chat-suggestions" class="suggestions">
+          <button type="button" class="mu-btn mu-btn--secondary mu-btn--sm" data-ask="What is the total of all invoices, per currency?" disabled>Invoice totals</button>
+          <button type="button" class="mu-btn mu-btn--secondary mu-btn--sm" data-ask="Which payments in the bank statement match an invoice or a receipt?" disabled>Match payments</button>
+          <button type="button" class="mu-btn mu-btn--secondary mu-btn--sm" data-ask="List every document with its vendor, date and total." disabled>Summarise</button>
+        </div>
+        <muster-chat id="chat" label="Ask about these documents"></muster-chat>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

@@ -212,7 +212,8 @@ func TestAKnocksTextTagAndTapAreMusters(t *testing.T) {
 		}
 		browser := f.pusher.to(f.browser)
 		wantWeb := `{"type":"app","id":"app-` + id + `-` + c.ref + `","title":"Quartz Desk","body":"` + c.body + `","tag":"app-` + id + `-` + c.ref +
-			`","data":{"url":"/apps/` + id + `?ref=` + c.ref + `"},"icon":"/static/icons/icon-192.png"}`
+			`","data":{"url":"/apps/` + id + `?ref=` + c.ref + `"},"icon":"/static/icons/icon-192.png",` +
+			`"kind":"app","badge":"/static/badges/app-96.png","actions":[{"action":"open","title":"Open"}]}`
 		if len(browser) == 0 || browser[len(browser)-1] != wantWeb {
 			t.Errorf("the browser's payload:\n got %v\nwant %s", browser, wantWeb)
 		}

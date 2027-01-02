@@ -5,9 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/ZacxDev/muster/internal/authz"
+	"slices"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/ccsubagents"
 )
 
@@ -77,10 +78,12 @@ const (
 )
 
 // IsSubagentTool reports whether a tool call of this name spawns a subagent
-// ("Agent", or "Task", its earlier name). Both halves read it: the host to
-// track the calls, muster to draw them as cards. It is
-// ccsubagents.IsSubagentTool, re-exported.
-func IsSubagentTool(name string) bool { return ccsubagents.IsSubagentTool(name) }
+// (Claude Code's "Agent", or "Task", its earlier name: ccsubagents.IsSubagentTool; or
+// another runtime's: RuntimeSpec.SubagentTool). muster draws such a call as a card.
+func IsSubagentTool(name string) bool {
+	return ccsubagents.IsSubagentTool(name) ||
+		name != "" && slices.ContainsFunc(runtimes, func(r RuntimeSpec) bool { return r.SubagentTool == name })
+}
 
 // The values of Subagent.State (ccsubagents', re-exported).
 const (
@@ -239,7 +242,7 @@ func (h *Hub) SubagentTail(ctx context.Context, owner int64, host, session, wind
 	if !ValidSubagentID(agent) {
 		return SubagentTail{}, ErrBadSubagent
 	}
-	hc, windowID, err := h.lookupClaude(owner, host, session, window)
+	hc, windowID, err := h.lookupRendered(owner, host, session, window)
 	if err != nil {
 		return SubagentTail{}, err
 	}
@@ -296,7 +299,7 @@ func (hc *hostConn) subagentTailed(m Msg) {
 // SubagentTail is Hub.SubagentTail for the viewing principal (ctx's). No
 // step-up: it reads, and types nothing.
 func (s *Service) SubagentTail(ctx context.Context, host, session, window, agent string) (SubagentTail, error) {
-	o, err := access(ctx, authz.TeamViewer)
+	o, err := accessWindow(ctx, authz.TeamViewer, host, session, window)
 	if err != nil {
 		return SubagentTail{}, err
 	}

@@ -264,8 +264,9 @@ func TestASmokeJobRunsByCronAndByJobRunThroughARealMusterMirror(t *testing.T) {
 		t.Fatalf("the failing job: %+v", b)
 	}
 	ns := f.noticesSettled(t, "broken", f.host, 1)
-	want := "Job broken on " + f.host + " failed: it exited with status 1.\n\nThe end of its stderr:\nsmoke failure"
-	if len(ns) != 1 || ns[0].Question != want {
+	want := "It stopped with an error (status 1).\n\nWhat it is: broken\nComputer: " + f.host + "\nHow it started: On its schedule\nHow long it ran: <d>\n" +
+		"Exit status: 1\nLast worked: never\nThis is: its first run\nNext run: in 24 hours\n\nDetails — the end of its error output:\nsmoke failure"
+	if len(ns) != 1 || normDuration(ns[0].Question) != want {
 		t.Fatalf("the failing job's items: %d %+v\nwant one:\n%q", len(ns), ns, want)
 	}
 

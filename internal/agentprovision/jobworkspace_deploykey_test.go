@@ -130,18 +130,20 @@ func TestAPrivatePoolsJobFetchesThroughItsKeyHolder(t *testing.T) {
 	}
 	got := worktreetest.SSHLog(t, log)
 	lines := strings.Split(strings.TrimSpace(got), "\n")
-	if len(lines) != 3 ||
+	if len(lines) != 4 ||
 		!strings.HasSuffix(lines[0], "git@ssh.github.com git-upload-pack '/acme/widgets.git'") ||
 		!strings.HasSuffix(lines[1], "git@ssh.github.com git-receive-pack '/acme/widgets.git'") ||
-		!strings.HasSuffix(lines[2], "git@ssh.github.com git-upload-pack '/acme/widgets.git'") {
-		t.Fatalf("ssh ran %d time(s), want the mirror's clone, the write probe, then the fetch:\n%s", len(lines), got)
+		!strings.HasSuffix(lines[2], "git@ssh.github.com git-upload-pack '/acme/widgets.git'") ||
+		!strings.HasSuffix(lines[3], "git@ssh.github.com git-upload-pack '/acme/widgets.git'") {
+		t.Fatalf("ssh ran %d time(s), want the mirror's clone, the write probe, the default branch's refresh, then the fetch:\n%s", len(lines), got)
 	}
 	for _, l := range lines {
 		if !strings.Contains(l, "-p 443") || !strings.Contains(l, "IdentityFile="+agentspec.DeployKeyPath) {
 			t.Errorf("an ssh invocation without port 443 or the deploy key: %q", l)
 		}
 	}
-	// A second job reuses the mirror: no clone, the probe and the fetch only.
+	// A second job reuses the mirror: no clone; the probe, the default
+	// branch's refresh and the fetch.
 	if err := a.RemoveJobWorktree(context.Background(), poolAgent(privatePool), overlayJobID); err != nil {
 		t.Fatal(err)
 	}
@@ -151,8 +153,8 @@ func TestAPrivatePoolsJobFetchesThroughItsKeyHolder(t *testing.T) {
 	if _, err := prepareAs(a, r, poolAgent(privatePool)); err != nil {
 		t.Fatalf("second prepare: %v", err)
 	}
-	if got := strings.Count(worktreetest.SSHLog(t, log), "\n"); got != 2 {
-		t.Fatalf("the second job ran ssh %d time(s), want 2 (probe, fetch):\n%s", got, worktreetest.SSHLog(t, log))
+	if got := strings.Count(worktreetest.SSHLog(t, log), "\n"); got != 3 {
+		t.Fatalf("the second job ran ssh %d time(s), want 3 (probe, refresh, fetch):\n%s", got, worktreetest.SSHLog(t, log))
 	}
 }
 

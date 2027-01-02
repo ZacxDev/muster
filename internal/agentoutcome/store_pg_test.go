@@ -103,7 +103,7 @@ func TestTheOutcomeStoreAppliesEachChangeOnce(t *testing.T) {
 
 	// Fail: once.
 	before := got.UpdatedAt
-	applied, err := s.Fail(ctx, a.ID, "a turn failed: boom", true, now.Add(14*time.Minute))
+	applied, err := s.Fail(ctx, a.ID, "a turn failed: boom", FailureKind{}, true, now.Add(14*time.Minute))
 	if err != nil || !applied {
 		t.Fatalf("first Fail: applied=%v err=%v", applied, err)
 	}
@@ -114,7 +114,7 @@ func TestTheOutcomeStoreAppliesEachChangeOnce(t *testing.T) {
 	if !got.UpdatedAt.After(before) {
 		t.Error("Fail with a status did not move updated_at")
 	}
-	if applied, _ := s.Fail(ctx, a.ID, "a turn failed: again", true, now.Add(15*time.Minute)); applied {
+	if applied, _ := s.Fail(ctx, a.ID, "a turn failed: again", FailureKind{}, true, now.Add(15*time.Minute)); applied {
 		t.Fatal("a second failure applied again (it would push twice)")
 	}
 
@@ -137,7 +137,7 @@ func TestTheOutcomeStoreAppliesEachChangeOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if applied, err := s.Fail(ctx, b.ID, "a turn failed: x", false, now); err != nil || !applied {
+	if applied, err := s.Fail(ctx, b.ID, "a turn failed: x", FailureKind{}, false, now); err != nil || !applied {
 		t.Fatalf("Fail(no status): %v %v", applied, err)
 	}
 	if got := reread(t, ctx, ag, b.ID); got.Status != agents.StatusRunning || got.Outcome != Failed {

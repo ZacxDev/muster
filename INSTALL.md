@@ -139,10 +139,15 @@ mi_override() {
 }
 # mi_dc ARGS: docker compose on the hub's stack, with that override when there
 # is one (an explicit -f turns Compose's automatic override off; install.sh
-# includes it the same way).
+# includes it the same way), and with the add-ons .env's COMPOSE_FILE names
+# (the chief's container: addons/chief-container.yml), read as Compose itself
+# reads them in that directory.
 mi_dc() {
   mi_ov=$(mi_override)
-  if [ -n "$mi_ov" ]; then
+  mi_cf=$(env_get COMPOSE_FILE)
+  if [ -n "$mi_cf" ]; then
+    (cd "$MUSTER_DIR" && COMPOSE_FILE="$mi_cf${mi_ov:+:$mi_ov}" docker compose -p "${MUSTER_PROJECT:-muster}" "$@")
+  elif [ -n "$mi_ov" ]; then
     docker compose -f "$MUSTER_DIR/docker-compose.yml" -f "$mi_ov" -p "${MUSTER_PROJECT:-muster}" "$@"
   else
     docker compose -f "$MUSTER_DIR/docker-compose.yml" -p "${MUSTER_PROJECT:-muster}" "$@"
@@ -391,9 +396,9 @@ on what Step 0 found. Record each answer with `mi_save` as shown.
      `mi_save ROLE hub`
    - **Yes**: this machine joins it. Ask for the hub's `https://…` URL
      (`mi_save MUSTER_URL https://…`) and `mi_save ROLE join`. This machine
-     needs Tailscale (question 4 covers it) and a mirror token minted on the
-     hub: "Another machine" in Step 3 gets it, then Step 2 connects this
-     machine.
+     needs Tailscale (question 5 covers it). Step 2 connects it: it shows a
+     code that the person approves in a browser signed in to muster as an
+     owner ("Another machine" in Step 3). Nothing runs on the hub.
 2. *(hub only)* **Do you want muster on your phone, or other machines' sessions
    in it?** Yes adds Tailscale (Step 3): HTTPS on the person's own private
    network, which the phone needs for the app, notifications and the
@@ -413,7 +418,25 @@ on what Step 0 found. Record each answer with `mi_save` as shown.
    whether the install may take those settings over: every line it does not
    manage (such as a `TMUX_TMPDIR` the person added) is kept. Yes:
    `mi_save ADOPT_MIRROR 1`. No: stop on this machine and say why.
-4. **What needs `sudo` or the person's own hands.** List every line Step 0
+4. *(only when question 3 is yes)* **May muster start agents on this machine
+   (including the chief)?** (asked per machine.) Explain: **yes** lets muster
+   open new Claude Code windows here, in a tmux session named `agents`: your
+   **chief** (the agent that keeps track of your other sessions; you choose
+   which machine runs it under Account → Chief), and agents it starts in
+   repositories you list. They run **as your user**, so they can reach
+   whatever this user can: its logins and tokens (cloud, cluster, registry
+   command-line tools), its files and its Claude Code settings and hooks. Ask
+   the person to think about that before saying yes, and, on a machine signed
+   in to production systems, recommend another machine (or user) for the
+   chief. A machine that starts agents asks for a phone confirmation before
+   its sessions can approve things on the person's behalf
+   ([docs/mirroring.md](docs/mirroring.md#a-machine-that-starts-agents-is-step-up-gated)).
+   **No** starts nothing here. Recommend **yes** on the hub when the person
+   wants the chief and the machine holds nothing they would not hand it.
+   `mi_save SPAWN 1` (yes) or `mi_save SPAWN 0` (no). With yes, ask which
+   repositories agents may be started in (`owner/name`, comma-separated; none
+   is fine, the chief needs none): `mi_save SPAWN_REPOS 'owner/name,…'`.
+5. **What needs `sudo` or the person's own hands.** List every line Step 0
    printed starting `ASK UP FRONT` (leave out the `hub only` ones on a joining
    machine, and the `for the phone and other machines` ones when question 2 is
    no), say what each is for, and ask for `sudo` for all of them at once. Say
@@ -439,7 +462,7 @@ on what Step 0 found. Record each answer with `mi_save` as shown.
 
    If the agent's shell cannot answer a `sudo` password prompt, give the
    person the exact commands to run in their own terminal instead.
-5. *(hub only)* **Any optional feature now?** Point them at
+6. *(hub only)* **Any optional feature now?** Point them at
    <https://github.com/ZacxDev/muster/blob/main/docs/features.md>, which lists
    every one with what it needs. The usual ones are dictation (a microphone in
    every message box: a bundled CPU or GPU service, or their own
@@ -475,7 +498,8 @@ installs the `muster` binary (checksum-verified) in `~/.local/bin`, with a
 with `muster doctor`. On a **joining** machine (`ROLE=join`), it installs only
 the binary, of the release the hub runs (a hub older than the one binary gets
 its own two programs, `muster-mirror` and the CLI), and connects this machine
-to the hub; it needs the mirror token from "Another machine" in Step 3 first.
+to the hub. With no mirror token here yet it prints an address and a code, and
+the person approves the code in the browser ("Another machine" in Step 3).
 Run again on a machine an older release set up, it replaces the separate
 `muster-mirror` program with the symlink and rewrites the service to run
 `muster host`. The `muster-mirror` name stays: Claude Code's ask hook runs
@@ -507,13 +531,18 @@ curl -fsSL -o checksums.txt "$MUSTER_RELEASE_BASE/checksums.txt" &&
   mi_verify install.sh || { echo "DOWNLOAD FAILED (see If this fails)"; exit 1; }
 # The installer names what it can do on its "# capabilities:" line (an older
 # release's has none): a join or an adopt it cannot do is refused here.
-for want in $([ "${ROLE:-hub}" = join ] && echo join) ${ADOPT_MIRROR:+adopt}; do
+for want in $([ "${ROLE:-hub}" = join ] && echo join) ${ADOPT_MIRROR:+adopt} ${SPAWN:+spawn}; do
   grep -Eq "^# capabilities:(.* )?$want( |\$)" install.sh ||
     { echo "OLD INSTALLER: release $MUSTER_VERSION's install.sh cannot $want (see If this fails)"; exit 1; }
 done
 if [ "${ROLE:-hub}" = join ]; then
-  [ -s "$HOME/.config/muster-mirror/token" ] || { echo "NO TOKEN: get this machine's token first (Step 3, Another machine)"; exit 1; }
-  export MUSTER_JOIN_URL="$MUSTER_URL"
+  # No token yet: the installer asks the hub for an owner's approval of a code
+  # (an older one cannot: then the token is minted on the hub first).
+  [ -s "$HOME/.config/muster-mirror/token" ] || grep -Eq "^# capabilities:(.* )?approve( |\$)" install.sh ||
+    { echo "NO TOKEN: get this machine's token first (Step 3, Another machine, an older hub)"; exit 1; }
+  # It waits 45 seconds for the approval, then stops with JOIN PENDING and
+  # keeps the code, so you can pass the code on (see If this fails).
+  export MUSTER_JOIN_URL="$MUSTER_URL" MUSTER_JOIN_WAIT=45
 else
   [ -e "$MUSTER_DIR/.muster-install" ] || [ -e "$MUSTER_DIR/docker-compose.yml" ] || mi_save GUIDE_STARTED 1
 fi
@@ -522,6 +551,7 @@ fi
 rc=0
 MUSTER_DIR="$MUSTER_DIR" MUSTER_BIN="$MUSTER_BIN" MUSTER_MIRROR_HOST="$MIRROR_HOST" \
   MUSTER_MIRROR_INTERACTIVE="${INTERACTIVE:-0}" MUSTER_LINGER="${LINGER:-}" \
+  MUSTER_MIRROR_AGENT_SPAWN="${SPAWN:-}" MUSTER_MIRROR_AGENT_SPAWN_REPOS="${SPAWN_REPOS:-}" \
   MUSTER_MIRROR_ADOPT="${ADOPT_MIRROR:-}" MUSTER_PRINT_PASSWORD=no \
   sh ./install.sh </dev/null || rc=$?
 if [ "${ROLE:-hub}" != join ] && [ -n "$(mi_local_url)" ]; then
@@ -546,6 +576,13 @@ for one) reports `SKIP`, never `FAIL`.
   `mi_set_version <it>`, and re-run this block.
 - `DOWNLOAD FAILED` or a checksum `FAILED`: re-run once (a partial download).
   A second mismatch: stop and tell the person.
+- `JOIN PENDING` (a joining machine): the lines above it show an address and
+  a code. Tell the person, word for word: open that address on any device
+  signed in to muster as an owner (Account → Hosts → Add a machine), enter
+  the code, check that the card shows this machine (its name and address),
+  and approve; muster may ask them to confirm it's them first. Then re-run
+  this block: it resumes the same code and finishes. If they denied it or it
+  expired (10 minutes), re-running shows a new code.
 - `OLD INSTALLER`: the release this guide chose predates joining or adopting
   muster-mirror settings. Stop and tell the person; do not install it another
   way. A guide downloaded from a release installs that release, which has both.
@@ -650,7 +687,7 @@ describes, for that proxy.
   (or has Funnel on). Do not replace it. Show the person the status and ask:
   they can free that port themselves, or put the hub on another machine.
 - "serve is not enabled on your tailnet" or a link to enable HTTPS: MagicDNS
-  and HTTPS Certificates are still off (Step 1, question 4 asked for them).
+  and HTTPS Certificates are still off (Step 1, question 5 asked for them).
   Give the person the link; they turn both on in the Tailscale admin console
   (DNS page). Then re-run this block.
 - "access denied" on Linux: the operator was not set. Run
@@ -688,9 +725,21 @@ describes, for that proxy.
 
 ### Another machine
 
-Each machine has its own **mirror token**, minted on the hub. It lets that
-machine's `muster-mirror` connect, and nothing else. Run this on the **joining**
-machine, after its Step 0 and Step 1 (answer 1: yes). Skip it if
+On the **joining** machine run Step 0, Step 1 (answer 1: yes) and Step 2.
+Step 2 prints an address and a code and stops with `JOIN PENDING`. The person
+**approves the code**: they open the address in a browser signed in to muster
+as an owner (Account → Hosts → Add a machine), type the code, check that the
+card shows this machine (its address beside their own), name it, and approve.
+Tell the person plainly what approving grants: this machine then **acts as
+them on muster**. Its terminal windows show as theirs, and its sessions can
+use muster's tools as them (answer their questions, approve connector
+requests, send plugin replies, start and stop agents, restart the chief). They
+approve only a code they started themselves, on a machine they control.
+Re-run Step 2: it collects this machine's own **mirror token** and connects.
+Nothing runs on the hub.
+
+**Only for a hub older than this** (Step 2 says `cannot add machines from the
+browser`, or `NO TOKEN`): the token is minted on the hub instead. Skip this if
 `~/.config/muster-mirror/token` already holds a token. Ask the person which way:
 
 **If you may reach the hub over `ssh`** (the person gives the hub's ssh name; put it in place of `HUB`):
@@ -725,11 +774,14 @@ Write the pasted token without echoing it:
 
 Then run **Step 2** on this machine: with `ROLE=join` it connects to the hub.
 
-**If this fails:** `MINT FAILED over ssh`: check `ssh HUB true` works without a
-password prompt, or use the paste way. A token the hub refuses (401 in Step 2):
-the token does not match a live token for this exact host name. On the hub,
-`… mirror token ls` shows each host; mint a new one (delete the old file
-first) and revoke the stale one with `… mirror token revoke <id>`.
+**If this fails:** the approval page says `Only an owner of this muster` or
+`takes an owner's browser sign-in`: an admin of that muster approves it, in a
+browser (an access key or the hook token cannot). `MINT FAILED over ssh`:
+check `ssh HUB true` works without a password prompt, or use the paste way. A
+token the hub refuses (401 in Step 2): on a current hub, Step 2 asks for a new
+approval by itself; on an older one, the token does not match a live token.
+On the hub, `… mirror token ls` shows each host; mint a new one (delete the
+old file first) and revoke the stale one with `… mirror token revoke <id>`.
 
 For a machine whose sessions should also appear in a **second** muster server
 (its own URL, its own account), see
@@ -776,9 +828,21 @@ and pair this machine: `muster-mirror opencode-pair`
 ([docs/mirroring.md](docs/mirroring.md), "opencode's token"). The pair
 command says which of these is missing.
 
-**No chief, on purpose.** muster's *chief* is an optional agent that reports
-on the rest of the fleet. It is off by default and this guide does not turn it
-on ([docs/features.md](docs/features.md#chief)).
+**Codex: replying from muster is off until this machine opts in.** Its sessions
+show in muster as they are. To let the person send to them from the conversation
+view, start muster-mirror with `MUSTER_MIRROR_CODEX_SEND=1` beside
+`MUSTER_MIRROR_INTERACTIVE=1`. Ask first: a message can have that Codex do
+whatever it may do, and it stands for under a second on a command line that other
+users of the machine can read
+([docs/mirroring.md](docs/mirroring.md#sending-to-codex)).
+
+**The chief.** muster's *chief* is an agent that reports on the rest of the
+fleet. It runs on one of the person's machines that may start agents (Step 1's
+question 4), and nothing starts it until the person chooses one: tell them it
+is **Account → Chief → Runs on**, which needs a recent sign-in, and that it
+runs there as that machine's user, with everything that user can reach. This
+guide chooses no machine for them
+([docs/features.md](docs/features.md#chief)).
 
 ---
 
@@ -926,6 +990,48 @@ under "Agent ask tool" and "Ask cards" in
 <https://github.com/ZacxDev/muster/blob/main/docs/features.md#agent-ask-tool>.
 A line they add to `~/.config/muster-mirror/env` is kept when Step 2 runs
 again.
+
+**Per machine: muster's tools in Codex.** Only if the person uses Codex, and ask
+first: it changes their own Codex configuration. With the agent ask tool's endpoint
+on (its step 1), add this to `~/.codex/config.toml`. `muster doctor`'s `codex-mcp`
+line prints it with this machine's `<address>` and the secret's `<path>` filled in;
+never write the secret itself there:
+
+```toml
+[mcp_servers.muster]
+url = "http://<address>/mcp"
+http_headers = { "X-Muster-Client" = "codex" }
+http_headers_helper = "printf '{\"Authorization\":\"Bearer %s\"}' \"$(cat '<path>')\""
+tool_timeout_sec = 660
+```
+
+They start Codex again, and `muster doctor` then says `Codex has muster's tools`.
+What each line does, and which tools to let run without asking, is in
+<https://github.com/ZacxDev/muster/blob/main/docs/mirroring.md#codex-and-musters-tools>.
+
+**Per machine: approving Codex's commands from muster.** Only if the person uses
+Codex, and ask first: it changes their own Codex configuration, and whoever is signed
+in to their muster can then let a command run. It needs
+`MUSTER_MIRROR_INTERACTIVE=1` here. Add this to `~/.codex/config.toml`:
+
+```toml
+[[hooks.SessionStart]]
+hooks = [{ type = "command", command = "muster-mirror codex-hook", timeout = 10 }]
+
+[[hooks.PermissionRequest]]
+hooks = [{ type = "command", command = "muster-mirror codex-hook", timeout = 600, statusMessage = "Answer in muster, or press a key to answer here" }]
+```
+
+**The person trusts it, not you.** They start Codex; it says "Hooks need review"; they
+choose "Review hooks", check that the command is `muster-mirror codex-hook`, and trust
+it. Until they do, Codex does not run it, and every change to the entry needs trusting
+again. `muster doctor` then says `Codex asks muster before its terminal`.
+
+With `approval_policy = "never"` in that file Codex never asks, so there is nothing to
+approve from a phone, and doctor says so. Tell the person; changing it is theirs to
+decide. What the
+terminal does meanwhile, and what can't be allowed from a phone:
+<https://github.com/ZacxDev/muster/blob/main/docs/mirroring.md#approving-codexs-commands-from-muster>.
 
 **If this fails:**
 - `up --wait` fails with the new profile: `mi_logs --tail=80 <service>`.

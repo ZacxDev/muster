@@ -119,7 +119,7 @@ func TestTheChiefPanelBodyCarriesTheBubbleClamp(t *testing.T) {
 	if chat < 0 || clamp > chat {
 		t.Errorf("the clamp script (at %d) is not ahead of agentChatScript (at %d)", clamp, chat)
 	}
-	if n := strings.Count(renderString(t, ChiefPanel(true, false)), "window.muClamp"); n != 0 {
+	if n := strings.Count(renderString(t, ChiefPanel(true)), "window.muClamp"); n != 0 {
 		t.Errorf("the chief panel frame carries the bubble clamp (%d)", n)
 	}
 }
@@ -194,6 +194,9 @@ func TestTakeContextIsTheLatestTurnsTokenCount(t *testing.T) {
 		{"a turn's usage", []cctranscript.Event{use(124_400)}, &ContextView{Tokens: 124_400, Label: "124k", Count: "124k", Detail: "124,400 tokens", Title: ClaudeContextTitle}},
 		{"a 1M-scale count", []cctranscript.Event{use(966_483)}, &ContextView{Tokens: 966_483, Label: "966k", Count: "966k", Detail: "966,483 tokens", Title: ClaudeContextTitle}},
 		{"the LATEST turn wins", []cctranscript.Event{use(10_000), use(20_000)}, &ContextView{Tokens: 20_000, Label: "20k", Count: "20k", Detail: "20,000 tokens", Title: ClaudeContextTitle}},
+		{"on the model that answered", []cctranscript.Event{{Kind: cctranscript.KindText, Text: "x", Usage: &cctranscript.Usage{Tokens: 124_400, Model: "claude-opus-5-5"}}},
+			&ContextView{Tokens: 124_400, Model: "claude-opus-5-5", Name: "claude-opus-5-5", Short: "opus-5-5", Label: "claude-opus-5-5 · 124k", Count: "124k",
+				Detail: "claude-opus-5-5 — 124,400 tokens", Title: ClaudeContextTitle}},
 		{"no usage at all (an older host): nothing", []cctranscript.Event{{Kind: cctranscript.KindText, Text: "x"}, {Kind: cctranscript.KindPrompt, Text: "y"}}, nil},
 	}
 	for _, c := range cases {

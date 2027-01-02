@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
@@ -66,15 +67,27 @@ import (
 // clear its own window's dispatch tag, or read the host's token and call this
 // door directly — from anywhere, with a connection of its own: whichever
 // window a call names, with such a token it proves nothing about who decided.
-// The one carve-out (operator decision): route_reply to the route the chief
-// sent to the calling session itself files no card on such a machine.
+// The route_reply carve-outs (routeReplySpared), each for a reply to a route
+// sent to the calling session itself: a reply to a route one of the owner's
+// own sessions sent (session_route) files no card on ANY covered machine
+// (operator decision on #1429, "exempt both": its answer only reaches that
+// session); a reply to a route the chief sent files none on such a machine
+// while no agent muster started there runs (operator decision) — and, by the
+// owner's own switch (on by default, never for a team), on ANY covered
+// machine when its answer stays inside muster (the chief's chat, a local
+// task's comment), each such skip audited.
 //
 // What is NOT gated: the owner deciding in muster's own web UI (the Reply
 // drafts tab, Connectors, Attention), which is the owner's signed-in browser;
 // any machine mirrored HERE with no host officer declared on it that does not
-// start agents for the chief; the read tools; and chief_restart, on every
+// start agents for the chief; the read tools; chief_restart, on every
 // machine, force included (operator decision "fully ungated"; its accepted
-// risk is stated at its entry in hostStepUpExempt).
+// risk is stated at its entry in hostStepUpExempt); and session_route, on
+// every machine, with the reply to a session's route above (operator decision
+// "exempt both"; its accepted risk is at its entry in hostStepUpExempt); and
+// an attention_answer that DECLINES a chief's "start this agent?" card with
+// its own refusal option (operator decision: declining starts nothing; its
+// accepted risk is at startCardDecline).
 // ---------------------------------------------------------------------------
 
 // hostStepUpTools is THE LEDGER of the mirror door's owner-authority tools, by
@@ -95,16 +108,29 @@ var hostStepUpTools = map[string]string{
 	pluginContentSetDecideTool:    "approve or reject a content set — a standing approval of its scheduled posts — as you",
 }
 
+// taskBoardStepUpExempt is the four task tools' exemption: the owner's whole
+// board (read, comment, a status; never complete, never a delete), never a
+// phone card — a card per comment would stop the owner's own sessions working
+// tasks with the chief off (operator decision). 🔴 THE NARROW SCOPE OF A
+// SESSION MUSTER STARTED IS A MITIGATION, NOT A BOUNDARY (owner_session.go):
+// the pane is the caller's claim, so an agent on the same host that names the
+// owner's pane reaches the board too. An accepted risk, and with it every
+// task linked to an outside tracker: task_comment and task_set_status on one
+// post upstream through its plugin's identity with no approval step
+// (docs/auth.md).
+const taskBoardStepUpExempt = "the owner's board, never complete or delete; a session muster started gets its own tasks only, " +
+	"a mitigation, not a boundary: a same-host agent claiming the owner's pane reaches the board (an accepted risk)"
+
 // hostStepUpExempt is every other mirror door tool, with why it is not an
 // owner-authority tool.
 var hostStepUpExempt = map[string]string{
 	attentionAskTool:           "the session's own question to the owner",
 	attentionWaitTool:          "waits on the session's own ask",
 	attentionCancelTool:        "withdraws the session's own ask",
-	tasksListTool:              "the tasks this session created",
-	taskGetTool:                "the tasks this session created",
-	taskCommentTool:            "the tasks this session created",
-	taskSetStatusTool:          "the tasks this session created",
+	tasksListTool:              taskBoardStepUpExempt,
+	taskGetTool:                taskBoardStepUpExempt,
+	taskCommentTool:            taskBoardStepUpExempt,
+	taskSetStatusTool:          taskBoardStepUpExempt,
 	chiefAskTool:               "a question to the chief, never the owner's turn",
 	agentsListTool:             "a read",
 	connectorRequestsListTool:  "a read",
@@ -116,15 +142,32 @@ var hostStepUpExempt = map[string]string{
 	// set approves no more): the worst a header-named caller can do with
 	// them is hold back the owner's own scheduled posts, which the owner
 	// sees on the officer's page. Nothing is sent and nothing is approved.
-	pluginContentEntryVetoTool:  "a stop switch: an entry it vetoes is never posted, and nothing is approved or sent",
-	pluginContentSetSuspendTool: "a stop switch: a set it suspends approves no more posts, and nothing is approved or sent",
-	pluginMessagesListTool:      "a read",
-	dispatchRequestTool:         "files a held start that starts nothing; dispatch_approve is the decision",
-	pageCreateTool:              "the session's own page; a link needs the owner's tap",
-	pageUpdateTool:              "the session's own page",
-	pageGetTool:                 "a read",
-	pageListTool:                "a read",
-	agentReportDoneTool:         "the session's own dispatch",
+	pluginContentEntryVetoTool:       "a stop switch: an entry it vetoes is never posted, and nothing is approved or sent",
+	pluginContentSetSuspendTool:      "a stop switch: a set it suspends approves no more posts, and nothing is approved or sent",
+	pluginContentTemplateSuspendTool: "a stop switch: a template it suspends approves no more DMs, and nothing is approved or sent (resuming is the browser's only)",
+	pluginMessagesListTool:           "a read",
+	dispatchRequestTool:              "files a held start that starts nothing; dispatch_approve is the decision",
+	sessionRouteAnswersTool:          "a read of the answers to the session's own routed request",
+	fleetViewTool:                    "a read",
+	fleetSearchTool:                  "a read",
+	fleetFocusHistoryTool:            "a read",
+	pageCreateTool:                   "the session's own page; a link needs the owner's tap",
+	pageUpdateTool:                   "the session's own page",
+	pageGetTool:                      "a read",
+	pageListTool:                     "a read",
+	agentReportDoneTool:              "the session's own dispatch",
+	// session_route is exempt BY DECISION (operator, #1429 Q1: "exempt
+	// both"): it pastes a fenced request labelled as another session's words
+	// into the owner's own sessions, and starts, spends and sends nothing. The
+	// accepted risk: on a covered machine a header-named caller (an agent
+	// muster started there) can put such a request in front of the owner's
+	// other sessions with no card; each call and route is audited, naming it.
+	// What bounds the chain that follows (a routed session told to start an
+	// agent, then to approve it, with no tap): a session that a session's
+	// route waits on is refused dispatch_request and dispatch_approve until it
+	// has answered (sessionMidRoute, operator decision, round 1), and one
+	// sending session has at most sessionRouteWaitingCap routes waiting.
+	sessionRouteTool: "an owner decision: a labelled, fenced request into the owner's own sessions that starts, spends and sends nothing; audited per call and per route",
 	// chief_restart is exempt BY DECISION (operator decision "fully
 	// ungated"): the owner wants a mirrored session to restart their chief
 	// without a phone confirmation. 🔴 THE ACCEPTED RISK: on a machine this
@@ -142,31 +185,47 @@ var hostStepUpExempt = map[string]string{
 	// bound to (no subject argument), which every reader treats as untrusted
 	// data; on a host-officer machine a header-named caller can therefore only
 	// mislabel that one session's tasks, never act as the owner.
-	trackTaskTool:             "the session's own declared tasks (untrusted data; no owner authority)",
-	pageShareRequestTool:      "on a machine this gate covers it always asks the owner for a link, whatever their pages setting says (pageShareGoesLive), so their tap decides",
-	pageResponsesTool:         "a read of the session's own page",
-	pageLinkRevokeTool:        "revokes a link of the session's own page",
-	pageAssetUploadTool:       "an image or video for the session's own page (shown once a version of it uses it)",
-	pageAssetDeleteTool:       "deletes an asset of the session's own page that no version uses",
-	notifyOwnerTool:           "tells the owner something, labelled as the session; it decides nothing",
-	"connectors_list":         "a host instance's own (hostOfficerMirrorTool)",
-	"connector_request":       "a host instance's own (hostOfficerMirrorTool)",
-	"connector_status":        "a host instance's own (hostOfficerMirrorTool)",
-	postgresQueryToolName:     "a host instance's own (hostOfficerMirrorTool)",
-	internalHTTPToolName:      "a host instance's own (hostOfficerMirrorTool)",
-	pluginRequestsListTool:    "a read",
-	officers.ToolBrief:        "a host instance's own (hostOfficerMirrorTool)",
-	officers.ToolItems:        "a host instance's own (hostOfficerMirrorTool)",
-	officers.ToolClaim:        "a host instance's own (hostOfficerMirrorTool)",
-	officers.ToolHeartbeat:    "a host instance's own (hostOfficerMirrorTool)",
-	officers.ToolComplete:     "a host instance's own (hostOfficerMirrorTool)",
-	officers.ToolRelease:      "a host instance's own (hostOfficerMirrorTool)",
-	officers.ToolAskPerson:    "a host instance's own (hostOfficerMirrorTool)",
-	officers.ToolPostDraft:    "a host instance's own (hostOfficerMirrorTool); the draft itself waits for the owner",
-	officers.ToolContentDue:   "a host instance's own (hostOfficerMirrorTool); a read",
-	officers.ToolContactGet:   "a host instance's own (hostOfficerMirrorTool)",
-	officers.ToolContactsList: "a host instance's own (hostOfficerMirrorTool)",
-	officers.ToolContactNote:  "a host instance's own (hostOfficerMirrorTool); it can only set a mark",
+	// land_request is exempt BY DECISION (operator: checks and reviews decide
+	// what lands, with no tap per change). The worst a header-named caller does
+	// with it is have a pull request that is already open tested and reviewed;
+	// it cannot start the Lander, lift a hold or overrule a reviewer.
+	landRequestTool:               "asks for an open pull request to be tested and reviewed; the tests and two reviewers decide, and the owner can hold it",
+	landStatusTool:                "a read",
+	trackTaskTool:                 "the session's own declared tasks (untrusted data; no owner authority)",
+	pageShareRequestTool:          "on a machine this gate covers, and from opencode or Codex on any, a new link always asks the owner, whatever their pages setting says (pageShareGoesLive), so their tap decides",
+	pageDataPutTool:               "it writes only the caller's own page's live data, as page_update writes its version; it grants nothing",
+	pageCapsRequestTool:           "it only asks: every capability request files an owner card (or waits on a team page's screen), and only the owner's own door grants it (pageCapsForAnswer)",
+	pageResponsesTool:             "a read of the session's own page",
+	pageLinkRevokeTool:            "revokes a link of the session's own page",
+	pageAssetUploadTool:           "an image or video for the session's own page (shown once a version of it uses it)",
+	pageAssetDeleteTool:           "deletes an asset of the session's own page that no version uses",
+	notifyOwnerTool:               "tells the owner something, labelled as the session; it decides nothing",
+	"connectors_list":             "a host instance's own (hostOfficerMirrorTool)",
+	"connector_request":           "a host instance's own (hostOfficerMirrorTool)",
+	"connector_status":            "a host instance's own (hostOfficerMirrorTool)",
+	postgresQueryToolName:         "a host instance's own (hostOfficerMirrorTool)",
+	internalHTTPToolName:          "a host instance's own (hostOfficerMirrorTool)",
+	pluginRequestsListTool:        "a read",
+	officers.ToolBrief:            "a host instance's own (hostOfficerMirrorTool)",
+	officers.ToolItems:            "a host instance's own (hostOfficerMirrorTool)",
+	officers.ToolClaim:            "a host instance's own (hostOfficerMirrorTool)",
+	officers.ToolHeartbeat:        "a host instance's own (hostOfficerMirrorTool)",
+	officers.ToolComplete:         "a host instance's own (hostOfficerMirrorTool)",
+	officers.ToolRelease:          "a host instance's own (hostOfficerMirrorTool)",
+	officers.ToolAskPerson:        "a host instance's own (hostOfficerMirrorTool)",
+	officers.ToolPostDraft:        "a host instance's own (hostOfficerMirrorTool); the draft itself waits for the owner",
+	officers.ToolContentDue:       "a host instance's own (hostOfficerMirrorTool); a read",
+	officers.ToolPostReadback:     "a host instance's own (hostOfficerMirrorTool); asks its bound plugin to read a post back, which sends nothing",
+	officers.ToolPostMetrics:      "a host instance's own (hostOfficerMirrorTool); a read of its own posts' engagement counters",
+	officers.ToolScoreboard:       "a host instance's own (hostOfficerMirrorTool); a read of its own progress scoreboard",
+	officers.ToolContactGet:       "a host instance's own (hostOfficerMirrorTool)",
+	officers.ToolContactsList:     "a host instance's own (hostOfficerMirrorTool)",
+	officers.ToolContactNote:      "a host instance's own (hostOfficerMirrorTool); it can only set a mark",
+	officers.ToolEngagementByPost: "a host instance's own (hostOfficerMirrorTool); a read of counts",
+	officers.ToolPagePublish:      "a host instance's own (hostOfficerMirrorTool); its officer's own page, which notifies nobody and shares nothing",
+	officers.ToolTaskCreate:       "a host instance's own (hostOfficerMirrorTool); a task on its owner's board, which only the owner finishes",
+	taskAttachTool:                "files onto the session's own running dispatch's task (taskAttachScope); it decides nothing",
+	officers.ToolTaskHandoff:      "a host instance's own (hostOfficerMirrorTool); hands its own task to the chief, which starts nothing without the owner's tap",
 }
 
 // hostDecisionLabel is the confirmation card's asker label: how a card whose
@@ -187,6 +246,14 @@ type hostDecision struct {
 	// tool: muster's own decision (adding a passkey, passkey_enrol.go). Its
 	// answer is the outcome's words.
 	confirm func(context.Context) string
+	// refuse, when set, is what a Refuse runs: muster's own bookkeeping of a
+	// decision it owns (a key request marked refused, token_request.go). It
+	// runs nothing of the caller's.
+	refuse func(context.Context)
+	// noWebUI: the card has no request of its own in muster's web UI to
+	// decide instead (a key request, token_request.go), so a refused door is
+	// not told to go there.
+	noWebUI bool
 	// phoneOnly: only the paired phone decides this card, never a passkey in
 	// the browser (adding a passkey must not be approved by a passkey a
 	// password could have added).
@@ -274,6 +341,69 @@ func (h *hostDecisions) pendingOf(tool string) map[int64]hostDecision {
 		}
 	}
 	return out
+}
+
+// answering is the confirmation cards (ids, sorted) whose pending decision is
+// owner's attention_answer naming ask id by its id. A call that named the ask
+// by task_id is not matched: which ask it answers is resolved only when it runs.
+func (h *hostDecisions) answering(owner, id int64) []int64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []int64
+	for card, d := range h.pending {
+		if d.owner != owner || d.tool != attentionAnswerTool || d.confirm != nil {
+			continue
+		}
+		var in struct {
+			ID *int64 `json:"id"`
+		}
+		if json.Unmarshal([]byte(orEmptyJSON(d.args)), &in) == nil && in.ID != nil && *in.ID == id {
+			out = append(out, card)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// closeAnswerStepUps withdraws every open confirmation card whose pending
+// decision would answer ask a — an attention_answer naming it — now that a is
+// settled (askSettled: answered on any door, withdrawn, expired). Such a card
+// could only be refused if confirmed (the ask is no longer open), so it is not
+// left pending in front of the owner: it is withdrawn by the store's open-only
+// update and its decision dropped. The same claim as a Confirm
+// (hostDecisionForAnswer): a card another door is deciding right now is that
+// door's, and is left as it is.
+func (s *Server) closeAnswerStepUps(a attention.Ask) {
+	if s.ext.Attention == nil || a.ID <= 0 || a.Status == attention.Open {
+		return
+	}
+	cards := s.hostDecisions.answering(a.Owner, a.ID)
+	if len(cards) == 0 {
+		return
+	}
+	// askSettled carries no context (its callers' may already be done): a
+	// bounded one of its own, as the ask's owner.
+	bg, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ctx := s.attentionPrincipal(bg, a.Owner)
+	for _, id := range cards {
+		if _, claimed := s.hostDecisions.claim(id); !claimed {
+			continue
+		}
+		card, err := func() (attention.Ask, error) {
+			defer s.hostDecisions.settled(id)
+			return s.ext.Attention.Cancel(ctx, id)
+		}()
+		switch {
+		case errors.Is(err, attention.ErrNotOpen), errors.Is(err, attention.ErrNotFound):
+			continue
+		case err != nil:
+			s.logger.Printf("step-up: ask %d settled: withdraw its confirmation card %d: %v", a.ID, id, err)
+			continue
+		}
+		s.logger.Printf("step-up: card %d withdrawn: the ask it would answer, %d, is %s", id, a.ID, a.Status)
+		s.askSettled(card)
+	}
 }
 
 // hostOfficersOnMachine is what gates owner's machine host: the host officers
@@ -405,20 +535,33 @@ func (s *Server) stepUpCoverage(ctx context.Context, host string, c toolCaller) 
 // hostStepUpGate is the mirror door's gate, run on every call after the host
 // instance rule: an owner-authority tool from a machine that runs a host
 // officer, from a machine that starts agents for the chief (hostSpawnStepUp),
-// or from a remote caller, files a confirmation card and runs nothing (ok
+// from a remote caller, or from a session that asks before it acts on every
+// machine (session_tap.go, with its wider set of tools), files a confirmation card and runs nothing (ok
 // true, the tool's answer is the card); any other call is not the gate's (ok
 // false). Which window the call names plays no part.
 func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, name, args string) (string, bool) {
-	what, gated := hostStepUpTools[name]
+	// A chief-only tool's door asks for itself, once it knows the caller is the chief
+	// (hostChiefMirrorTool); to anybody else it refuses.
+	if chiefOnly, _ := s.toolAxis(name); chiefOnly {
+		return "", false
+	}
+	asks := c.asksBeforeActing()
+	what, gated := stepUpAsks(name, asks)
 	if !gated {
 		return "", false
 	}
-	p, _ := authz.From(ctx)
+	_, taskWrite := upstreamTaskTools[name]
+	if taskWrite {
+		if text, ok := s.tapOnTaskWrite(ctx, c, name, args); ok {
+			return text, true
+		}
+	}
 	// A call the tool itself refuses as a session muster started for the
 	// chief files no card: the owner is never asked to confirm a call that
 	// could only be refused (ownersOwnSession runs again inside the tool).
-	if why := s.ownersOwnSession(ctx, c); why == ownerAuthoritySpawned {
-		return toolErr("%s", why), true
+	own := s.ownersOwnSession(ctx, c)
+	if own == ownerAuthoritySpawned && !taskWrite {
+		return toolErr("%s", own), true
 	}
 	// Nor for an officer_item_enqueue whose expect_session is not the bound
 	// caller: refused at once, so its CLI falls back as on an uncovered machine.
@@ -433,14 +576,62 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 		}
 	}
 	ids, spawn, covered := s.stepUpCoverage(ctx, host, c)
-	if !covered {
+	if !covered && !asks {
 		return "", false
 	}
-	if len(ids) == 0 && !c.remote {
-		// The one carve-out on a machine that only starts agents: a reply to a
-		// route the chief sent to THIS session (operator decision).
-		if name == routeReplyToolName && s.routeReplyToItsOwnSession(ctx, c, args) {
+	// The one carve-out, and its one predicate (routeReplySpared): a
+	// route_reply to a route the chief sent to THIS session, on a machine
+	// that only starts agents and runs none now, or — the owner's switch —
+	// whose answer stays inside muster. 🔴 A reply the SWITCH spares runs here,
+	// under WithAnswerUnconfirmed, so the answer it records is marked as one no
+	// card confirmed (Route.AnsweredUnconfirmed): a task route's relay never
+	// queues such an answer upstream (relayTaskRoute).
+	// Before anybody is looked for to confirm it: a spared one needs nobody.
+	if name == routeReplyToolName {
+		switch s.routeReplySpared(ctx, c, args, len(ids) > 0 || asks) {
+		case routeSparedNoAgentRunning, routeSparedSessionRoute:
 			return "", false
+		case routeSparedBySwitch:
+			return s.toolRouteReply(plugins.WithAnswerUnconfirmed(ctx), c, args), true
+		}
+	}
+	if asks {
+		// 🔴 NOBODY TO CONFIRM IS A REFUSAL, never a card nobody can answer and
+		// never a call that runs.
+		if why := s.tapNobodyCanGive(ctx, c, name); why != "" {
+			return toolErr("%s", why), true
+		}
+	}
+	// Nor, on a machine the step-up covers, for an attention_answer to an open
+	// owner card from a caller the tool would otherwise take: the store refuses
+	// every MCP answer to one (attention.ErrNotOwnerDoor), so a confirmed card
+	// could only run into that refusal — and a card whose hold lapsed gets the
+	// answer path's own lapse rule (attentionAnswerOwnerCard). An uncovered
+	// machine's call is not the gate's at all: the tool answers it.
+	if name == attentionAnswerTool && own == "" {
+		// 🔴 THE ONE CARVE-OUT FOR AN OWNER CARD: the refusal option of a
+		// chief's "start this agent?" card (startCardDecline, structural: its
+		// dispatch hold's option values). Declining starts nothing, so it files
+		// no confirmation card — the tool records it, or refuses it when the
+		// card is no longer open. Approving, and any other answer, is unchanged.
+		//
+		// 🔴 ONLY A CALL THAT NAMES THE CARD BY id, AND RUN HERE AS A DECLINE
+		// ONLY (withDeclineOnly). A task_id names "the task's one open ask",
+		// which the tool resolves again and can be another ask by then; and
+		// the tool, told it was let through as a decline, records nothing but
+		// a start card's refusal (attentionDeclineOnlyRefusal).
+		if id, answer, ok := s.attentionAnswerByID(args); ok && s.startCardDecline(ctx, id, answer) {
+			return s.toolAttentionAnswer(withDeclineOnly(ctx), c, args), true
+		}
+		if why := s.attentionAnswerOwnerCard(ctx, c, args); why != "" {
+			return why, true
+		}
+	}
+	// A retry's card says the owner approved the draft and nothing of it was sent:
+	// checked here, or no card (the retry itself checks again, under its locks).
+	if name == pluginDraftRetryTool {
+		if why := s.draftRetryRefused(ctx, args); why != "" {
+			return toolErr("%s", why), true
 		}
 	}
 	// A dispatch_approve card names what it starts, not only the hold's id.
@@ -461,28 +652,61 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	case spawn != "":
 		why = "This machine " + spawn + "; such an agent runs as the machine's user"
 		ids = []string{"none; it starts agents for the chief"}
+	case !c.remote && c.unproven:
+		why = "This call names a " + sessionRuntimeWord(c.asker.MirrorSession) + " session, and muster could not confirm it came from there: another program on that machine may have made it"
+		ids = []string{"none"}
+	case !c.remote:
+		why = "muster asks you before " + aRuntimesSession(c.asker.MirrorSession) + " does this, on every machine"
+		ids = []string{"none"}
 	default:
 		why = "This call came from a host that is mirrored to another muster, so this one cannot tell whether that machine runs a host officer"
 		ids = []string{"unknown: mirrored elsewhere"}
 	}
+	say := stepUpDetailsWhy
+	if covered {
+		say = stepUpDetails
+	}
+	return s.fileStepUp(ctx, host, c, stepUpCall{name: name, args: args, what: what, why: why, held: held, say: say,
+		log: "host officer " + strings.Join(ids, ", ") + " on the machine; " + firstNonBlank(spawn, "no agent spawn")}), true
+}
+
+// stepUpCall is a call a confirmation card is filed for: what the card says it asks to
+// do and why it needs the owner, how its Details say so, a held start's summary, and
+// what the log adds.
+type stepUpCall struct {
+	name, args, what, why, held, log string
+	say                              func(host, label, what, name, args, why string) string
+	// confirm runs a call that is no mirror door tool's (hostDecision.confirm).
+	confirm func(context.Context) string
+}
+
+// fileStepUp files the confirmation card for c's call and keeps the call until it is
+// answered, running nothing: THE one way a card of a mirror door call is filed. The
+// answer tells the session so.
+func (s *Server) fileStepUp(ctx context.Context, host string, c toolCaller, call stepUpCall) string {
+	p, _ := authz.From(ctx)
+	name, args, why := call.name, call.args, call.why
 	if s.ext.Attention == nil {
 		return toolErr("%s from %s needs your owner's confirmation on their phone (%s), and this server has no "+
-			"attention store to ask through; decide it in muster's web UI", name, host, strings.ToLower(why[:1])+why[1:]), true
+			"attention store to ask through; decide it in muster's web UI", name, host, strings.ToLower(why[:1])+why[1:])
 	}
 	// The card's parts (host_stepup_card.go): its title, why and preview on
 	// its face, the boilerplate in its Details. Its question is built from
 	// them (attention.Clean), the one text the push, the page and the
 	// phone's prompt read.
-	details := stepUpDetails(host, firstNonBlank(c.asker.Label, c.asker.MirrorSession), what, name, args, why)
-	card := s.stepUpCardFor(ctx, host, c, name, args, what, held, details)
+	label := firstNonBlank(c.asker.Label, c.asker.MirrorSession)
+	if c.unproven {
+		label = "not confirmed; it names " + label
+	}
+	card := s.stepUpCardFor(ctx, host, c, name, args, call.what, call.held, call.say(host, label, call.what, name, args, why))
 	// The session the call came from, as muster bound it (never the call's
 	// arguments): it is told how the owner settles the card
 	// (session_wake_requests.go).
-	// A bound Claude Code session only: not a dispatched agent, not muster
-	// itself, not a remote caller, not an opencode session (whose key is not a
-	// Claude session id, so wakeClaudeTarget refuses it).
-	if host, sess, ok := wakeClaudeTarget(c.asker.MirrorHost, c.asker.MirrorSession); ok && card != nil && c.agent == nil &&
-		c.asker.AgentID == 0 && !c.asker.System && !c.remote {
+	// A bound session only: not a dispatched agent, not muster itself, not a
+	// remote caller, and not a caller that is not the session it names (that
+	// session asked for nothing).
+	if host, sess, ok := mirrorCallerRef(c.asker.MirrorHost, c.asker.MirrorSession); ok && card != nil && c.agent == nil &&
+		c.asker.AgentID == 0 && !c.asker.System && !c.remote && !c.unproven {
 		card.RaisedByHost, card.RaisedBySession = host, sess
 	}
 	ask, err := s.ext.Attention.Create(s.attentionPrincipal(ctx, p.UserID), attention.New{
@@ -492,11 +716,11 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	})
 	if err != nil {
 		s.logger.Printf("step-up: file a card for %s from %s/%s: %v", name, host, c.asker.MirrorSession, err)
-		return toolErr("%s needs your owner's confirmation on their phone, and the confirmation could not be filed; try again", name), true
+		return toolErr("%s needs your owner's confirmation on their phone, and the confirmation could not be filed; try again", name)
 	}
-	s.hostDecisions.put(ask.ID, hostDecision{owner: p.UserID, host: host, caller: c, tool: name, args: args, question: ask.Question})
+	s.hostDecisions.put(ask.ID, hostDecision{owner: p.UserID, host: host, caller: c, tool: name, args: args, question: ask.Question, confirm: call.confirm})
 	s.askFiled(ask)
-	s.logger.Printf("step-up: %s from %s/%s waits for card %d (host officer %s on the machine; %s)", name, host, c.asker.MirrorSession, ask.ID, strings.Join(ids, ", "), firstNonBlank(spawn, "no agent spawn"))
+	s.logger.Printf("step-up: %s from %s/%s waits for card %d (%s)", name, host, c.asker.MirrorSession, ask.ID, call.log)
 	where := "on their phone"
 	if s.passkeysServed(ctx) {
 		// Only where a passkey can decide a card at all.
@@ -504,7 +728,7 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	}
 	return toolJSON(map[string]any{"status": "awaiting_owner_confirmation", "card": ask.ID,
 		"next": "Nothing was done yet. Your owner confirms or refuses this " + where + "; it then runs once, exactly as asked. " +
-			"Do not call it again; " + s.stepUpOutcomeWhere(name, card)}), true
+			"Do not call it again; " + s.stepUpOutcomeWhere(name, card)})
 }
 
 // stepUpOutcomeWhere is where the "next" line of a card's tool answer says
@@ -513,11 +737,12 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 // names one and session wakes are on.
 //
 // 🔴 THAT LINE IS NOT FILED FOR EVERY ENDING, so the answer never promises
-// it is. A card that EXPIRES (expireAsks: ExpireDue files no wake), and one
-// whose pending decision a RESTART lost (hostDecisionForAnswer withdraws it
-// as errHostDecisionLost, filing no wake; a lost route_reply card is not in
-// the pending set the route sweep reads, so its route's ending closes nothing
-// either), lapse unannounced. Every other tool is pointed at the list tools
+// it is. A card that EXPIRES (expireAsks: ExpireDue files no wake), one whose
+// pending decision a RESTART lost (hostDecisionForAnswer withdraws it as
+// errHostDecisionLost, filing no wake; a lost route_reply card is not in the
+// pending set the route sweep reads, so its route's ending closes nothing
+// either), and an attention_answer card WITHDRAWN because its ask was settled
+// first (closeAnswerStepUps), lapse unannounced. Every other tool is pointed at the list tools
 // for that case; route_reply has no list tool that shows a route's outcome,
 // so it is told so rather than sent looking for one.
 func (s *Server) stepUpOutcomeWhere(name string, card *attention.StepUpCard) string {
@@ -529,7 +754,7 @@ func (s *Server) stepUpOutcomeWhere(name string, card *attention.StepUpCard) str
 				"or muster restarts before it is decided; no list tool shows a route's outcome."
 		}
 		return "muster pastes the outcome into this session when your owner decides it. A card can also lapse unannounced, " +
-			"if it expires undecided or muster restarts before it is decided; if no line comes, read the outcome with the list tools."
+			"if it expires undecided, muster restarts before it is decided, or the ask it would answer is settled first; if no line comes, read the outcome with the list tools."
 	}
 	if route {
 		return "no list tool shows a route's outcome, so this session is not told how it was settled."
@@ -541,6 +766,11 @@ func (s *Server) stepUpOutcomeWhere(name string, card *attention.StepUpCard) str
 // but the owner's paired phone and a passkey ceremony made for that card.
 var errHostDecisionNeedsPhone = fmt.Errorf("%w: this confirmation is answered only from your paired phone (a signed action) "+
 	"or with your passkey on its card in muster; or decide the request itself in muster's web UI", attention.ErrInvalid)
+
+// errHostDecisionNeedsPhoneOnly is errHostDecisionNeedsPhone for a card with
+// no request of its own in muster's web UI (hostDecision.noWebUI).
+var errHostDecisionNeedsPhoneOnly = fmt.Errorf("%w: this confirmation is answered only from your paired phone (a signed action) "+
+	"or with your passkey on its card in muster", attention.ErrInvalid)
 
 // errHostDecisionLost refuses a card whose pending decision is gone (a restart).
 var errHostDecisionLost = fmt.Errorf("%w: this confirmation's request was lost when muster restarted; the session must ask again", attention.ErrInvalid)
@@ -632,6 +862,9 @@ func (s *Server) hostDecisionForAnswer(ctx context.Context, id int64, answer str
 	// card (stepup_web_confirm.go; its proof names the card it was made for).
 	door := stepUpDoor(ctx, p, id)
 	if door == "" || pending.phoneOnly && door != stepUpDoorPhone {
+		if pending.noWebUI {
+			return true, rec, errHostDecisionNeedsPhoneOnly
+		}
 		return true, rec, errHostDecisionNeedsPhone
 	}
 	if answer != hostDecisionConfirm && answer != hostDecisionRefuse {
@@ -728,6 +961,9 @@ func (s *Server) hostDecisionForAnswer(ctx context.Context, id int64, answer str
 	}
 	s.auditStepUpDecision(ctx, p, id, d.tool, answer, door)
 	if answer == hostDecisionRefuse {
+		if d.refuse != nil {
+			d.refuse(ctx)
+		}
 		s.logger.Printf("step-up: card %d refused %s: %s from %s/%s not run", id, stepUpDoorWords(door), d.tool, d.host, d.caller.asker.MirrorSession)
 		s.wakeStepUpDecided(ctx, rec, sessionwake.DecisionRefused)
 		return true, rec, nil
@@ -783,11 +1019,22 @@ const stepUpTeamRefusal = "step-up: a team has no phone, and a team host files n
 // door would have, for caller c of host. ONLY hostDecisionForAnswer calls it
 // (TestTheStepUpGateIsALedger).
 func (s *Server) runStepUpTool(ctx context.Context, host string, c toolCaller, name, args string) string {
+	// The chief's own: through its door, which binds the caller again (a chief
+	// replaced, moved on or turned off since runs nothing).
+	if text, ok := s.hostChiefMirrorTool(context.WithValue(ctx, stepUpConfirmedKey{}, true), host, false, c, name, args); ok {
+		return text
+	}
 	if name == routeReplyToolName {
 		return s.toolRouteReply(ctx, c, args)
 	}
 	if name == officerItemEnqueueTool {
 		return s.toolOfficerItemEnqueue(ctx, c, args)
+	}
+	if name == chiefRestartTool {
+		return s.toolChiefRestart(ctx, c, args)
+	}
+	if text, ok := s.sessionRouteToolCall(ctx, c, name, args); ok {
+		return text
 	}
 	if text, ok := s.dispatchPluginMessageRouteTool(ctx, c, name, args); ok {
 		return text
@@ -857,36 +1104,177 @@ func (s *Server) hostSpawnStepUp(ctx context.Context, host string) string {
 	return ""
 }
 
-// routeReplyToItsOwnSession reports whether args name a route still known to
-// this owner that was routed to c's own session ON c's own host (the route
-// records both: plugins.Route.SentToMirrorSessionOn; route_reply checks the
-// binding again), and no agent muster started is still running on that host.
-// Such a reply files no card on a machine that starts agents (operator
-// decision); every other owner-authority call from it still does.
-func (s *Server) routeReplyToItsOwnSession(ctx context.Context, c toolCaller, args string) bool {
-	if !routesOn(s.ext) {
-		return false
+// routeReplySpare is what the owner's switch let through without a card
+// (routeReplySpared's rule 2), for its audit row: the route and its
+// destination kind.
+type routeReplySpare struct {
+	route plugins.Route
+	// dest is the destination kind the switch allowed: routeDestRequest,
+	// routeDestOneWay, routeDestTask, routeDestDecline or routeDestNoAnswer.
+	dest string
+}
+
+// The internal destinations of a route's answer (routeReplyInternalDest).
+const (
+	routeDestRequest = "request" // the owner's own request: the chief's chat
+	routeDestOneWay  = "one_way" // a one-way route: the chief's chat only
+	routeDestTask    = "task"    // a comment on a task that is not a reference
+	routeDestDecline = "decline" // a task or message handed back: the owner's own card or the chief, nothing on the task or to the sender
+	// routeDestNoAnswer: a message its session says needs no answer: settled, nothing sent.
+	routeDestNoAnswer = "no_answer"
+)
+
+// routeSpared is routeReplySpared's answer: carded, or which rule spares it.
+type routeSpared int
+
+const (
+	// routeCarded: the gate files its card, as for every other call.
+	routeCarded routeSpared = iota
+	// routeSparedNoAgentRunning: rule 1 — the call runs as any uncovered call.
+	routeSparedNoAgentRunning
+	// routeSparedBySwitch: rule 2 — the gate runs the call itself, its answer
+	// marked as one no card confirmed (plugins.WithAnswerUnconfirmed).
+	routeSparedBySwitch
+	// routeSparedSessionRoute: rule 0 — a reply to a session's own route
+	// (session_route); the call runs as any uncovered call.
+	routeSparedSessionRoute
+)
+
+// routeReplySpared is THE ONE PREDICATE for a route_reply that files no card
+// on a machine the step-up gate covers (hostOfficers: the machine runs a host
+// officer). Both rules need the same binding first: args name a route still
+// known to this owner that was routed to c's own session ON c's own host (the
+// route records both: plugins.Route.SentToMirrorSessionOn; route_reply checks
+// the binding again), and c is not a remote caller (its machine is not
+// mirrored here, so nothing about it can be read). Then either:
+//
+//  0. A REPLY TO A SESSION'S ROUTE (operator decision on #1429, Q1: "exempt
+//     both"): a route one of the owner's own sessions sent with session_route
+//     (plugins.Route.IsSessionRequest), still waiting. Its answer stays on the
+//     route for that session to read — it reaches no chief, no task and no
+//     one outside muster — so it runs on ANY covered machine, whatever the
+//     switch says. Only that kind of route: a plugin message's, a task's and
+//     a chief's request route keep rules 1 and 2.
+//  1. THE MACHINE ONLY STARTS AGENTS AND RUNS NONE NOW (operator decision):
+//     no host officer on it, and no agent muster started there is still
+//     running. Any destination.
+//  2. THE OWNER'S SWITCH, "Let sessions answer routed requests without
+//     confirming" (route_reply_pref.go; on by default, never for a team), and
+//     the answer stays INSIDE muster (routeReplyInternalDest): the chief's
+//     chat, a comment on a task that is not a reference, or a task handed back
+//     (decline), which reaches the owner's own card only. On ANY covered
+//     machine — a host officer's, or one with spawned agents running — which
+//     is the deliberate exception to "a covered caller always asks"
+//     (docs/decisions.md). Each such skip writes an audit_log row first, and a
+//     skip whose row cannot be written is not made.
+//
+// 🔴 NEVER SPARED BY RULE 2: a reply to an outside sender's plugin message
+// (its answer leaves muster; where it goes is still answerRoute's allowlist
+// rule), and a comment on a reference task (it is sent to the task's
+// upstream). NEVER SPARED BY EITHER: a remote caller, a route sent to another
+// session or another host, and every other gated tool (only route_reply
+// reaches here).
+func (s *Server) routeReplySpared(ctx context.Context, c toolCaller, args string, hostOfficers bool) routeSpared {
+	// 🔴 NOR A CALLER THAT IS NOT THE SESSION IT NAMES, by any rule: every one below
+	// rests on the route having been sent to that session.
+	if c.remote || c.unproven || !routesOn(s.ext) {
+		return routeCarded
 	}
 	var in struct {
-		RouteID string `json:"route_id"`
+		RouteID  string `json:"route_id"`
+		Decline  bool   `json:"decline"`
+		NoAnswer bool   `json:"no_answer"`
 	}
 	if err := json.Unmarshal([]byte(orEmptyJSON(args)), &in); err != nil || !plugins.ValidRouteID(in.RouteID) {
-		return false
+		return routeCarded
 	}
 	r, err := s.ext.Routes.Route(ctx, in.RouteID)
 	if err != nil || !r.SentToMirrorSessionOn(c.asker.MirrorHost, c.asker.MirrorSession) {
-		return false
+		return routeCarded
 	}
-	// 🔴 NOT WHILE AN AGENT MUSTER STARTED MAY BE RUNNING THERE. The session a
-	// caller names is its claim, and a spawned agent on this very host can
-	// name the routed (owner's) pane: while any host dispatch on it is open,
-	// the reply is carded like every other decision.
-	st := s.hostDispatches()
-	if st == nil {
-		return true
+	// Rule 0: a session's route, still waiting (one that is not is refused by
+	// the tool itself).
+	if r.IsSessionRequest() && r.State == plugins.RouteRouted {
+		return routeSparedSessionRoute
 	}
-	open, err := st.OpenHostDispatchesOnHost(ctx, c.asker.MirrorHost)
-	return err == nil && len(open) == 0
+	// Rule 1. 🔴 NOT WHILE AN AGENT MUSTER STARTED MAY BE RUNNING THERE. The
+	// session a caller names is its claim, and a spawned agent on this very
+	// host can name the routed (owner's) pane: while any host dispatch on it
+	// is open, rule 1 does not apply.
+	if !hostOfficers {
+		st := s.hostDispatches()
+		if st == nil {
+			return routeSparedNoAgentRunning
+		}
+		if open, err := st.OpenHostDispatchesOnHost(ctx, c.asker.MirrorHost); err == nil && len(open) == 0 {
+			return routeSparedNoAgentRunning
+		}
+	}
+	// Rule 2. 🔴 THE ACCEPTED RISK (operator decision): on a machine that also
+	// runs host officers or other agents, one of them could answer in the
+	// routed session's place (it can name the session's pane), and that answer
+	// reaches the owner's chief as input, or a local task's comments, with no
+	// card. Never anyone outside muster; audited. A task that becomes a
+	// reference before the relay keeps the answer local (relayTaskRoute).
+	//
+	// Only a route still WAITING: one that is not would be refused by the tool,
+	// and must leave no audit row of a card skipped.
+	if r.State != plugins.RouteRouted {
+		return routeCarded
+	}
+	dest := s.routeReplyInternalDest(ctx, r)
+	if in.Decline && (r.IsTask() || r.MessageID > 0) {
+		// A task handed back reaches only the owner, on their own card, whatever
+		// the task is: no comment, nothing upstream. A message handed back reaches
+		// only the chief, never its sender (declineRoute).
+		dest = routeDestDecline
+	}
+	if in.NoAnswer && r.MessageID > 0 {
+		// Nothing leaves muster: the message is settled with the session's words.
+		dest = routeDestNoAnswer
+	}
+	if dest == "" {
+		return routeCarded
+	}
+	p, _ := authz.From(ctx)
+	if !s.routeReplyNoConfirmOn(ctx, p.UserID) {
+		return routeCarded
+	}
+	sp := routeReplySpare{route: r, dest: dest}
+	if !s.auditRouteReplyNoConfirm(ctx, c, sp) {
+		return routeCarded
+	}
+	s.logger.Printf("step-up: route %s: route_reply from %s/%s files no card (%s; the owner's answer-without-confirming switch is on)",
+		r.RouteID, c.asker.MirrorHost, c.asker.MirrorSession, dest)
+	return routeSparedBySwitch
+}
+
+// routeReplyInternalDest is where r's answer goes when it stays inside muster
+// — routeDestRequest or routeDestOneWay (Route.AnswersToChief: the chief's
+// chat), routeDestTask (a comment on a task that is NOT a reference) — or ""
+// when it may leave muster: a plugin message's reply to its sender, or a
+// comment on a reference task (queued for the task's upstream: the plugin
+// that synced it, queueIfReference). A task that cannot be read is "" (the
+// card is filed).
+func (s *Server) routeReplyInternalDest(ctx context.Context, r plugins.Route) string {
+	switch {
+	case r.IsTask():
+		// First: a task route is internal only when its task is not a
+		// reference, whatever else it is.
+		if s.ext.Notes == nil {
+			return ""
+		}
+		n, err := s.ext.Notes.Get(ctx, r.TaskID)
+		if err != nil || n.IsReference() {
+			return ""
+		}
+		return routeDestTask
+	case r.IsRequest():
+		return routeDestRequest
+	case r.AnswersToChief():
+		return routeDestOneWay
+	}
+	return ""
 }
 
 // stepUpHoldSummary is what a dispatch_approve card says it starts: the held
@@ -969,3 +1357,58 @@ func (s *Server) stepUpCardConfirms(ctx context.Context, target string) string {
 	}
 	return d.question
 }
+
+// hostChiefStepUpExempt (a chief that is Claude Code; one that is not asks first:
+// session_tap.go's chiefNoTapTools) is EVERY chief-only tool the mirror door can serve to
+// the window muster started for the owner's chief on its chosen host
+// (chief_host.go, MUSTER_CHIEF_RUNTIME=host), with why it files no step-up
+// card there. 🔴 A RECORDED OPERATOR DECISION, NOT AN OMISSION (three
+// components PR 5a, round 0's Q1): the chosen machine is the trust boundary,
+// as a machine whose join the owner approved already is — choosing it takes
+// a fresh sign-in (chiefHostGate), and the Account page says what it trusts
+// (ChiefHostBoundary): any program of that machine's user, and anyone holding
+// its muster token who learns the chief's Claude session id, can act as the
+// chief with these. Each is served only to that one window
+// (hostChiefCaller), as the chief's row, under the agent door's own checks.
+// TestEveryHostChiefToolIsClassifiedForTheStepUp holds this map to agentTools'
+// chief-only MCP tools in both directions: a new chief tool is classified
+// here, or gated, before it reaches the mirror door.
+var hostChiefStepUpExempt = map[string]string{
+	askOwnerTool:                 hostChiefTrusted + "; it only files the chief's question card for the owner to answer",
+	"task_create_gated":          hostChiefTrusted + "; the task it files waits for the owner's approval",
+	"reply_draft":                hostChiefTrusted + "; the draft waits for the owner's approval before anything is sent",
+	"plugin_message_settle":      hostChiefTrusted + "; marks a delivered message as needing nothing",
+	"routing_rule_propose":       hostChiefTrusted + "; only the owner's tap on its card makes the rule run",
+	"officer_spawn_share":        hostChiefTrusted + "; lends or takes back the owner's own host officer spawn rows to a team the owner operates",
+	"fleet_list":                 hostChiefTrusted + "; a read of the owner's fleet",
+	"focus_search":               hostChiefTrusted + "; a read of the owner's sessions' focus",
+	"fleet_find":                 hostChiefTrusted + "; a read of which of the owner's sessions muster recorded on a repo, pull request, branch or task",
+	"sessions_overview":          hostChiefTrusted + "; a read of the owner's live sessions, transcripts included",
+	"session_context":            hostChiefTrusted + "; a read of one of the owner's sessions",
+	"session_arc":                hostChiefTrusted + "; a read of one of the owner's sessions' Cairn arc, made by that session's own host, returned as fenced data",
+	"session_cairn_search":       hostChiefTrusted + "; a search of one of the owner's sessions' Cairn entries, made by that session's own host, screened and returned as fenced data",
+	"session_rename":             hostChiefTrusted + "; renames one of the owner's sessions through the owner's own rename, undone by renaming it back",
+	"user_messages":              hostChiefTrusted + "; a read of the owner's own messages to sessions",
+	"fleet_report":               hostChiefTrusted + "; a read of the owner's fleet",
+	"route_to_session":           hostChiefTrusted + "; routes the owner's request or a message into one of the owner's sessions, as the chief does in a pod",
+	"route_many":                 hostChiefTrusted + "; one owner request to several of the owner's sessions, as the chief does in a pod",
+	"call_invite":                hostChiefTrusted + "; pastes muster's fixed call-invite prompt into one of the owner's sessions once HQ vouches for the invite (an ask HQ does not confirm as the owner's waits for the owner's card)",
+	"agent_dispatch":             hostChiefTrusted + "; starts an agent within the chief's caps, or files the approval card the owner answers",
+	"task_forward":               hostChiefTrusted + "; forwards a task to the agent working it",
+	"task_route_attention":       hostChiefTrusted + "; puts a task in the owner's attention queue",
+	"repos_list":                 hostChiefTrusted + "; a read of the owner's connected repositories",
+	chiefSlotsCardTool:           hostChiefTrusted + "; it only raises the owner's slots card, whose Stops are the owner's taps",
+	"succession_propose":         hostChiefTrusted + "; only the owner's tap on its card starts the successor",
+	"end_session_propose":        hostChiefTrusted + "; only the owner's tap ends the session",
+	attentionListTool:            hostChiefTrusted + "; a read of the owner's attention queue",
+	"answer_session_question":    hostChiefTrusted + "; the chief's answer to a session's chief_ask",
+	"chief_officers_list":        hostChiefTrusted + "; a read of the owner's officers",
+	"chief_officer_read":         hostChiefTrusted + "; a read of one of the owner's officers",
+	"chief_officer_message":      hostChiefTrusted + "; a message to one of the owner's officers",
+	"chief_officer_control":      hostChiefTrusted + "; pause, resume or run now one of the owner's officers",
+	"chief_officer_schedule":     hostChiefTrusted + "; one of the owner's officers' schedules",
+	"chief_officer_confirm_card": hostChiefTrusted + "; files a confirm card; the approval stays the owner's",
+}
+
+// hostChiefTrusted is every hostChiefStepUpExempt entry's first clause.
+const hostChiefTrusted = "the chief's own tool, on the machine the owner chose for it with a fresh sign-in (the trust boundary, by operator decision)"

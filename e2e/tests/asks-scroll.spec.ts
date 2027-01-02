@@ -10,8 +10,9 @@ import { startServer, Running } from '../lib/server';
 // with plugins on, at a phone (390×844, touch) and a desktop (1440×900), over
 // a queue long enough to scroll (e2e/asksfiltfix):
 //
-//   - a load of each tab, a search result page and Back to the page land at
-//     scrollY 0 (invariant guards: the base lands there too);
+//   - a load of the feed, of each History tab, a search result page and Back
+//     to the page land at scrollY 0 (invariant guards: the base lands there
+//     too);
 //   - 🔴 a LIVE REFRESH never moves the page: after an answer moved focus to
 //     the next card deep in the feed and the reader scrolled back up, the
 //     next refresh (the queue's event — here another card dismissed elsewhere;
@@ -19,10 +20,10 @@ import { startServer, Running } from '../lib/server';
 //     same refresh) pulled the page back down to that card (ui/asks_card.go's
 //     reveal handler, focusCard → scrollIntoView). RED at the base: scrollY
 //     1200 at 390×844;
-//   - 🔴 a TAB SWITCH lands at the top: the new tab opened at the old tab's
-//     offset. RED at the base;
-//   - 🔴 a tab switch DROPS the fragment a decision landed on (#draft-N): it
-//     re-opened the Drafts tab and its card on every reload. RED at the base;
+//   - 🔴 a TAB SWITCH on the History page lands at the top: the new tab
+//     opened at the old tab's offset. RED at the base;
+//   - 🔴 a tab switch DROPS the fragment a link landed on: it re-opened its
+//     tab on every reload. RED at the base;
 //   - a deliberate jump still lands on its card: #ask-N, and a search for a
 //     draft's id (its card, ?tab=drafts&draft=N#draft-N).
 
@@ -71,22 +72,22 @@ for (const vp of [
   test.describe(vp.name, () => {
     test.use(vp.use);
 
-    test('every tab, a search and Back land at the top (invariant)', async ({ page }) => {
+    test('the feed, every History tab, a search and Back land at the top (invariant)', async ({ page }) => {
       await signIn(page, origin);
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       await expect(page.locator(`#ask-${ids.mkt_ask}`)).toBeVisible();
       // The page is long enough to scroll (else 0 is no measurement).
       expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeGreaterThan(400);
-      expect(await settledY(page), 'Open').toBe(0);
-      for (const tab of ['done', 'drafts']) {
-        await page.goto(origin + '/attention?tab=' + tab);
+      expect(await settledY(page), 'the feed').toBe(0);
+      for (const tab of ['done', 'archived']) {
+        await page.goto(origin + '/asks/history?tab=' + tab);
         await expect(selectedTab(page)).toHaveAttribute('data-tab', tab);
         expect(await settledY(page), tab).toBe(0);
       }
-      await page.goto(origin + '/attention?q=release');
+      await page.goto(origin + '/asks?q=release');
       await expect(page.locator('[data-testid="asks-search-results"]')).toBeVisible();
       expect(await settledY(page), 'a search result page').toBe(0);
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       await page.goto(origin + '/agents');
       await page.goBack();
       await expect(page.locator(`#ask-${ids.mkt_ask}`)).toBeVisible();
@@ -105,7 +106,7 @@ for (const vp of [
       const { width, height } = vp.use.viewport;
       await page.setViewportSize({ width, height: 10_000 });
       await signIn(page, origin);
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       await expect(page.locator(`#ask-${ids.mkt_ask}`)).toBeVisible();
       await page.waitForLoadState('load');
       // Nothing to scroll yet (else this is the invariant above again).
@@ -140,7 +141,7 @@ for (const vp of [
 
     test('a live refresh never pulls the page down to the last focused card', async ({ page }) => {
       await signIn(page, origin);
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       // Answer the tenth card: focus moves to the card after it, deep in the
       // feed (the page scrolls there — the reader asked for that).
       const card = page.locator('#attention-items > li[data-asks-card]').nth(9);
@@ -157,7 +158,7 @@ for (const vp of [
       // Another card is dismissed elsewhere: the queue's event, a refresh.
       // (Counted: the open cards; the settled one is kept through it.)
       const before = await page.locator('#attention-items > li[data-asks-card]:not([data-asks-settled])').count();
-      const st = await page.evaluate((id) => fetch('/attention/asks/' + id + '/cancel', { method: 'POST', credentials: 'same-origin' }).then((r) => r.status), ids.product_ask);
+      const st = await page.evaluate((id) => fetch('/asks/asks/' + id + '/cancel', { method: 'POST', credentials: 'same-origin' }).then((r) => r.status), ids.product_ask);
       expect(st, 'the dismissal elsewhere').toBeLessThan(400);
       await expect(page.locator(`#ask-${ids.product_ask}`), 'the refresh ran').toHaveCount(0);
       expect(await page.locator('#attention-items > li[data-asks-card]:not([data-asks-settled])').count()).toBe(before - 1);
@@ -167,32 +168,38 @@ for (const vp of [
       expect(await page.evaluate(() => document.activeElement?.id ?? '')).toBe(focused);
     });
 
-    test('a tab switch lands at the top of the new tab, and drops a decision\'s fragment', async ({ page }) => {
+    test('a History tab switch lands at the top of the new tab, and drops a link\'s fragment', async ({ page }) => {
+      // A window where Done scrolls: at most two columns of its cards (the
+      // grid fills a wide window with more), and not tall.
+      await page.setViewportSize({ width: Math.min(vp.use.viewport.width, 1024), height: 600 });
       await signIn(page, origin);
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks/history');
+      await expect(selectedTab(page)).toHaveAttribute('data-tab', 'done');
+      // Long enough to scroll (else 0 is no measurement).
+      expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeGreaterThan(400);
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
       expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(400);
-      // A SWIPE switches the tab by clicking it from script (ui/tab_swipe.go):
-      // no focus moves, so nothing but the page's own script can bring the
-      // new tab's top into view.
-      await page.evaluate(() => (document.getElementById('asks-tabs-tab-done') as HTMLElement).click());
-      await expect(selectedTab(page)).toHaveAttribute('data-tab', 'done');
-      // The Done tab is long too, so an offset carried over would show.
-      expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeGreaterThan(400);
+      // A tab switched by a click from script: no focus moves, so nothing but
+      // the page's own script can bring the new tab's top into view.
+      await page.evaluate(() => (document.getElementById('asks-tabs-tab-archived') as HTMLElement).click());
+      await expect(selectedTab(page)).toHaveAttribute('data-tab', 'archived');
       expect(await settledY(page), 'the new tab opened part-way down').toBe(0);
       // A tap on a tab, the same.
+      await page.locator('#asks-tabs-tab-done').click();
+      await expect(selectedTab(page)).toHaveAttribute('data-tab', 'done');
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-      await page.locator('#asks-tabs-tab-open').click();
-      await expect(selectedTab(page)).toHaveAttribute('data-tab', 'open');
+      await page.locator('#asks-tabs-tab-archived').click();
       expect(await settledY(page), 'a tapped tab opened part-way down').toBe(0);
 
-      // Where a decision lands: its draft's card, by its fragment.
-      await page.goto(origin + `/attention?tab=drafts#draft-${ids.agent_draft}`);
-      await expect(selectedTab(page)).toHaveAttribute('data-tab', 'drafts');
-      await page.locator('#asks-tabs-tab-open').click();
-      await expect(page).toHaveURL(origin + '/attention');
+      // A link's fragment names a card of another tab: the page opens that tab
+      // (an old ?tab=archived link to a closed ask); a tab change drops it.
+      await page.goto(origin + `/asks/history?tab=archived#answered-${ids.mkt_answered}`);
+      await expect(selectedTab(page)).toHaveAttribute('data-tab', 'done');
+      await expect(page.locator(`#answered-${ids.mkt_answered}`)).toBeVisible();
+      await page.locator('#asks-tabs-tab-archived').click();
+      await expect(page).toHaveURL(origin + '/asks/history?tab=archived');
       await page.reload();
-      await expect(selectedTab(page), 'the reload re-opened the tab the fragment named').toHaveAttribute('data-tab', 'open');
+      await expect(selectedTab(page), 'the reload re-opened the tab the fragment named').toHaveAttribute('data-tab', 'archived');
       expect(await settledY(page)).toBe(0);
     });
 
@@ -200,34 +207,21 @@ for (const vp of [
       await signIn(page, origin);
       // An ask's fragment, deep in the Open feed.
       const deep = await (async () => {
-        await page.goto(origin + '/attention');
+        await page.goto(origin + '/asks');
         return page.locator('#attention-items > li[data-asks-card]').nth(12).getAttribute('id');
       })();
-      await page.goto(origin + `/attention#${deep}`);
+      await page.goto(origin + `/asks#${deep}`);
       await expect(page.locator(`[id="${deep}"]`)).toBeVisible();
       expect(await settledY(page), 'the page scrolled to the card').toBeGreaterThan(400);
       // At the top of the screen, under the sticky header (its scroll margin).
       const top = await page.locator(`[id="${deep}"]`).evaluate((e) => Math.round(e.getBoundingClientRect().top));
       expect(top, 'the card is at the top of the screen').toBeGreaterThanOrEqual(0);
       expect(top, 'the card is at the top of the screen').toBeLessThan(160);
-      // A jump INTO another tab (#ask-N on ?tab=answered — the Done tab's old
-      // name — opens Open): the tab it opened is the tab on screen, so a tap
-      // back to Done is a tab change — the top of the page, the fragment
-      // dropped.
-      await page.goto(origin + `/attention?tab=answered#${deep}`);
-      await expect(selectedTab(page)).toHaveAttribute('data-tab', 'open');
-      expect(await settledY(page), 'the jump scrolled to its card').toBeGreaterThan(400);
-      await page.locator('#asks-tabs-tab-done').click();
-      await expect(selectedTab(page)).toHaveAttribute('data-tab', 'done');
-      expect(await settledY(page), 'the tap back landed part-way down').toBe(0);
-      expect(await page.evaluate(() => location.hash), 'the tap back kept the fragment').toBe('');
-      // A search for a draft's id goes to its card on the Drafts tab (the
-      // agent's reply draft: no step-up card names it, so the id finds one
-      // thing).
-      await page.goto(origin + `/attention?q=${encodeURIComponent('draft ' + ids.agent_draft)}`);
+      // A search for a draft's id goes to its card in the feed (the agent's
+      // reply draft: no step-up card names it, so the id finds one thing).
+      await page.goto(origin + `/asks?q=${encodeURIComponent('draft ' + ids.agent_draft)}`);
       await expect(page).toHaveURL(new RegExp(`#draft-${ids.agent_draft}$`));
-      await expect(selectedTab(page)).toHaveAttribute('data-tab', 'drafts');
-      await expect(page.locator(`#draft-${ids.agent_draft}`)).toBeInViewport();
+      await expect(page.locator(`#asks-drafts-pending #draft-${ids.agent_draft}`)).toBeInViewport();
     });
   });
 }

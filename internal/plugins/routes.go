@@ -84,6 +84,34 @@ type RouteStore interface {
 	// RouteOneWayAnswerOwed) in the same transaction; the sweep delivers it,
 	// at least once.
 	FinishAnswerToChiefRoute(ctx context.Context, routeID string) (Route, error)
+	// CreateSessionRequestRoute opens a request route SENT BY one of the
+	// owner's own mirrored sessions (req.FromHost / req.FromSession, migration
+	// 0240): no chief, no owner message, always a batch member. Its answer
+	// stays on the row for the sender to read (FinishSessionRoute).
+	CreateSessionRequestRoute(ctx context.Context, ownerID int64, req SessionRouteRequest, target RouteTarget, timeout time.Duration) (Route, error)
+	// FinishSessionRoute ends an answered session request route relayed,
+	// owing NOTHING to anyone: its answer stays on the row (reply_body), where
+	// the sending session reads it.
+	FinishSessionRoute(ctx context.Context, routeID string) (Route, error)
+	// AuditSessionRouteSent writes one session_route.sent audit row for a
+	// session_route call (its batch, the sender, the counts), as the
+	// principal: the call's own record, routed or not.
+	AuditSessionRouteSent(ctx context.Context, batchID string, detail map[string]any) error
+	// TaskRoutes, ChiefTaskEvent and DeclineRoute are a task's routes, the
+	// event a judged one is made on, and its session handing it back
+	// (judged_routes.go).
+	TaskRoutes(ctx context.Context, taskID int64) ([]JudgedRoute, error)
+	// MessageRoutes is TaskRoutes for a plugin message.
+	MessageRoutes(ctx context.Context, messageID int64) ([]JudgedRoute, error)
+	ChiefTaskEvent(ctx context.Context, chiefID, ownerID, taskID int64) (int64, error)
+	DeclineRoute(ctx context.Context, routeID, why string) (Route, error)
+	// FinishWithoutAnswer ends a message's route whose session says it needs no answer.
+	FinishWithoutAnswer(ctx context.Context, routeID, why string) (Route, error)
+	// WaitingSessionRoutes counts the principal's session routes still
+	// waiting for an answer (routed, before their deadline) that mirrored
+	// session (host, session) SENT (sent true), or that were routed TO it
+	// (sent false).
+	WaitingSessionRoutes(ctx context.Context, host, session string, sent bool) (int, error)
 	// FinishTaskRoute ends an answered task route relayed, once its answer is
 	// on the task as a comment.
 	FinishTaskRoute(ctx context.Context, routeID string) (Route, error)
@@ -91,6 +119,10 @@ type RouteStore interface {
 	// take, each with its latest route (RoutableMessage), at most limit.
 	RoutableMessages(ctx context.Context, limit int) ([]RoutableMessage, error)
 	Route(ctx context.Context, routeID string) (Route, error)
+	// CallInviteRoute is owner's route carrying HQ call invite inviteID
+	// (0239), in any state, as the principal reads it; ok false when there is
+	// none.
+	CallInviteRoute(ctx context.Context, ownerID, inviteID int64) (r Route, ok bool, err error)
 	SetRouteQueued(ctx context.Context, routeID string, sendQueueID int64, pasteSHA256 string) error
 	// FailRoute ends an open route as failed; handBack, when not "", is the
 	// reason it is owed back to the chief (TakeHandBack delivers it).
@@ -231,6 +263,28 @@ type Route struct {
 	// TargetHost is the mirror host the target session ran on when the route
 	// was sent (0151); "" for a route made before it.
 	TargetHost string
+	// AnsweredUnconfirmed marks an answer the owner's "Let sessions answer
+	// routed requests without confirming" switch let through WITHOUT a step-up
+	// card (migration 0222; internal/api host_stepup.go routeReplySpared): set
+	// with the answer, from the context the answer was recorded under
+	// (WithAnswerUnconfirmed). A task route's relay reads it: such an answer
+	// is never queued to a reference's upstream without the owner's card.
+	AnsweredUnconfirmed bool
+	// CallInviteID is the HQ call invite a CALL-INVITE route carries (migration
+	// 0239; internal/api call_invite.go): a request route whose paste is
+	// muster's fixed call-invite prompt, which muster re-checks with HQ at the
+	// moment of the paste. 0 on every other route.
+	CallInviteID int64
+	// FromHost and FromSession are the mirrored session that SENT a session
+	// request route (migration 0240; IsSessionRequest): its host and Claude
+	// session id. "" on every other route.
+	FromHost    string
+	FromSession string
+	// ByConversation marks a route muster made itself because the message continues a
+	// conversation the session is in (migration 0277; RouteViaConversation). Its answer
+	// always waits for the owner, and one that ends without an answer gives the chief the
+	// whole message, which it has not read (ReturnStraight).
+	ByConversation bool
 	// PasteSHA256 is the SHA-256 of the block muster pasted into the target
 	// session (RoutedPasteSHA256; migration 0155), set with SendQueueID; ""
 	// for a route that pasted nothing or was made before 0155. A mirrored
@@ -268,8 +322,20 @@ const RouteTargetMirror = "mirror"
 // IsTask reports whether r carries a task rather than a plugin message.
 func (r Route) IsTask() bool { return r.TaskID != 0 }
 
-// IsRequest reports whether r carries the owner's own request (0084).
+// IsRequest reports whether r carries the owner's own request as their CHIEF
+// relayed it (0084): a request route with the owner's chat message. A request
+// one of the owner's sessions sent is IsSessionRequest instead, never this.
 func (r Route) IsRequest() bool { return r.RequestMessageID != 0 }
+
+// IsSessionRequest reports whether r carries a request one of the owner's own
+// mirrored sessions sent (0240: FromSession set): its answer goes back to
+// that session's read (session_route_answers), never to a chief, a sender or
+// a task.
+func (r Route) IsSessionRequest() bool { return r.FromSession != "" }
+
+// IsCallInvite reports whether r is a call-invite route (0239): a request
+// route carrying an HQ call invite (CallInviteID).
+func (r Route) IsCallInvite() bool { return r.IsRequest() && r.CallInviteID != 0 }
 
 // AnswersToChief reports whether r's answer goes to its chief rather than out
 // of muster: a request route's (the owner's own request) and a one-way route's
@@ -286,6 +352,20 @@ type RouteRequest struct {
 	SessionID int64
 	// BatchID makes the route a member of a route_many batch ("" for none).
 	BatchID string
+	// CallInviteID makes the route a call-invite route (Route.CallInviteID; 0
+	// for none).
+	CallInviteID int64
+}
+
+// SessionRouteRequest is a request one of the owner's mirrored sessions sends
+// (CreateSessionRequestRoute): Text, what is pasted; FromHost and FromSession,
+// the sender as the mirror door bound it; BatchID, the call's batch (required:
+// a session's route is always read by batch).
+type SessionRouteRequest struct {
+	Text        string
+	FromHost    string
+	FromSession string
+	BatchID     string
 }
 
 // MaxRouteRequestBytes bounds a request route's text (0084's cap).
@@ -332,6 +412,10 @@ var (
 	ErrRouteClosed = errors.New("plugins: this route is no longer waiting for an answer")
 	// ErrRouteNotAnswered: a relay of a route with no answer.
 	ErrRouteNotAnswered = errors.New("plugins: this route has no answer to relay")
+	// ErrCallInviteRouted: the owner's HQ call invite already has a route, in
+	// whatever state (0239's session_routes_one_route_per_call_invite: an
+	// invite is single-use, so it is routed once).
+	ErrCallInviteRouted = errors.New("plugins: this call invite is already routed to a session")
 )
 
 // MaxRouteError bounds a route's recorded error (0021's cap).
@@ -372,6 +456,18 @@ type RouteOrigin struct {
 	Rule                                    int64
 	Redraft, Refusal                        string
 	HeadsUp                                 bool
+	// ByChief marks a RouteViaPR route the CHIEF made: a review muster could
+	// not hand over itself, routed by the chief to the session that wrote the
+	// pull request (internal/api's chiefReviewOrigin). It is the same review
+	// route, but its message is already the chief's.
+	ByChief bool
+	// How is a RouteViaConversation route's PlacedHow.
+	How PlacedHow
+	// Judged is the chief's reason for the session it JUDGED a task or a
+	// message to belong to (judged_routes.go), "" for every other route.
+	// taskEvent is the event a task's was made on, set by CreateTaskRouteFrom.
+	Judged    string
+	taskEvent int64
 }
 
 // RouteViaRedraft is RouteOrigin.Via for a route muster makes to hand a
@@ -383,12 +479,16 @@ const RouteViaRedraft = "redraft"
 // (rules.go; internal/api routing_rules.go).
 const RouteViaRule = "rule"
 
+// RouteViaConversation is RouteOrigin.Via for a route muster makes because the message
+// certainly continues a conversation Session is in; How says by what (conversations.go).
+const RouteViaConversation = "conversation"
+
 // ByMuster reports whether muster itself made the route (RouteViaThread,
-// RouteViaPR, RouteViaRule): the route takes a QUEUED message, handing it to
+// RouteViaPR, RouteViaRule, RouteViaConversation): the route takes a QUEUED message, handing it to
 // the chief in its own transaction (CreateRouteFrom), and a route that cannot
 // be injected owes the chief its hand-back.
 func (o RouteOrigin) ByMuster() bool {
-	return o.Via == RouteViaThread || o.Via == RouteViaPR || o.Via == RouteViaRule
+	return !o.ByChief && (o.Via == RouteViaThread || o.Via == RouteViaPR || o.Via == RouteViaRule || o.Via == RouteViaConversation)
 }
 
 // String is the origin as the audit row's routed_via spells it:
@@ -404,6 +504,8 @@ func (o RouteOrigin) String() string {
 		return o.Via + " " + o.PR + " authored by " + o.Session
 	case RouteViaRule:
 		return o.Via + " #" + strconv.FormatInt(o.Rule, 10) + " to " + o.Session
+	case RouteViaConversation:
+		return o.Via + " with " + o.Session + " (by " + string(o.How) + ")"
 	case RouteViaRedraft:
 		return o.Via + " of " + o.Redraft + " to " + o.Session
 	}
@@ -437,14 +539,20 @@ func RouteObject(routeID string) string { return "session_route:" + routeID }
 const routeCols = `id, route_id, owner_id, coalesce(plugin_message_id, 0), coalesce(task_id, 0),
 	coalesce(request_text, ''), coalesce(request_message_id, 0), coalesce(chief_session_id, 0), agent_id, target_kind, target_key, target_label, send_queue_id,
 	state, created_at, timeout_at, answered_at, finished_at, coalesce(reply_body, ''), draft_id, error, owner_replied_at,
-	coalesce(pr_head_sha, ''), one_way, heads_up, redraft, coalesce(batch_id, ''), coalesce(target_host, ''), coalesce(paste_sha256, '')`
+	coalesce(pr_head_sha, ''), one_way, heads_up, redraft, coalesce(batch_id, ''), coalesce(target_host, ''), coalesce(paste_sha256, ''),
+	answered_unconfirmed, coalesce(call_invite_id, 0), coalesce(from_host, ''), coalesce(from_session, ''), by_conversation`
+
+// routeDest is routeCols' scan destinations in r, its state into st.
+func routeDest(r *Route, st *string) []any {
+	return []any{&r.ID, &r.RouteID, &r.OwnerID, &r.MessageID, &r.TaskID, &r.RequestText, &r.RequestMessageID, &r.ChiefSessionID, &r.AgentID, &r.TargetKind, &r.TargetKey, &r.TargetLabel,
+		&r.SendQueueID, st, &r.CreatedAt, &r.TimeoutAt, &r.AnsweredAt, &r.FinishedAt, &r.ReplyBody, &r.DraftID, &r.Error, &r.OwnerRepliedAt,
+		&r.PRHeadSHA, &r.OneWay, &r.HeadsUp, &r.Redraft, &r.BatchID, &r.TargetHost, &r.PasteSHA256, &r.AnsweredUnconfirmed, &r.CallInviteID, &r.FromHost, &r.FromSession, &r.ByConversation}
+}
 
 func scanRoute(row pgx.Row) (Route, error) {
 	var r Route
 	var st string
-	err := row.Scan(&r.ID, &r.RouteID, &r.OwnerID, &r.MessageID, &r.TaskID, &r.RequestText, &r.RequestMessageID, &r.ChiefSessionID, &r.AgentID, &r.TargetKind, &r.TargetKey, &r.TargetLabel,
-		&r.SendQueueID, &st, &r.CreatedAt, &r.TimeoutAt, &r.AnsweredAt, &r.FinishedAt, &r.ReplyBody, &r.DraftID, &r.Error, &r.OwnerRepliedAt,
-		&r.PRHeadSHA, &r.OneWay, &r.HeadsUp, &r.Redraft, &r.BatchID, &r.TargetHost, &r.PasteSHA256)
+	err := row.Scan(routeDest(&r, &st)...)
 	r.State = RouteState(st)
 	return r, err
 }
@@ -521,6 +629,12 @@ func (s *PGStore) CreateRouteFrom(ctx context.Context, chiefID, ownerID, message
 		if inFlight != nil {
 			return inFlight
 		}
+		if origin.Judged != "" {
+			// One judged route per message, under its lock (judged_routes.go).
+			if err := unjudgedMessage(ctx, tx, messageID); err != nil {
+				return err
+			}
+		}
 		// A heads-up is one-way; on a no_reply message, already one-way, it
 		// is no more than that (HeadsUp marks a message that CAN be answered).
 		headsUp := origin.HeadsUp && !m.NoReply
@@ -544,6 +658,40 @@ func (s *PGStore) CreateRouteFrom(ctx context.Context, chiefID, ownerID, message
 	return r, err
 }
 
+// openRouteStates is the states of an OPEN route: 0021's session_routes_one_open
+// and 0053's session_routes_one_open_task predicates, the ones that make
+// insertRouteTx answer ErrAlreadyRouted.
+const openRouteStates = `state IN ('routed', 'answered')`
+
+// RouteBlocked reports, WITHOUT writing or locking anything, why a route of
+// message messageID (or, with taskID > 0, of that task) would be refused as
+// already handled: ErrAlreadyRouted for an open route, ErrReplyInFlight for a
+// message whose reply is approved and on its way; nil when neither. A read
+// ahead of the chief's route (internal/api route_to_session), so a message or
+// task already handled elsewhere is refused for THAT before muster resolves a
+// target or puts anything in front of the owner. The route's own create
+// re-checks under its lock (CreateRouteFrom, CreateTaskRouteFrom).
+func (s *PGStore) RouteBlocked(ctx context.Context, messageID, taskID int64) error {
+	var open, inFlight bool
+	var err error
+	if taskID > 0 {
+		err = s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM session_routes WHERE task_id = $1 AND `+openRouteStates+`)`,
+			taskID).Scan(&open)
+	} else {
+		err = s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM session_routes WHERE plugin_message_id = $1 AND `+openRouteStates+`),
+			EXISTS (SELECT 1 FROM plugin_reply_drafts WHERE message_id = $1 AND `+replyInFlight+`)`, messageID).Scan(&open, &inFlight)
+	}
+	switch {
+	case err != nil:
+		return err
+	case open:
+		return ErrAlreadyRouted
+	case inFlight:
+		return ErrReplyInFlight
+	}
+	return nil
+}
+
 // CreateTaskRouteFrom: see RouteStore. The task must be one ownerID can see
 // (row-level security) and owns (0053's session_routes_task_is_owners); a
 // task that is neither is ErrNotFound, one already routed ErrAlreadyRouted.
@@ -553,6 +701,12 @@ func (s *PGStore) CreateTaskRouteFrom(ctx context.Context, chiefID, ownerID, tas
 	var r Route
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		var err error
+		if origin.Judged != "" {
+			// One judged route per task event (judged_routes.go).
+			if origin.taskEvent, err = lockUnjudgedEvent(ctx, tx, chiefID, ownerID, taskID); err != nil {
+				return err
+			}
+		}
 		r, err = insertRouteTx(ctx, tx, chiefID, ownerID, "task_id", "task_id", taskID, target, timeout, origin, nil, false, false)
 		var pg *pgconn.PgError
 		// Another owner's task (the trigger) and a missing one (the key) alike.
@@ -581,17 +735,26 @@ func insertRouteTx(ctx context.Context, tx pgx.Tx, chiefID, ownerID int64, col, 
 	var text *string
 	var sess *int64
 	batch := ""
+	var invite int64
 	if req != nil {
-		text, sess, batch = &req.Text, &req.SessionID, req.BatchID
+		text, sess, batch, invite = &req.Text, &req.SessionID, req.BatchID, req.CallInviteID
 	}
 	r, err := scanRoute(tx.QueryRow(ctx, `INSERT INTO session_routes (owner_id, route_id, `+col+`, agent_id,
-			target_kind, target_key, target_label, timeout_at, pr_head_sha, request_text, chief_session_id, one_way, batch_id, target_host, heads_up)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8), nullif($9, ''), $10, $11, $12, nullif($13, ''), nullif($14, ''), $15) RETURNING `+routeCols,
-		ownerID, NewRouteID(), id, chiefID, target.Kind, target.Key, cutRunes(target.Label, 200), timeout.Seconds(), round, text, sess, oneWay, batch, target.Host, headsUp))
+			target_kind, target_key, target_label, timeout_at, pr_head_sha, request_text, chief_session_id, one_way, batch_id, target_host, heads_up,
+			call_invite_id, by_conversation)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8), nullif($9, ''), $10, $11, $12, nullif($13, ''), nullif($14, ''), $15,
+			nullif($16::bigint, 0), $17) RETURNING `+routeCols,
+		ownerID, NewRouteID(), id, chiefID, target.Kind, target.Key, cutRunes(target.Label, 200), timeout.Seconds(), round, text, sess, oneWay, batch, target.Host, headsUp,
+		invite, origin.Via == RouteViaConversation))
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) && pg.Code == "23505" && (pg.ConstraintName == "session_routes_one_open" ||
 		pg.ConstraintName == "session_routes_one_open_task" || pg.ConstraintName == "session_routes_one_open_request") {
 		return Route{}, ErrAlreadyRouted
+	}
+	if errors.As(err, &pg) && pg.Code == "23505" && pg.ConstraintName == "session_routes_one_route_per_call_invite" {
+		// A second route of one invite (two calls racing past the tool's own
+		// read, CallInviteRoute): the index decides, and the loser is told so.
+		return Route{}, ErrCallInviteRouted
 	}
 	if err != nil {
 		return Route{}, err
@@ -605,6 +768,15 @@ func insertRouteTx(ctx context.Context, tx pgx.Tx, chiefID, ownerID int64, col, 
 	if r.PRHeadSHA != "" {
 		detail["pr_head_sha"] = r.PRHeadSHA
 	}
+	if r.ByConversation {
+		detail["judged_why"] = StraightJudgedWhy
+	}
+	if origin.Judged != "" {
+		detail["judged_why"] = origin.Judged
+		if origin.taskEvent > 0 {
+			detail["task_event"] = origin.taskEvent
+		}
+	}
 	if r.OneWay {
 		detail["one_way"] = true
 	}
@@ -613,6 +785,9 @@ func insertRouteTx(ctx context.Context, tx pgx.Tx, chiefID, ownerID int64, col, 
 	}
 	if r.BatchID != "" {
 		detail["batch_id"] = r.BatchID
+	}
+	if r.CallInviteID != 0 {
+		detail["call_invite_id"] = r.CallInviteID
 	}
 	return r, audit(ctx, tx, "session_route.routed", RouteObject(r.RouteID), detail)
 }
@@ -632,12 +807,103 @@ func (s *PGStore) CreateRequestRouteFrom(ctx context.Context, chiefID, ownerID i
 		return Route{}, invalid("a request route's text is 1 to %d bytes", MaxRouteRequestBytes)
 	case req.BatchID != "" && !ValidBatchID(req.BatchID):
 		return Route{}, invalid("a batch id is rb_ and 24 hex digits")
+	case req.CallInviteID < 0 || (req.CallInviteID != 0 && req.BatchID != ""):
+		return Route{}, invalid("a call invite id is positive, and a call-invite route is never a batch member")
 	}
 	var r Route
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		var err error
 		r, err = insertRouteTx(ctx, tx, chiefID, ownerID, "request_message_id", "owner_message_id", req.MessageID, target, timeout, RouteOrigin{}, &req, false, false)
 		return err
+	})
+	return r, err
+}
+
+// CreateSessionRequestRoute: see RouteStore. The caller (internal/api's
+// session_route) has already bound req.FromHost / req.FromSession to a
+// mirrored session of the owner's through the host's token; the store checks
+// the shape. The row has no chief (agent_id NULL) and no owner message: the
+// session is its provenance (0240's session_routes_request_check), and its
+// audit row names it.
+func (s *PGStore) CreateSessionRequestRoute(ctx context.Context, ownerID int64, req SessionRouteRequest, target RouteTarget, timeout time.Duration) (Route, error) {
+	switch {
+	case ownerID <= 0:
+		return Route{}, invalid("a session's request route needs its owner")
+	case req.FromHost == "" || req.FromSession == "":
+		return Route{}, invalid("a session's request route names the session that sent it")
+	case strings.TrimSpace(req.Text) == "" || len(req.Text) > MaxRouteRequestBytes:
+		return Route{}, invalid("a request route's text is 1 to %d bytes", MaxRouteRequestBytes)
+	case !ValidBatchID(req.BatchID):
+		return Route{}, invalid("a session's request route is a batch member: its batch id is rb_ and 24 hex digits")
+	}
+	var r Route
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		var err error
+		if r, err = scanRoute(tx.QueryRow(ctx, `INSERT INTO session_routes (owner_id, route_id, target_kind, target_key, target_label,
+				timeout_at, request_text, batch_id, target_host, from_host, from_session)
+			VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6), $7, $8, nullif($9, ''), $10, $11) RETURNING `+routeCols,
+			ownerID, NewRouteID(), target.Kind, target.Key, cutRunes(target.Label, 200), timeout.Seconds(), req.Text, req.BatchID,
+			target.Host, req.FromHost, req.FromSession)); err != nil {
+			return err
+		}
+		return audit(ctx, tx, "session_route.routed", RouteObject(r.RouteID), map[string]any{
+			"from": req.FromHost + "/" + req.FromSession, "target": target.Kind + ":" + target.Key,
+			"timeout_at": r.TimeoutAt.UTC().Format(time.RFC3339), "batch_id": r.BatchID})
+	})
+	return r, err
+}
+
+// WaitingSessionRoutes: see RouteStore. Row-level security scopes it to the
+// principal's routes.
+func (s *PGStore) WaitingSessionRoutes(ctx context.Context, host, session string, sent bool) (int, error) {
+	q := `SELECT count(*) FROM session_routes WHERE from_host = $1 AND from_session = $2
+		AND state = 'routed' AND timeout_at > now()`
+	if !sent {
+		q = `SELECT count(*) FROM session_routes WHERE from_session IS NOT NULL AND target_kind = 'mirror'
+			AND target_host = $1 AND target_key = $2 AND state = 'routed' AND timeout_at > now()`
+	}
+	var n int
+	err := s.pool.QueryRow(ctx, q, host, session).Scan(&n)
+	return n, err
+}
+
+// SessionRouteSentAction is a session_route call's own audit action.
+const SessionRouteSentAction = "session_route.sent"
+
+// AuditSessionRouteSent: see RouteStore.
+func (s *PGStore) AuditSessionRouteSent(ctx context.Context, batchID string, detail map[string]any) error {
+	return s.inTx(ctx, func(tx pgx.Tx) error {
+		return audit(ctx, tx, SessionRouteSentAction, "route-batch:"+batchID, detail)
+	})
+}
+
+// FinishSessionRoute: see RouteStore. internal/api's relayRoute calls it once a
+// session's request route is answered: relayed, with NO hand-back — nothing
+// is delivered anywhere; the answer stays on the row for the sending session.
+// A route already relayed is returned as it is; one not answered is
+// ErrRouteNotAnswered, any other route ErrRouteNotFound.
+func (s *PGStore) FinishSessionRoute(ctx context.Context, routeID string) (Route, error) {
+	var r Route
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		cur, err := lockRoute(ctx, tx, routeID)
+		if err != nil {
+			return err
+		}
+		r = cur
+		switch {
+		case !cur.IsSessionRequest():
+			return ErrRouteNotFound
+		case cur.State == RouteRelayed:
+			return nil
+		case cur.State != RouteAnswered:
+			return ErrRouteNotAnswered
+		}
+		if r, err = scanRoute(tx.QueryRow(ctx, `UPDATE session_routes SET state = 'relayed', finished_at = now(), handback = NULL
+			WHERE route_id = $1 RETURNING `+routeCols, routeID)); err != nil {
+			return err
+		}
+		return audit(ctx, tx, "session_route.relayed", RouteObject(routeID), map[string]any{
+			"from": cur.FromHost + "/" + cur.FromSession, "batch_id": cur.BatchID})
 	})
 	return r, err
 }
@@ -763,6 +1029,23 @@ func (s *PGStore) Route(ctx context.Context, routeID string) (Route, error) {
 	return r, err
 }
 
+// CallInviteRoute is owner's route carrying HQ call invite inviteID, in any
+// state (0239 keeps it to one per owner), under the principal's row-level
+// security; ok false when there is none.
+func (s *PGStore) CallInviteRoute(ctx context.Context, ownerID, inviteID int64) (Route, bool, error) {
+	if inviteID <= 0 {
+		return Route{}, false, nil
+	}
+	r, err := scanRoute(s.pool.QueryRow(ctx, `SELECT `+routeCols+` FROM session_routes WHERE owner_id = $1 AND call_invite_id = $2`, ownerID, inviteID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Route{}, false, nil
+	}
+	if err != nil {
+		return Route{}, false, err
+	}
+	return r, true, nil
+}
+
 // SetRouteQueued records the send-queue row that carries routeID's message into
 // its session (a mirrored target), and the SHA-256 of the block it pastes
 // (RoutedPasteSHA256).
@@ -841,6 +1124,23 @@ func failRouteTx(ctx context.Context, tx pgx.Tx, cur Route, why, handBack string
 	return r, audit(ctx, tx, "session_route.failed", RouteObject(cur.RouteID), map[string]any{"from": string(cur.State), "why": clampRouteError(why)})
 }
 
+// answerUnconfirmedKey marks a context whose route answer the owner's switch
+// let through without a step-up card (WithAnswerUnconfirmed).
+type answerUnconfirmedKey struct{}
+
+// WithAnswerUnconfirmed is ctx marked so that AnswerRoute records the answer it
+// takes as Route.AnsweredUnconfirmed. Only the step-up gate's switch rule sets
+// it (internal/api host_stepup.go).
+func WithAnswerUnconfirmed(ctx context.Context) context.Context {
+	return context.WithValue(ctx, answerUnconfirmedKey{}, true)
+}
+
+// AnswerUnconfirmed reports whether ctx carries WithAnswerUnconfirmed's mark.
+func AnswerUnconfirmed(ctx context.Context) bool {
+	on, _ := ctx.Value(answerUnconfirmedKey{}).(bool)
+	return on
+}
+
 // AnswerRoute records body as routeID's answer. fresh is false when the route
 // was ALREADY answered with exactly this body (a retried reply: the stored
 // route is the answer, and nothing changes); any other answer to a route that
@@ -868,12 +1168,13 @@ func (s *PGStore) AnswerRoute(ctx context.Context, routeID, body string) (r Rout
 		default:
 			return ErrRouteClosed
 		}
-		if r, err = scanRoute(tx.QueryRow(ctx, `UPDATE session_routes SET state = 'answered', answered_at = now(), reply_body = $2
-			WHERE route_id = $1 RETURNING `+routeCols, routeID, body)); err != nil {
+		unconfirmed := AnswerUnconfirmed(ctx)
+		if r, err = scanRoute(tx.QueryRow(ctx, `UPDATE session_routes SET state = 'answered', answered_at = now(), reply_body = $2,
+			answered_unconfirmed = $3 WHERE route_id = $1 RETURNING `+routeCols, routeID, body, unconfirmed)); err != nil {
 			return err
 		}
 		fresh = true
-		return audit(ctx, tx, "session_route.answered", RouteObject(routeID), map[string]any{"bytes": len(body)})
+		return audit(ctx, tx, "session_route.answered", RouteObject(routeID), map[string]any{"bytes": len(body), "unconfirmed": unconfirmed})
 	})
 	return r, fresh, err
 }
@@ -881,11 +1182,12 @@ func (s *PGStore) AnswerRoute(ctx context.Context, routeID, body string) (r Rout
 // answerDenyWords is the deny words route r's answer is screened against: the
 // deployment's own names for a route whose answer may leave muster (a message
 // route's reply draft; a task route's comment, which a task reference may queue
-// to its upstream), none for a route whose answer reaches only the owner's
-// chief (Route.AnswersToChief: a request route, a one-way route). The rest of ScreenDraft (hidden characters, the agent-text
+// to its upstream), none for a route whose answer stays inside muster: the
+// owner's chief's (Route.AnswersToChief: a request route, a one-way route) or
+// the sending session's (Route.IsSessionRequest). The rest of ScreenDraft (hidden characters, the agent-text
 // patterns such as a credential, the size cap) applies to every route.
 func (s *PGStore) answerDenyWords(r Route) []string {
-	if r.AnswersToChief() {
+	if r.AnswersToChief() || r.IsSessionRequest() {
 		return nil
 	}
 	return s.denyWords
@@ -1027,6 +1329,10 @@ func (s *PGStore) RelayRoute(ctx context.Context, routeID, agentName string, app
 // TimedOutUndelivered re-words it once the message is known never to have
 // reached the session.
 //
+// 🔴 A ROUTE WHOSE PASTE HAS NOT HAD ITS CHANCE IS NOT TIMED OUT: its
+// deadline moves instead (waitForPaste) while the paste waits in the queue for
+// a busy session, up to RouteQueueGiveUp.
+//
 // 🔴 EXCEPT A PULL-REQUEST REVIEW THE SESSION HAS (Route.IsPRReview, its paste
 // SENT): that route is HANDLED, not lost. The review is of the session's own
 // pull request, which it acts on in its work; route_reply is optional for it
@@ -1054,6 +1360,12 @@ func (s *PGStore) TimeOutRoute(ctx context.Context, routeID string) (r Route, ti
 		if cur.State != RouteRouted || !due {
 			return nil
 		}
+		if waited, err := waitForPaste(ctx, tx, cur); err != nil || waited.RouteID != "" {
+			if waited.RouteID != "" {
+				r = waited
+			}
+			return err
+		}
 		delivered, err := prReviewPasteSent(ctx, tx, cur)
 		if err != nil {
 			return err
@@ -1080,6 +1392,87 @@ func (s *PGStore) TimeOutRoute(ctx context.Context, routeID string) (r Route, ti
 			"timeout_at": cur.TimeoutAt.UTC().Format(time.RFC3339)})
 	})
 	return r, timedOut, err
+}
+
+// A ROUTE TO A BUSY SESSION WAITS FOR IT (waitForPaste). A route's paste
+// goes through the window's send queue, which pastes only once the session
+// has been idle a while; a session that keeps working never goes idle. The
+// deadline used to cancel that still-queued paste and hand the item back
+// "never delivered", so a task routed to the session already on it was lost
+// whenever that session stayed busy for the route's 30 minutes.
+const (
+	// RouteQueueGiveUp is how long, from the route's creation, a paste still
+	// queued for a busy session keeps its route open: past it the route times
+	// out as before (the paste cancelled, "never delivered"). A day, as a
+	// session wake's own give-up.
+	RouteQueueGiveUp = 24 * time.Hour
+	// RouteWaitStep is how far each due check moves the deadline of a route
+	// whose paste is still queued, and the least time a session has to
+	// answer once a waiting route's paste was sent.
+	RouteWaitStep = 30 * time.Minute
+)
+
+// routeWaitingAudit is the audit action of a deadline moved by waitForPaste:
+// what marks a route as one that waited, for the answer window after its paste.
+const routeWaitingAudit = "session_route.waiting"
+
+// waitForPaste moves due route cur's deadline instead of timing it out, and
+// returns it as updated, when its paste has not had its chance:
+//
+//   - the paste is still QUEUED (never claimed, so never pasted) or being
+//     SENT right now (claimed, its outcome not yet recorded), and the route is
+//     younger than RouteQueueGiveUp: the deadline moves to RouteWaitStep from
+//     now, never past the give-up. Timing out a route whose paste is mid-send
+//     would hand back a message the session is receiving;
+//   - the route waited before and its paste was SENT less than RouteWaitStep
+//     ago: the deadline moves to RouteWaitStep after the paste, so a paste
+//     made just before a moved deadline is not handed back unanswered at once.
+//
+// A route_many batch member (BatchID) is never moved: its deadline is the
+// batch's, which answers in one digest. Every other case returns the zero
+// Route, and the caller times the route out as before. Moving a deadline is
+// always safe against a concurrent claim of the row: the route stays routed.
+func waitForPaste(ctx context.Context, tx pgx.Tx, cur Route) (Route, error) {
+	if cur.SendQueueID == nil || cur.BatchID != "" {
+		return Route{}, nil
+	}
+	var state string
+	var finished *time.Time
+	err := tx.QueryRow(ctx, `SELECT state, finished_at FROM send_queue WHERE id = $1`, *cur.SendQueueID).Scan(&state, &finished)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Route{}, nil
+	}
+	if err != nil {
+		return Route{}, err
+	}
+	var row pgx.Row
+	switch state {
+	case "queued", "sending": // sendqueue.Queued and Sending, spelled in SQL as prReviewPasteSent spells "sent"
+		row = tx.QueryRow(ctx, `UPDATE session_routes
+			SET timeout_at = LEAST(now() + make_interval(secs => $2), created_at + make_interval(secs => $3))
+			WHERE route_id = $1 AND created_at + make_interval(secs => $3) > now() RETURNING `+routeCols,
+			cur.RouteID, RouteWaitStep.Seconds(), RouteQueueGiveUp.Seconds())
+	case "sent":
+		var waited bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM audit_log WHERE action = $1 AND object = $2)`,
+			routeWaitingAudit, RouteObject(cur.RouteID)).Scan(&waited); err != nil || !waited || finished == nil {
+			return Route{}, err
+		}
+		row = tx.QueryRow(ctx, `UPDATE session_routes SET timeout_at = $3::timestamptz + make_interval(secs => $2)
+			WHERE route_id = $1 AND $3::timestamptz + make_interval(secs => $2) > now() RETURNING `+routeCols,
+			cur.RouteID, RouteWaitStep.Seconds(), *finished)
+	default:
+		return Route{}, nil
+	}
+	r, err := scanRoute(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Route{}, nil // past the give-up, or the answer window after the paste is over
+	}
+	if err != nil {
+		return Route{}, err
+	}
+	return r, audit(ctx, tx, routeWaitingAudit, RouteObject(cur.RouteID), map[string]any{"paste": state,
+		"timeout_at": cur.TimeoutAt.UTC().Format(time.RFC3339), "moved_to": r.TimeoutAt.UTC().Format(time.RFC3339)})
 }
 
 // RoutePRDeliveredError is the error of a pull-request review route that timed

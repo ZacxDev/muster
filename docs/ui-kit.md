@@ -10,7 +10,8 @@ stylesheet of tokens, all under one versioned path:
 | `/ui-kit/v1/kit.css` | the theme's tokens, then every component class below |
 | `/ui-kit/v1/theme.css` | the theme's tokens alone (for a page that styles itself) |
 | `/ui-kit/v1/icons.svg` | the icon sprite: one `<symbol>` per [icon](#icons) |
-| `/ui-kit/v1/kit.js` | the [behaviours](#kitjs): tooltips, toggles, focus trap, sheets, menus, toasts |
+| `/ui-kit/v1/kit.js` | the [behaviours](#kitjs): tooltips, toggles, focus trap, sheets, menus, toasts, and the [`<muster-chat>`](#muster-chat) element |
+| `/ui-kit/v1/pdf.mjs`, `/ui-kit/v1/pdf.worker.mjs` | the [PDF reader](#reading-pdfs) (pdf.js), loaded by `MusterKit.pdf()` (added in 1.3) |
 
 Link the kit **live**, from the muster server the plugin belongs to, and do not
 copy it into your build:
@@ -53,7 +54,8 @@ signed in or not, and muster reads no session and no cookie to serve it.
 A plugin links the files unversioned, so every load revalidates and a new theme
 shows at once. muster's own pages link the versioned URL.
 
-**No CORS, on purpose.** A `<link rel="stylesheet">` and a `<script src>`
+**No CORS, on purpose** (with one exception: the [PDF reader](#reading-pdfs)'s
+two files). A `<link rel="stylesheet">` and a `<script src>`
 need no CORS header, so any page can use the kit, whether or not its origin
 is in the server's `MUSTER_PLUGIN_ORIGINS`. Nothing in the kit has to be read
 from script: `kit.js` carries the icon sprite inside itself and puts it in
@@ -71,7 +73,14 @@ If your page sets a CSP, add muster's origin to:
 - `script-src` (kit.js),
 - `img-src` (the [brand images](branding.md)).
 
-`kit.js` makes no request, so `connect-src` needs nothing for the kit.
+`kit.js` makes no request of its own. Two features you opt into do:
+
+- `MusterKit.pdf()` imports muster's `pdf.mjs` and fetches `pdf.worker.mjs`:
+  add muster's origin to `script-src` and `connect-src`, and `blob:` to
+  `worker-src`;
+- [`<muster-chat>`](#muster-chat) asks your page's own origin for a chat token
+  (`'self'` in `connect-src`) and frames muster: add muster's origin to
+  `frame-src`.
 
 ```
 Content-Security-Policy: default-src 'self'; style-src 'self' https://muster.example.test;
@@ -128,7 +137,7 @@ them cannot be saved ([the theme](#the-theme)).
 | `--mu-font-mono` | the system monospace stack | code, ids |
 | `--mu-dur-fast` | `120ms` | a press, a hover, a toggle |
 | `--mu-dur-base` | `200ms` | a menu, a tooltip, a toast in |
-| `--mu-dur-slow` | `320ms` | a sheet or dialog in or out |
+| `--mu-dur-slow` | `200ms` | a sheet or dialog in or out |
 | `--mu-ease-standard` | `cubic-bezier(.2, 0, 0, 1)` | something that moves and stays |
 | `--mu-ease-enter` | `cubic-bezier(0, 0, 0, 1)` | something arriving |
 | `--mu-ease-exit` | `cubic-bezier(.3, 0, 1, 1)` | something leaving |
@@ -351,6 +360,91 @@ or `MusterKit.icon("mic")`. An icon is decoration (`aria-hidden`): the button's
 | `search` | a magnifying glass |
 | `chevron-up`, `chevron-down`, `chevron-left`, `chevron-right` | a chevron |
 | `external` | a box with an arrow leaving it: opens elsewhere |
+| `lock` | a padlock: sign-in and passkeys (added in 1.1) |
+| `key` | a key: access keys (1.1) |
+| `spark` | a four-point spark: AI accounts (1.1) |
+| `sliders` | three sliders: features and options (1.1) |
+| `grid` | four squares: apps (1.1) |
+| `person` | one person: users (1.1) |
+| `mail` | an envelope: invites (1.1) |
+| `palette` | a painter's palette: appearance (1.1) |
+| `monitor` | a computer screen: hosts (1.1) |
+| `shield` | a shield: roles and officers (1.1) |
+| `puzzle` | a puzzle piece: plugins (1.1) |
+| `log-in` | an arrow into a door: sign in (1.2) |
+| `person-plus` | one person with a plus: make an account (1.2) |
+| `eye` | an eye: watch only (1.2) |
+
+## muster's own pages: settings tiles, the settings filter and the page width
+
+These are **not part of the kit** (a plugin page does not get them): they are
+the components muster's own server-drawn pages share, documented here beside
+the kit because they draw its icons.
+
+**The page width.** Every page inside muster's navigation gets one adaptive
+column by default (`ui.NavDocumentColumnClass`), the same ladder as an
+agent's page: about 576 px on a phone or tablet, 1024 px on a laptop, 1760 px
+on a big desktop, 2400 px on an ultrawide. A page lays its cards out with
+`ui.NavCardGridClass` (one column on a phone or tablet, two on a laptop, three
+on a big desktop, four on an ultrawide); a heading or notice that must span
+the row carries `ui.NavSpanAllClass`. Sentences stay near 70 characters wide
+on their own element, and form fields are held to their card's width. Only a
+page that is one small form or one message by design keeps the narrow column
+(`navNarrow`), and those pages are a ledger in the tests.
+
+**A settings tile** (`ui.SettingsTileNode`) is one whole-card link: a kit
+icon, a title, a one-line plain description and, when the page already knows
+it, a short count or state. The link's accessible name is the title; the
+description and state describe it. It is at least 44 px tall, moves by
+transform only (the `press` motion, stilled by reduced motion), and the page
+being shown is marked `aria-current="page"`.
+
+**On a phone a tile is compact.** Below the `sm` breakpoint a tile is its icon
+and its title only, two tiles to a row; its description and state are
+`sr-only` there (`ui.SettingsTileDescClass`: `sr-only … sm:not-sr-only`), so
+they are still the link's accessible description and a screen reader still
+hears what the tile is for. From `sm` up the tile is drawn in full. The tap
+target stays at least 44 px at every width.
+
+```html
+<li data-settings-tile data-settings-words="Access keys Let an app or script act as you. api tokens">
+  <a id="account-tokens" href="/account/tokens" data-tile aria-labelledby="account-tokens-title" aria-describedby="account-tokens-desc" class="…">
+    <span …><svg class="mu-icon" aria-hidden="true">…</svg></span>
+    <span …><span id="account-tokens-title">Access keys</span><span id="account-tokens-desc" class="sr-only … sm:not-sr-only">Let an app or script act as you.</span></span>
+  </a>
+</li>
+```
+
+Tiles come in **sections** (`ui.SettingsSectionNode`: a small heading and a
+grid of tiles, two compact tiles to a row on a phone). The tiles, the settings
+filter and the global search all read **one registry** of settings pages
+(`internal/ui/settings.go`): title, description, words it is also found by,
+where it opens, who may see it and what the server must serve for it. An
+admin-only page is in no member's or guest's tiles or search results; a
+team's page whose subsystem is off (its officers, its connector requests) is
+no tile on the team's page. A setting that a screen already opens (Features)
+is found once in the search, as the screen.
+
+Each settings page opens with **one `<h1>`**, the page's name — Account, an
+admin page's name, the team's name — above the filter and the tiles; its
+cards' titles are `<h2>`s.
+
+**The settings filter** (`ui.SettingsFilterHTML`) sits at the top of the
+Account, admin and team pages. Typing narrows the tiles with no page load; it
+says "No settings match" when nothing does, Escape clears it, and the count is
+announced politely. It has a real label. With script off the box is not shown
+and every tile and card stays visible.
+
+**Only a marked card is a filter target.** On Account the filter also narrows
+the settings cards, and each card carries `data-settings-card`
+(`ui.SettingsCardAttr`) on its own `<section>`. On the admin and team pages no
+card is marked: there the filter narrows the tiles only, never the page's
+working forms and lists. Never mark, or put inside a marked card, a
+`<dialog>`, a `<script>` or a `<template>`: the page's "Confirm it's you"
+dialog (`#term-confirm`) and its scripts sit after the card that draws them.
+Hiding a dialog makes `showModal()` open an invisible modal, and a script's
+source text would match queries. A card's text is read without its scripts,
+styles, templates and dialogs.
 
 ## kit.js
 
@@ -371,6 +465,8 @@ it.
 | `MusterKit.closeSheet(el)` | hides it, removes the backdrop, releases focus to what opened it |
 | `MusterKit.toast(message, {kind, timeout, action})` | shows a toast. `message` is drawn as **text**, never HTML. `kind` is `"info"` (default), `"success"`, `"warning"` or `"error"`; `timeout` is milliseconds (default `5000`; `0` keeps it until closed; an `error` defaults to `0`); `action` is `{label, onClick}`. Returns a function that dismisses it |
 | `MusterKit.scan(root)` | wires the `data-mu-*` attributes inside `root`, for content added after load |
+| `MusterKit.pdf()` | a Promise of Mozilla's pdf.js (`pdfjsLib`), loaded from this muster with its worker started ([reading PDFs](#reading-pdfs)). Added in 1.3 |
+| `MusterKit.origin` | the origin of the muster this `kit.js` was loaded from. Added in 1.3 |
 
 | attribute | effect |
 |---|---|
@@ -380,11 +476,155 @@ it.
 | `data-mu-sheet="<id>"` | the element opens the `mu-sheet` with that id |
 | `data-mu-close` | inside a sheet: a click closes it |
 
+## Reading PDFs
+
+Added in 1.3. muster vendors Mozilla's [pdf.js](https://mozilla.github.io/pdf.js/)
+for its own PDF viewer, and serves the same copy under the kit's prefix, so a
+page reads PDFs without bundling the library:
+
+```js
+const pdfjs = await MusterKit.pdf();
+const doc = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
+for (let n = 1; n <= doc.numPages; n++) {
+  const page = await doc.getPage(n);
+  const text = (await page.getTextContent()).items.map(i => i.str).join(' ');
+}
+```
+
+`MusterKit.pdf()` imports `/ui-kit/v1/pdf.mjs` as a module, fetches
+`/ui-kit/v1/pdf.worker.mjs` and starts it as a worker from a `blob:` URL (a
+worker must come from the page's own origin), and resolves to the library.
+These two files are the only kit files muster serves with
+`Access-Control-Allow-Origin: *`: a module script and a worker's bytes from
+another origin can be used only when they may be read. They are the same
+public library for every caller and carry nothing about anyone.
+
+## `<muster-chat>`
+
+Added in 1.3. **muster's own chat, inside a [preview](previews.md).** A page
+served as a preview puts the element where the chat should be, tells it about
+its documents and the tools it answers, and the person looking at the preview
+(the owner, or anyone holding a share link of the session, with or without a
+muster account) chats with a model about them. It is muster's chat: the same
+bubbles, markdown, tool rows and streaming, drawn by muster in a frame, on
+muster's key and under muster's limits.
+
+```html
+<script src="https://muster.example.test/ui-kit/v1/kit.js" defer></script>
+<muster-chat label="Ask about these documents" style="height: 32rem"></muster-chat>
+<script type="module">
+  await customElements.whenDefined('muster-chat');
+  const chat = document.querySelector('muster-chat');
+  chat.setContext({
+    instructions: 'You answer questions about the uploaded invoices.',
+    documents: [{ id: 'inv-1', name: 'invoice-1.pdf', pages: 2, kind: 'invoice',
+                  fields: { vendor: 'Example Supply', total: '120.00', currency: 'USD' } }],
+  });
+  chat.defineTool({
+    name: 'search_documents',
+    description: 'Find passages in the documents. Returns document, page and text.',
+    input_schema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+  }, ({ query }) => search(query));   // runs in your page
+</script>
+```
+
+| member | what it does |
+|---|---|
+| `setContext({instructions, documents})` | what the model is told about your page on every question. `documents` is an **index** — each `{id, name, pages, kind, fields}` — never the documents' text, which stays in your page and reaches the model only through your tools. At most 48 KiB of index and 8 KiB of instructions |
+| `defineTool({name, description, input_schema}, run)` | a tool the model may call; `run(input)` answers it in your page, with a string or any value (sent as JSON); a throw is a failed call. Names are `[a-zA-Z0-9_-]{1,64}`; at most 16 tools. The model has **no other tool**: none of muster's |
+| `ask(text)` | asks `text` as if it had been typed (queued until the chat is ready) |
+| `readImage(blob)` | muster reads an image (a receipt, an invoice) once with its vision model (`MUSTER_PREVIEW_CHAT_VISION_MODEL`), on this chat's token, key and daily cap, and resolves to `{vendor, date, total, currency, model}` (`""` for what it could not read; `date` is `YYYY-MM-DD`, `total` two decimals, `currency` an ISO code). The image is not kept. PNG, JPEG, WebP or GIF, at most 4 MiB. Rejects when the chat cannot open. Show such fields as read by a model, not parsed |
+| `label` attribute | the frame's accessible title |
+| event `muster-chat-state` | `detail.state`: `ready`, `not_set_up`, `closed`, `unavailable`, `error` |
+| event `muster-chat-tool` | a tool call is being answered: `detail.name`, `detail.input` |
+
+**Size it yourself.** The element is a block whose height you set (it has a
+20rem minimum). Its frame fills it, and every state — opening, ready, "not set
+up" — is drawn inside that box, so the page never moves when the chat opens.
+
+**When it does nothing.** On a server with no
+[management key](configuration.md#chat-inside-a-preview), the element shows
+"Chat isn't set up on this server" and makes no further call (it asks the
+gateway once, and the answer says so). On a page that is not opened as a
+preview, it says "Chat works when this page is opened as a muster preview."
+
+### How it works
+
+1. The element asks **its own origin** for a chat token:
+   `POST /__muster/chat-token`. On a preview that is the
+   [preview gateway](previews.md), which alone sees the viewer's preview
+   cookie: it admits the request as it admits every other request to the
+   preview, then asks muster (with the preview owner's viewer plugin token,
+   `POST /plugin/v1/preview-chat/tokens`) for a token bound to **that preview,
+   its exact origin `https://p-<id>.<zone>`, and that viewer** (`owner`, or the
+   session share's id). The token lasts 15 minutes; the element asks again
+   when the chat needs another.
+2. The element frames `https://<muster>/embed/preview-chat?origin=<the page's origin>`.
+   muster serves that page only for an origin of a preview under its
+   `MUSTER_PLUGIN_ORIGINS`, with `frame-ancestors` set to exactly that origin
+   and muster's own (a preview opened in muster's Preview panel is framed by
+   muster, and every ancestor is checked), so no other page can frame it.
+3. They talk by `postMessage`, version 1, each side checking the other's
+   **origin and window**: the element accepts messages only from muster's
+   origin and from its own frame, and sends only to muster's origin; the frame
+   accepts messages only from the preview origin it was served for and from
+   its parent, and sends only to that origin. muster also refuses a token
+   whose preview origin is not the frame's (`403 wrong_origin`), so a token of
+   another preview cannot be used in this one.
+
+| from | message | meaning |
+|---|---|---|
+| frame | `muster-chat:ready` | the frame is listening |
+| element | `muster-chat:init` `{token, chat, context, tools}` | start (or resume `chat`) |
+| frame | `muster-chat:chat` `{chat}` | the conversation's handle, kept by the element for a reload of the frame |
+| frame | `muster-chat:state` `{state, message}` | `ready`, `not_set_up`, `closed`, `error` |
+| element | `muster-chat:context` `{context}`, `muster-chat:tools` `{tools}` | a new index or tool list |
+| element | `muster-chat:ask` `{text}` | `ask(text)` |
+| frame | `muster-chat:need-token` | the token expired: the element fetches another |
+| element | `muster-chat:token` `{token}` | the fresh token |
+| frame | `muster-chat:tool-call` `{id, name, input}` | the model called a tool |
+| element | `muster-chat:read-image` `{id, media_type, data}` | `readImage`: the image, base64 |
+| frame | `muster-chat:read-image-result` `{id, ok, fields, error}` | what the model read |
+| element | `muster-chat:tool-result` `{id, ok, content}` | the page's answer (at most 32 KiB) |
+
+4. Each question is one or more **turns** on muster: the frame posts the
+   question with the index and the tool list; muster runs ONE model call and
+   streams the answer; if the model asked for tools, the frame hands each call
+   to the element, which runs your `run`, and posts the results as the next
+   turn. A question may take at most 8 model calls.
+
+**The chat in the frame is muster's own chat**, the same client an agent's
+chat page runs: the streamed answer drawn by muster's markdown renderer, the
+tool rows, the "working…" row, following the newest message with a "New
+messages" button when you have scrolled up, and reconnecting after a dropped
+connection. Only its connection differs: it reaches muster through the
+preview chat's own routes (`/embed/preview-chat/api/*`) with the chat token,
+never with a muster sign-in, and it makes no other request to muster.
+
+**The model, and today's spend.** The chat's header has muster's model
+picker, limited to the server's `MUSTER_PREVIEW_CHAT_MODELS` (inexpensive
+models; any viewer may pick, and muster refuses any other model), and the
+preview's spend today against its daily cap.
+
+**What it costs, and who pays.** Every turn runs on one OpenRouter key muster
+minted for preview chats with the operator's management key, never on an
+owner's or the agents' key, with a USD limit on the key and a daily cap per
+preview ([configuration](configuration.md#chat-inside-a-preview)). A preview's
+viewers together get 30 questions-or-tool-rounds a minute, and one viewer
+(the owner, or one share link, whose anonymous holders muster cannot tell
+apart) 12.
+
+**Where it lives.** A conversation belongs to its preview and is stored under
+the preview owner's account, apart from every other chat of theirs: a chat
+token opens its own preview's conversations for its own viewer and nothing
+else. When the preview closes, its chats end: the frame says so, and nothing
+more is sent.
+
 ## The theme
 
 The tokens in the kit are the server's **theme**: one of muster's presets,
 optionally with the admin's own accent colour. An admin sets it on
-**Account → Theme**; muster's own pages and every plugin that links the kit
+**Account → Server appearance → Theme**; muster's own pages and every plugin that links the kit
 follow it.
 
 | preset | accent |

@@ -897,7 +897,10 @@ func (s *Server) requireGoTrueSession(w http.ResponseWriter, r *http.Request, ne
 	if at, ok := s.sessionAuthTime(sess.claims); ok {
 		ctx = stepup.WithAuthTime(ctx, at)
 	}
-	s.admit(w, r.WithContext(ctx), next, s.principalFor(ctx, sess.user.ID, authz.ViaSession))
+	// The sliding window's record is this GoTrue session's (stepup_slide.go).
+	s.withStepUpSlide(w, r.WithContext(ctx), stepUpGoTrueKey(sess.claims.SessionID), func(w http.ResponseWriter, r *http.Request) {
+		s.admit(w, r, next, s.principalFor(r.Context(), sess.user.ID, authz.ViaSession))
+	})
 }
 
 // sessionIssuedAtKey carries a GoTrue session's iat (unix seconds).

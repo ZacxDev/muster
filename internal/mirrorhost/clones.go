@@ -58,7 +58,12 @@ func (c *Client) listClones(ctx context.Context, b Backend, repo string) ([]mirr
 	if !repoAllowed(sc.Repos, repo) {
 		return nil, refuseSpawn(mirror.SpawnNoRepo, "repo %s is not on this host's allow-list", repo)
 	}
-	found := clonesOf(ctx, sc.git(), sc.Roots, repo)
+	found, err := clonesOf(ctx, sc.git(), sc.Roots, repo)
+	if err != nil {
+		// Never a partial list: muster reads this as "can't read the clones
+		// right now" (retryable), not as "no clone".
+		return nil, refuseSpawn(mirror.ClonesIncomplete, "this host could not finish listing its clones of repo %s in time", repo)
+	}
 	live := c.liveMainTrees(ctx, b)
 	out := make([]mirror.AgentClone, 0, len(found))
 	for _, p := range found {

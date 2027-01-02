@@ -21,12 +21,14 @@ import (
 	"github.com/ZacxDev/muster/internal/clientaddr"
 	"github.com/ZacxDev/muster/internal/connectors"
 	"github.com/ZacxDev/muster/internal/devices"
+	"github.com/ZacxDev/muster/internal/errlog"
 	"github.com/ZacxDev/muster/internal/fleet"
 	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/github"
 	"github.com/ZacxDev/muster/internal/githubapp"
 	"github.com/ZacxDev/muster/internal/jobs"
+	"github.com/ZacxDev/muster/internal/managed"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/notifypref"
@@ -34,15 +36,18 @@ import (
 	"github.com/ZacxDev/muster/internal/pins"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/provision"
+	"github.com/ZacxDev/muster/internal/push"
 	"github.com/ZacxDev/muster/internal/recents"
 	"github.com/ZacxDev/muster/internal/safedial"
 	"github.com/ZacxDev/muster/internal/sendqueue"
+	"github.com/ZacxDev/muster/internal/sessionshare"
 	"github.com/ZacxDev/muster/internal/sessionstate"
 	"github.com/ZacxDev/muster/internal/sessiontags"
 	"github.com/ZacxDev/muster/internal/sessionwake"
 	"github.com/ZacxDev/muster/internal/signinreq"
 	"github.com/ZacxDev/muster/internal/suggest"
 	"github.com/ZacxDev/muster/internal/uploads"
+	"github.com/ZacxDev/muster/internal/waitdone"
 )
 
 // Extensions are the server's optional dependencies. A Server built without
@@ -200,6 +205,10 @@ type Extensions struct {
 	// agentoutcome.DefaultThresholds.
 	AgentWatchdog agentoutcome.Thresholds
 
+	// AgentSleep is how long an agent is idle before it sleeps
+	// (MUSTER_AGENT_SLEEP_AFTER, agent_sleep.go); the zero value is off.
+	AgentSleep AgentSleepAfter
+
 	// PublicURL is MUSTER_PUBLIC_URL, the externally reachable origin. Its host
 	// is one of the origins requireSameOrigin and the WebSockets accept
 	// (wsAllowedOrigins), for proxy setups that rewrite Host. "" accepts only
@@ -246,10 +255,20 @@ type Extensions struct {
 	// App is the admins' alone.
 	GitHubAppTeams map[int64]bool
 
+	// PoolEgressLocked reports whether an agent's pod is egress-locked by its
+	// worker pool (agentprovision.Adapter.PoolEgressLocked): no DNS, no public
+	// 443. nil: no pool is locked. Read by the toolchain note's audience
+	// (mcpToolchainNote), which points at a public binary cache.
+	PoolEgressLocked func(agents.Agent) bool
+
 	// Push is muster's own Web Push (internal/push; push_routes.go). nil: no
 	// VAPID keys are configured — no Enable button is drawn, the key route
 	// answers 503, and nothing is ever sent.
 	Push PushService
+	// PushLog records every push sendPush hands to Push (push_log.go;
+	// internal/push ledger.go, migration 0255). nil: nothing is recorded,
+	// and no push URL carries the tap marker.
+	PushLog push.LogStore
 
 	// Transcriber turns a recording into text for the message box's microphone
 	// (transcribe.go; internal/stt). nil: no speech-to-text service is
@@ -269,6 +288,10 @@ type Extensions struct {
 	// database): no page tool is offered, the Pages screen answers the typed
 	// feature_disabled 404, and every share link answers 404.
 	Pages pages.Store
+	// SessionShares is a mirrored session's share links (internal/sessionshare,
+	// migration 0211; session_share.go). nil (no database): the Share control
+	// is not drawn and every link answers 404. Served only beside Mirror.
+	SessionShares sessionshare.Store
 	// PagesUploadBytes is MUSTER_PAGES_UPLOAD_BYTES: the bytes one page's
 	// files may hold in all; 0 is pages.DefaultUploadBytesPerPage.
 	PagesUploadBytes int64
@@ -337,6 +360,11 @@ type Extensions struct {
 	// with no chief. nil (no database): no visit is recorded and Recent is empty.
 	Recents recents.Store
 
+	// WaitDone is each user's waiting windows marked Done on the Asks page
+	// (internal/waitdone, migration 0243), kept across a restart until the
+	// window waits again. nil (no database): a waiting card draws no Done.
+	WaitDone waitdone.Store
+
 	// SendQueue is the server-side send queue (internal/sendqueue, migration
 	// 0019). nil (no database): no composer draws Queue, the queue routes answer
 	// 404, and RunSendQueue does nothing.
@@ -374,12 +402,27 @@ type Extensions struct {
 	// read. nil: no set is ever generated and the routes answer 404. Its Off
 	// (MUSTER_SUGGEST=off) keeps the routes and generates nothing.
 	Suggest *suggest.Engine
+	// AskHeadlines is AN ASK'S HEADLINE SUMMARY (suggest.Headliner;
+	// ask_headline.go): the one-line summary muster makes of a question whose
+	// asker gave no headline, on the owner's OpenRouter key and only for an
+	// owner who turned suggested replies on. nil: none is ever made, and an
+	// ask with no headline shows its question's first sentence. Its Off
+	// (MUSTER_ASK_HEADLINES=off) is the kill switch.
+	AskHeadlines *suggest.Headliner
 
 	// ChiefPrefs is each user's chief on/off toggle (internal/chiefpref,
 	// migration 0060; chief_toggle.go). nil (no database): no user has a
 	// stored choice, so the chief is on exactly when the user has a chief
 	// agent (chiefOn), and the Account page cannot change it.
 	ChiefPrefs chiefpref.Store
+
+	// ChiefHost is THE CHIEF ON A HOST (MUSTER_CHIEF_RUNTIME=host;
+	// chief_host.go, migration 0207): the machine each user chose for their
+	// chief and the record of the spawn that started it there. nil (the
+	// default): the host chief is offered nowhere — no Runs on picker, no
+	// designation, and no chief tool on any mirror door. 🔴 THIS FIELD IS
+	// THE OPT-IN (hostChiefOn reads it alone).
+	ChiefHost chiefpref.HostStore
 
 	// NotifyPrefs is each user's notification preferences (internal/notifypref,
 	// migration 0094; notify_prefs.go): today "Show tmux session in
@@ -400,6 +443,14 @@ type Extensions struct {
 	ChiefNudge  *ChiefNudges
 	ChiefNudges chiefnudge.Store
 
+	// ChiefPrimaryRolloverTokens is the automatic primary rollover's threshold
+	// (MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS, chief_primary_rollover.go;
+	// docs/chief.md#automatic-primary-rollover): a chief whose primary chat's
+	// latest context fill is above it is given a fresh primary when idle. 0
+	// (the zero value; the server's default is
+	// DefaultChiefPrimaryRolloverTokens): the sweep does not run.
+	ChiefPrimaryRolloverTokens int64
+
 	// Episodes is session state's store (internal/sessionstate, migration
 	// 0073; session_state.go): one row per stop of one of an owner's
 	// sessions. nil (no database): no state pass runs. It does NOT depend on
@@ -412,10 +463,27 @@ type Extensions struct {
 	// False, the default, is exactly the build before it: no card slot, the
 	// routes answer 404, fleet_list's rows are as they were.
 	FleetDigest bool
+	// FleetCairn offers the chief session_arc and session_cairn_search
+	// (session_cairn_search.go) and adds a session's arc to
+	// session_context (MUSTER_FLEET_CAIRN=1; session_arc.go). The read runs on
+	// the session's own host (its muster-mirror's Cairn client): the server
+	// holds no Cairn credential. False, the default, is the build before it:
+	// the tool is not listed and session_context adds nothing. On, fleet_list,
+	// sessions_overview and the fleet report also carry an arc line per
+	// session from each host's PUSHED, cached copy (fleet_arc.go), never read
+	// live.
+	FleetCairn bool
 	// Fleet is the digest's marks (internal/fleet, migration 0147). nil (no
 	// database): the digest keeps no "since you last looked" baseline and no
 	// Fleet chat.
 	Fleet fleet.Store
+	// Managed is managed sessions (MUSTER_MANAGED_SESSIONS=1;
+	// managed_sessions.go): their store, and ManagedZone the zone a day is
+	// counted in for an owner whose browser named none. nil (the default, or no
+	// database): no route answers, nothing is swept, and every session behaves as
+	// it did before.
+	Managed     managed.Store
+	ManagedZone string
 	// MorningReport is the morning report (MUSTER_MORNING_REPORT=1;
 	// morning_report.go): its store and the server's report time. nil (the
 	// default, or no database): no job runs and /morning answers 404.
@@ -429,28 +497,12 @@ type Extensions struct {
 	// MUSTER_PR_MAIL_SENDERS): without that a session has no pull requests, and
 	// the digest's Waiting on CI and Done groups stay empty whatever the App.
 	FleetPRStates PRStateReader
-	// FleetPropose turns on fleet proposals (MUSTER_FLEET_ORCHESTRATION=
-	// propose; fleet_actions.go): the chief's fleet write tools
-	// (session_instruct, session_answer, session_wrap, work_reassign, fleet_actions_list),
-	// the digest's proposal cards and their routes, the deterministic handoff
-	// proposals of the session-state pass, and the batched push. False, the
-	// default, is the build before it: no tool listed, no card, no
-	// fleet_actions write. It needs FleetDigest (refused at boot without).
-	FleetPropose bool
-	// FleetActions is the fleet's action log (internal/fleet, migration
-	// 0158). nil (no database): fleet proposals are off whatever FleetPropose.
-	FleetActions fleet.Actions
 	// SessionWakes is the lines owed to mirrored sessions for their owner's
 	// decisions (internal/sessionwake, migration 0177; session_wake.go). nil
 	// (no database): a mirrored session's answers stay pull-only, as before,
 	// and drafts and pages notify nothing back. Wakes also need SendQueue
 	// and Mirror.
 	SessionWakes sessionwake.Store
-	// FleetChecks is the GitHub App's CI read of one commit (fleet_answers.go
-	// fleetCIRead: ci_result), read only for an
-	// owner the App admits (githubAppForOwner), behind a two-minute cache.
-	// nil — no GitHub App — reads every commit's CI as unknown.
-	FleetChecks CIReader
 
 	// Routes is session routing's store (internal/plugins/routes.go, migration
 	// 0021) and Routing its configuration. Routing nil — MUSTER_SESSION_ROUTING
@@ -494,6 +546,21 @@ type Extensions struct {
 	// nothing and the page answers 404.
 	AskAttempts askattempt.Store
 
+	// ErrorLog is where the chokepoints hand an error in (internal/errlog,
+	// migration 0258; errors.go): its queue, written by its own goroutine.
+	// nil hands them to errlog.Default (none: recorded nowhere). ErrorStore
+	// is the same log read back — the Errors page, GET /api/errors, the
+	// retention sweep; nil (no database) and the page says so.
+	ErrorLog   *errlog.Recorder
+	ErrorStore errlog.Store
+	// ErrorReporter is this server's opt-in reporter (MUSTER_ERROR_REPORT_URL;
+	// error_reports.go): nil — the default — sends nothing, and `muster
+	// doctor` says reporting is off. ErrorIntake is this server acting as an
+	// intake for other installs' reports (POST /api/error-reports): with a
+	// database, always; nil answers 404.
+	ErrorReporter *errlog.Reporter
+	ErrorIntake   errlog.IntakeStore
+
 	// FleetReport is the fleet-report request's configuration
 	// (MUSTER_FLEET_REPORT_SENDERS, MUSTER_FLEET_REPORT_PATHS;
 	// fleet_report.go). nil — the senders unset — is OFF: such a mail is handed
@@ -510,7 +577,7 @@ type Extensions struct {
 
 	// Attention is the attention queue's explicit asks (internal/attention,
 	// migration 0025). nil (no database): the attention tools are not offered,
-	// /attention answers 404, and no link is drawn.
+	// /asks answers 404, and no link is drawn.
 	Attention attention.Store
 	// AskLog is the ask log (internal/asklog, migration 0089; MUSTER_ASK_LOG):
 	// every question an agent puts to its owner, with its answer, recorded
@@ -750,6 +817,16 @@ type GitHubApp interface {
 func (s *Server) UseExtensions(ext Extensions) {
 	s.extDefects = ext.defects()
 	ext.Notes = withSessionLiveness(ext.Notes, ext.SessionLiveness)
+	// The chief's own pool of open asks (attention.New.ChiefAskers): the store
+	// asks, for every ask it files, which of the owner's agents are chiefs
+	// (chiefAskerIDs, the one rule of whose asks are a chief's). Given to the
+	// store itself, never a wrapper: a wrapper would hide the store's optional
+	// interfaces (FollowedAsks, the team page card doors) from their callers.
+	if st, ok := ext.Attention.(interface {
+		UseChiefAskers(func(context.Context) []int64)
+	}); ok {
+		st.UseChiefAskers(s.chiefAskerIDs)
+	}
 	// The ask log (ask_log.go): its capture of attention asks is the store,
 	// wrapped, so every path that creates or settles one is seen.
 	s.askLog = nil
@@ -767,11 +844,23 @@ func (s *Server) UseExtensions(ext Extensions) {
 		s.wireAsks(ext.Mirror)
 	}
 	s.pluginDeliverer = nil
-	if ext.Plugins != nil && ext.PluginGateway != nil && ext.Gateway != nil && ext.Agents != nil {
+	viaGateway := ext.PluginGateway != nil && ext.Gateway != nil
+	if ext.Plugins != nil && ext.Agents != nil && (viaGateway || ext.ChiefHost != nil) {
 		// 🔴 Turn IS chatTurn: the delivered message runs as an ordinary chat turn
 		// WITH the chief's tools, never as a toolless send (plugins.TurnFunc).
-		d, err := plugins.NewDeliverer(plugins.DelivererConfig{Store: ext.Plugins, Agents: ext.Agents,
-			Gateway: ext.PluginGateway, Turn: s.chatTurn, Logger: s.logger, Routing: messageRoutingOn(ext),
+		var gw plugins.Gateway = noPluginGateway{}
+		if viaGateway {
+			gw = ext.PluginGateway
+		}
+		// The chief on a host (MUSTER_CHIEF_RUNTIME=host, chief_host_turns.go):
+		// its turn is a paste into its window. Nil without the opt-in, so a
+		// host chief's row is never delivered to, as before.
+		var hostTurn func(context.Context, agents.Agent, string) error
+		if ext.ChiefHost != nil {
+			hostTurn = s.hostChiefTurn
+		}
+		d, err := plugins.NewDeliverer(plugins.DelivererConfig{Store: ext.Plugins, Agents: ext.Agents, HostTurn: hostTurn, HostTurnLimit: mirror.MaxPaste,
+			Gateway: gw, Turn: s.chatTurn, Logger: s.logger, Routing: messageRoutingOn(ext),
 			// The session hint (sessions_overview.go): which live sessions may
 			// already be on the message, computed here and appended to the turn.
 			Hints: s.pluginHints(ext),

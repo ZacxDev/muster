@@ -2,6 +2,7 @@ import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { Page, request as pwRequest } from '@playwright/test';
 import { test, expect } from '../lib/fixtures';
+import { createFakeRuntime } from '../lib/fakeruntime';
 import { signIn } from '../lib/signin';
 import { hookToken, outcomesCatalogPort, outcomesPort, outcomesRuntimePort, versionTerm } from '../lib/env';
 import { serverBinary, startServer, Running } from '../lib/server';
@@ -44,7 +45,7 @@ const sse = (type: string, data: Record<string, unknown>) => `event: ${type}\nda
 
 test.beforeAll(async () => {
   test.setTimeout(180_000);
-  runtime = http.createServer((req, res) => {
+  runtime = createFakeRuntime((req, res) => {
     let body = '';
     req.on('data', (d) => (body += d));
     req.on('end', () => {

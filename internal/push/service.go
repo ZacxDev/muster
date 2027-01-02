@@ -20,9 +20,9 @@ import (
 // nothing; any other type shows Title/Body and opens Data["url"] on a tap.
 //
 // Ask is the NATIVE device's extra for an attention ask (its id, the asker's
-// options and the suggested replies), carried in payload v2 only: the browser
-// worker has no chips to draw (and keeps `actions: []`), so it is never in the
-// browser's JSON.
+// options and the suggested replies), carried in payload v2 only, so it is
+// never in the browser's JSON: a browser's buttons are WebActions (kinds.go),
+// at most two option buttons for an ask answerable in place, else Open.
 type Payload struct {
 	Type  string            `json:"type"`
 	ID    string            `json:"id,omitempty"`
@@ -38,10 +38,20 @@ type Payload struct {
 	// AskActions: the server routes the signed ask actions, so payload v2
 	// offers them (PayloadV2.Actions). Payload v2 only.
 	AskActions bool `json:"-"`
+	// AskOptionsOnly: of the ask's signed actions, payload v2 offers ONLY an
+	// ask_answer per option — no suggestion, no inline Answer, no Dismiss
+	// (askOptionActions). An officer's task's dispatch card (internal/api
+	// officer_card.go) is answered with its two buttons and nothing
+	// else. Read only with AskActions. Payload v2 only.
+	AskOptionsOnly bool `json:"-"`
 	// Actions are signed actions that are not an ask's (a connector request's
 	// Approve and Deny, ConnectorActions): payload v2 carries them as they
 	// are. Payload v2 only; never set together with Ask.
 	Actions []V2Action `json:"-"`
+	// Draft: the ask is a phone decision card on an officer's draft that a
+	// draft_media phone shows in full (V2Draft). Payload v2 only, and only
+	// with Ask.
+	Draft *V2Draft `json:"-"`
 	// Icon is the notification's icon URL: the instance logo's 192 px icon
 	// when one is set, muster's own otherwise (internal/api sendPush stamps
 	// it; docs/branding.md). The service worker draws it, falling back to
@@ -50,15 +60,37 @@ type Payload struct {
 	Icon string `json:"icon,omitempty"`
 	// Silent: show this notification WITHOUT sound or vibration — a re-show
 	// of one the device already alerted for (a session-state stop back from a
-	// blip, internal/api session_push.go), or a replacement in place (the
-	// fleet's "N proposals waiting" with a new count). The service worker
-	// passes it as the Notifications API's `silent` (with `renotify: false`).
+	// blip, internal/api session_push.go), or a replacement in place. The
+	// service worker passes it as the Notifications API's `silent` (with
+	// `renotify: false`).
 	// 🔴 SENT ONLY TO DEVICES THAT HONOUR IT (silentCapable): Safari ignores
 	// `silent` and is skipped — a missing update, never a buzz. A native
 	// device gets it only when Update is set too: payload v2's `update` is
 	// what the Android app reads (setOnlyAlertOnce, and setSilent when
 	// nothing is showing under the tag) — Silent alone is no field it knows.
 	Silent bool `json:"silent,omitempty"`
+	// Kind, Badge and WebActions are what the notification looks like and
+	// which buttons it carries in a browser: its kind, its kind's badge and
+	// buttons from the one table (kinds.go Kinds, through WebPresentation).
+	// BROWSER ONLY: payload v2 carries its own `actions` (Actions, the signed
+	// ones), and the Android app draws its own icons.
+	Kind       Kind        `json:"kind,omitempty"`
+	Badge      string      `json:"badge,omitempty"`
+	WebActions []WebAction `json:"actions,omitempty"`
+}
+
+// browserBody is p as a browser's service worker receives it. A body that
+// would not fit one record (NativeMaxPlaintext: the browser push is padded to
+// the same record) drops its answer buttons for Open, which never costs the
+// notification itself — the same order as nativeBody's: the text outlives
+// every button.
+func browserBody(p Payload) ([]byte, error) {
+	b, err := json.Marshal(p)
+	if err != nil || len(b) <= NativeMaxPlaintext || len(p.WebActions) == 0 {
+		return b, err
+	}
+	p.WebActions = openOnly()
+	return json.Marshal(p)
 }
 
 // PayloadV2 is what a NATIVE device (KindAndroid) receives in place of
@@ -85,8 +117,9 @@ type Payload struct {
 // server cannot make the app POST anywhere else. They follow the chips: a chip
 // the fit drops takes its action with it.
 //
-// ⚠ NO `conv` OR `state` YET. The state delta feeds the widgets (Phase 4), and
-// sending a field no code reads would be a promise nothing keeps.
+// ⚠ NO `conv` OR `state`. `conv` has no reader yet. The phone's summary is
+// never in a push: a silent `status` push (StatusPayload) says it changed, and
+// the app reads it (GET /api/device/state).
 type PayloadV2 struct {
 	V     int    `json:"v"`
 	Type  string `json:"type"`
@@ -102,6 +135,24 @@ type PayloadV2 struct {
 	// Actions are the ask's signed actions (see above), or a connector
 	// request's Approve and Deny (ConnectorActions); none otherwise.
 	Actions []V2Action `json:"actions,omitempty"`
+	// Draft (an ask only): the card is an officer's draft for a phone that
+	// advertised CapDraftMedia — fetch it whole, check it against these
+	// hashes, draw it, and sign them with the answer (V2Draft). An app that
+	// does not know the field ignores it; no such card is filed for one.
+	Draft *V2Draft `json:"draft,omitempty"`
+}
+
+// V2Draft is what a draft_media phone checks before it offers an officer
+// draft's Approve: the sha256 of the draft's text and of each medium, in the
+// draft's order — the hashes the card binds (attention.PhoneDecision). The
+// text and the image are NOT in the push (they would not fit one record):
+// the app reads them from GET /api/device/decisions/{ask id} and
+// …/media/{sha256}, and draws them only when every hash matches the bytes it
+// got. Its Approve then signs these hashes (the answer's `shown`), so the
+// signature covers exactly what the phone drew.
+type V2Draft struct {
+	BodySHA256 string   `json:"body_sha256"`
+	Media      []string `json:"media"`
 }
 
 // The action wire ids payload v2 may name: the app's table, exact strings
@@ -162,6 +213,31 @@ func askActions(a *V2Ask) []V2Action {
 	}
 	return append(out, V2Action{ID: ActionAskAnswer, Label: "Answer", Target: t, Input: true},
 		V2Action{ID: ActionAskDismiss, Label: "Dismiss", Target: t})
+}
+
+// askOptionActions is a's buttons when only its options answer it
+// (Payload.AskOptionsOnly): an ask_answer per option, by its index, and
+// nothing else.
+func askOptionActions(a *V2Ask) []V2Action {
+	t := strconv.FormatInt(a.ID, 10)
+	var out []V2Action
+	for i := range a.Options {
+		i := i
+		out = append(out, V2Action{ID: ActionAskAnswer, Target: t, Option: &i})
+	}
+	return out
+}
+
+// actionsFor is ask a's buttons as p offers them: none without AskActions,
+// its options alone with AskOptionsOnly, else every one (askActions).
+func (p Payload) actionsFor(a *V2Ask) []V2Action {
+	switch {
+	case !p.AskActions:
+		return nil
+	case p.AskOptionsOnly:
+		return askOptionActions(a)
+	}
+	return askActions(a)
 }
 
 // V2Ask is an attention ask's chips in payload v2. Each option and suggestion
@@ -246,7 +322,7 @@ func nativeBody(p Payload) ([]byte, error) {
 		}
 		v.Ask = &a
 		if v.Actions != nil {
-			v.Actions = askActions(v.Ask)
+			v.Actions = p.actionsFor(v.Ask)
 		}
 		if b, err = json.Marshal(v); err != nil {
 			return nil, err
@@ -268,8 +344,9 @@ func (p Payload) V2() PayloadV2 {
 	v.Title, v.Body, v.URL, v.Update = CutClusters(p.Title, MaxNativeTitle), CutClusters(p.Body, MaxNativeBody), p.Data["url"], p.Update
 	if p.Ask != nil {
 		v.Ask = &V2Ask{ID: p.Ask.ID, Options: chips(p.Ask.Options), Suggestions: chips(p.Ask.Suggestions)}
-		if p.AskActions {
-			v.Actions = askActions(v.Ask)
+		v.Actions = p.actionsFor(v.Ask)
+		if p.Draft != nil {
+			v.Draft = &V2Draft{BodySHA256: p.Draft.BodySHA256, Media: append([]string{}, p.Draft.Media...)}
 		}
 	} else if len(p.Actions) > 0 {
 		v.Actions = append([]V2Action(nil), p.Actions...)
@@ -433,7 +510,7 @@ func (s *Service) SendTo(ctx context.Context, owner int64, p Payload) Report {
 	if len(devs) == 0 {
 		return rep
 	}
-	body, err := json.Marshal(p)
+	body, err := browserBody(p)
 	if err != nil {
 		s.logger.Printf("push: marshal payload tag=%s: %v", p.Tag, err)
 		return rep
@@ -482,6 +559,44 @@ func (s *Service) SendTo(ctx context.Context, owner int64, p Payload) Report {
 	s.logger.Printf("push: delivered tag=%s owner=%d to %d/%d device(s) (expired %d, failed %d)",
 		p.Tag, owner, rep.Delivered, rep.Devices, rep.Expired, rep.Failed)
 	return rep
+}
+
+// StatusPayload is the silent signal, whole: its version and its type. It says
+// that something in the phone's summary changed and nothing of what; the app
+// reads GET /api/device/state for that.
+const StatusPayload = `{"v":2,"type":"status"}`
+
+// ResultSkipped is SendStatus's answer for a device the signal is never sent
+// to: a browser, or a phone whose app did not advertise CapStatus.
+const ResultSkipped = "skipped"
+
+// SendStatus sends the silent signal to ONE paired phone and names the result.
+//
+// 🔴 ONLY TO A PHONE THAT ASKED FOR IT (CapStatus), judged here and not only by
+// the caller: an app that does not know the type may draw something for it, and
+// a browser must show a notification for every push it gets. d comes from
+// ForOwner, which lists a phone only while it is paired.
+//
+// It is not a notification: no preference mutes it, it spends no owner's cap
+// (internal/api pushAllowed is never asked) and it leaves no row in the
+// notification log. When and how often is the caller's (internal/api
+// phone_signal.go).
+func (s *Service) SendStatus(ctx context.Context, d Device) string {
+	if d.Kind != KindAndroid || !d.Caps.Has(CapStatus) {
+		return ResultSkipped
+	}
+	var result string
+	if !s.allowedNow(d) {
+		result = s.dropDisallowed(ctx, d)
+	} else {
+		send := s.pusher.Send
+		if p, ok := s.pusher.(StatusPusher); ok {
+			send = p.SendStatus
+		}
+		result = s.settle(ctx, d, send(ctx, d.Sub, []byte(StatusPayload)))
+	}
+	metrics.PushDelivery.WithLabelValues(result).Inc()
+	return result
 }
 
 // withoutSilentPenalty drops Safari (web.push.apple.com) BROWSER devices from

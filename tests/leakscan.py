@@ -53,6 +53,8 @@ import os
 import re
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -207,6 +209,18 @@ DENIED_COUNT = 18
 DENIED_MIN_LEN = 4
 DENIED_MAX_LEN = 32
 
+#: The longest COMPOUND entry, in characters: the longest a DNS name can be.
+#: 🔴 IT BOUNDS THE WALK, NOT ONLY THE LIST. Every candidate the walk builds is
+#: capped at the longest entry that can exist (a camelCase run at
+#: DENIED_MAX_LEN, a run of segments at this), because a longer candidate can
+#: match nothing and an UNcapped walk is quadratic in a token's words: one
+#: vendored minified file carries a 9,655-character mixed-case token of 3,298
+#: camelCase words, whose uncapped walk built 5.4 million candidate strings,
+#: held them all at once, and took the scan to a 17 GiB peak — larger than a
+#: hosted runner's memory. `name_problem` refuses a longer compound, so the cap
+#: drops no entry the rehash script can write.
+DENIED_MAX_COMPOUND_LEN = 253
+
 #: Public names cut out before the walk (see the header above): the
 #: repository owner's handle, which the module path and the image namespace
 #: spell in every import.
@@ -253,6 +267,9 @@ def name_problem(name: str) -> str | None:
     if "-" not in name and not DENIED_MIN_LEN <= len(name) <= DENIED_MAX_LEN:
         return (f"a one-word entry must be {DENIED_MIN_LEN} to {DENIED_MAX_LEN} "
                 f"characters, or the substring walk can never reach it")
+    if len(name) > DENIED_MAX_COMPOUND_LEN:
+        return (f"a compound entry must be at most {DENIED_MAX_COMPOUND_LEN} "
+                f"characters, or the segment walk can never reach it")
     return None
 
 
@@ -354,7 +371,21 @@ class Denylist:
         if hits is not None:
             return hits
         hits = []
-        candidates: list[str] = []
+        # 🔴 HASHED AS THEY ARE MADE, NEVER COLLECTED FIRST: a list of every
+        # candidate of one long token is what held 17 GiB (DENIED_MAX_COMPOUND_LEN).
+        for c in self._candidates(token):
+            if c not in hits and self.digest(c) in self._digests:
+                hits.append(c)
+        self._cache[token] = hits
+        return hits
+
+    @staticmethod
+    def _candidates(token: str):
+        """Every string the walk HMACs for `token`, one at a time.
+
+        Each run is capped at the longest entry it could match (see
+        DENIED_MAX_COMPOUND_LEN), so the walk is linear in a token's length
+        rather than quadratic in its words."""
         norm = normalise_name(token)
         parts = norm.split("-")
         # The public words are cut out BEFORE the camelCase split, or a public
@@ -370,26 +401,31 @@ class Denylist:
         words = [w for seg in segs for w in seg]
         # One-word entries written in camelCase: every run of two or more WHOLE
         # camelCase words, joined. A run starts and ends on a boundary, so it is
-        # matched whole, never as a substring.
+        # matched whole, never as a substring. A one-word entry is at most
+        # DENIED_MAX_LEN characters, so a longer run cannot be one.
         for seg in segs:
             for i in range(len(seg)):
-                for j in range(i + 2, len(seg) + 1):
-                    candidates.append("".join(seg[i:j]))
-        # Compound entries: every contiguous run of two or more whole segments.
+                run = seg[i]
+                for j in range(i + 1, len(seg)):
+                    run += seg[j]
+                    if len(run) > DENIED_MAX_LEN:
+                        break
+                    yield run
+        # Compound entries: every contiguous run of two or more whole segments,
+        # up to the longest compound entry there can be.
         for i in range(len(parts)):
-            for j in range(i + 2, len(parts) + 1):
-                candidates.append("-".join(parts[i:j]))
+            run = parts[i]
+            for j in range(i + 1, len(parts)):
+                run += "-" + parts[j]
+                if len(run) > DENIED_MAX_COMPOUND_LEN:
+                    break
+                yield run
         # One-word entries: every substring of every WORD of every segment.
         for piece in words:
             n = len(piece)
             for size in range(DENIED_MIN_LEN, min(n, DENIED_MAX_LEN) + 1):
                 for start in range(n - size + 1):
-                    candidates.append(piece[start:start + size])
-        for c in candidates:
-            if c not in hits and self.digest(c) in self._digests:
-                hits.append(c)
-        self._cache[token] = hits
-        return hits
+                    yield piece[start:start + size]
 
     def match(self, line: str) -> list[str]:
         out: list[str] = []
@@ -518,8 +554,11 @@ RULES: list[tuple[str, str, str]] = [
         # An image reference whose registry is not a public one. The tell is a
         # host-looking first segment carrying a dot or a port, followed by a
         # path and a tag.
-        r"\b(?!(?:ghcr\.io|docker\.io|quay\.io|registry\.k8s\.io|gcr\.io|"
-        r"public\.ecr\.aws|mcr\.microsoft\.com)\b)"
+        # The lookbehind makes the match start at the WHOLE host: without it
+        # a public host's tail matched on its own (`ecr.aws/...` inside
+        # `public.ecr.aws/...`), so every allowed multi-label host was refused.
+        r"(?<![A-Za-z0-9.-])(?!(?:ghcr\.io|docker\.io|quay\.io|registry\.k8s\.io|gcr\.io|"
+        r"mirror\.gcr\.io|public\.ecr\.aws|mcr\.microsoft\.com)\b)"
         r"[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(?::\d+)?/[a-z0-9._/-]+:[A-Za-z0-9._-]+",
         "a container image on a registry that is not a public one — it names "
         "private infrastructure and the image will not pull for anyone else",
@@ -668,6 +707,19 @@ def is_binary(data: bytes) -> bool:
 #: from a partly-read one, which is the ambiguity this accounting exists to
 #: remove.
 SKIP_FILES = {"tests/leakscan.py"}
+
+#: VENDORED THIRD-PARTY BYTES, EXEMPT BY CONTENT, NOT BY NAME. A minified
+#: library is one line of somebody else's identifiers, and two rules read some
+#: of them as names: pdf.js's worker reads a property called "local" off a
+#: one-letter object, and divides a `.length` by 2 just before a `:` — which
+#: private-hostname and registry-ref take for a lab host and a private image. Its bytes cannot be edited — they are the
+#: upstream release's, pinned by web/pdfjs_vendor_test.go — so the file is
+#: skipped, but ONLY at the sha256 written here: a copy that differs by one byte
+#: is scanned like every other file, so nothing can be added to it unread.
+VENDORED_FILES = {
+    "web/static/vendor/pdfjs/pdf.worker.min.mjs":
+        "b4c8353ded0d88d2e2009574a29eb4e0c3ff7e942ecdf51ef5f71566a9667f31",
+}
 
 
 # --------------------------------------------------------------------------
@@ -983,6 +1035,10 @@ def partition_tracked_files() -> tuple[list[Path], list[Skipped]]:
         if not p.is_file():
             skipped.append(Skipped(rel, "not a regular file (submodule, symlink or removed)"))
             continue
+        if rel in VENDORED_FILES and hashlib.sha256(p.read_bytes()).hexdigest() == VENDORED_FILES[rel]:
+            skipped.append(Skipped(rel, "vendored third-party bytes at their pinned sha256 "
+                                        "(VENDORED_FILES); any other copy is scanned"))
+            continue
         try:
             with p.open("rb") as fh:
                 head = fh.read(BINARY_SNIFF_BYTES)
@@ -1104,6 +1160,15 @@ ALLOWED_CONTROLS = [
      "refusing it would red every deployment example"),
     ("image: postgres:16-alpine",
      "an official Docker Hub image with no registry host at all"),
+    ("        image: public.ecr.aws/docker/library/postgres:16-alpine",
+     "a PUBLIC registry on the allow-list whose host has three labels: its tail "
+     "`ecr.aws/...` must not be read as a host of its own"),
+    ("        image: mirror.gcr.io/library/postgres:16-alpine",
+     "Google's PUBLIC mirror of Docker Hub, named exactly: any other "
+     "`*.gcr.io` host is still refused"),
+    ("image: mcr.microsoft.com/dotnet/runtime:8.0",
+     "a PUBLIC registry on the allow-list whose tail `microsoft.com/...` is "
+     "itself host-shaped"),
     ("resp = client.get('http://127.0.0.1:55432/healthz')",
      "loopback: not private topology, and it is what the compose file serves"),
     ("TEST_DSN := postgres://muster:muster@127.0.0.1:55432/muster_test?sslmode=disable",
@@ -1275,6 +1340,73 @@ def self_test(env=None) -> int:
     return 0 if ok else 2
 
 
+#: How often a file still being scanned is named, and how long one may take
+#: before its time is printed when it finishes.
+HEARTBEAT_SECONDS = 30.0
+SLOW_FILE_SECONDS = 10.0
+#: A progress line every this many files.
+PROGRESS_EVERY = 500
+
+
+class Progress:
+    """Flushed progress for the scan, so a run that stops names WHERE.
+
+    🔴 A SCAN THAT PRINTS NOTHING UNTIL IT FINISHES CANNOT SAY WHERE IT HUNG.
+    The leak gate once went silent for 45 minutes until its runner was lost,
+    with no log to read: the cause (one file whose walk outgrew the runner's
+    memory) was only found by timing every file by hand. So the scan prints a
+    line every PROGRESS_EVERY files, names any file that took SLOW_FILE_SECONDS
+    or more, and a background heartbeat names the file still being read every
+    HEARTBEAT_SECONDS. Every line is flushed: buffered output is exactly what a
+    killed process never writes.
+    """
+
+    def __init__(self, total: int):
+        self.total = total
+        self.count = 0
+        self.current: str | None = None
+        self.started = 0.0
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._beat, daemon=True)
+        self._t0 = time.monotonic()
+
+    def __enter__(self) -> "Progress":
+        print(f"== SCANNING: {self.total} file(s) ==", flush=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self._stop.set()
+        self._thread.join()
+        print(f"  scanned {self.count} of {self.total} file(s) in "
+              f"{time.monotonic() - self._t0:.1f}s", flush=True)
+
+    def start(self, rel: str) -> None:
+        with self._lock:
+            self.current, self.started = rel, time.monotonic()
+
+    def done(self) -> None:
+        with self._lock:
+            took = time.monotonic() - self.started
+            rel, self.current = self.current, None
+            self.count += 1
+            count = self.count
+        if took >= SLOW_FILE_SECONDS:
+            print(f"  SLOW  {rel}: {took:.1f}s", flush=True)
+        if count % PROGRESS_EVERY == 0:
+            print(f"  ... {count}/{self.total} file(s), "
+                  f"{time.monotonic() - self._t0:.0f}s", flush=True)
+
+    def _beat(self) -> None:
+        while not self._stop.wait(HEARTBEAT_SECONDS):
+            with self._lock:
+                rel, started, count = self.current, self.started, self.count
+            if rel is not None:
+                print(f"  STILL SCANNING  {rel} ({time.monotonic() - started:.0f}s "
+                      f"on this file; {count}/{self.total} done)", flush=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     """🔴 `argv` IS A PARAMETER SO THIS IS DRIVABLE FROM A TEST.
 
@@ -1301,6 +1433,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     print()
 
+    print("== ENUMERATING: git ls-files ==", flush=True)
     files, skipped = partition_tracked_files()
     if not files:
         print("leakscan: COULD NOT RUN — enumerated 0 files. A zero here is a "
@@ -1314,14 +1447,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  SKIPPED  {s}")
 
     findings: list[Finding] = []
-    for f in files:
-        try:
-            findings.extend(
-                scan_text(f.read_text(encoding="utf-8", errors="replace"),
-                          str(f.relative_to(ROOT))))
-        except OSError as e:
-            print(f"leakscan: COULD NOT READ {f}: {e}", file=sys.stderr)
-            return 2
+    with Progress(len(files)) as progress:
+        for f in files:
+            rel = str(f.relative_to(ROOT))
+            progress.start(rel)
+            try:
+                findings.extend(
+                    scan_text(f.read_text(encoding="utf-8", errors="replace"), rel))
+            except OSError as e:
+                print(f"leakscan: COULD NOT READ {f}: {e}", file=sys.stderr)
+                return 2
+            progress.done()
 
     print(f"== UNDER TEST: {len(files)} file(s) scanned, {len(skipped)} skipped ==")
     scanned = {str(f.relative_to(ROOT)) for f in files}

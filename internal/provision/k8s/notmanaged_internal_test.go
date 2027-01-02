@@ -493,7 +493,7 @@ func TestTheWriteHelperLedgerIsComplete(t *testing.T) {
 			"Destroy":    2,
 			"List":       2,
 			"Get":        1,
-			"podFor":     1,
+			"pickPod":    1,
 			"StreamLogs": 1,
 			// The least-privilege RBAC layout (rolebinding.go). Every one is a
 			// read, a list, or a RoleBinding request whose ownership refusal is

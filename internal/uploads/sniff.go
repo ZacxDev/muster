@@ -68,6 +68,19 @@ func InlineImage(contentType string) bool {
 	return inlineTypes[contentType] && strings.HasPrefix(contentType, "image/")
 }
 
+// MediaType is contentType without its parameters, lower-cased: a task
+// attachment's stored type ("image/PNG; name=x") as InlineImage and PDF read it.
+func MediaType(contentType string) string {
+	t, _, _ := strings.Cut(contentType, ";")
+	return strings.ToLower(strings.TrimSpace(t))
+}
+
+// PDF reports whether contentType is a PDF. A page draws one as an item of the
+// shell's viewer, rendered ON THE DEVICE by pdf.js from bytes it fetches as
+// data (internal/ui pdf_viewer.go); the route still serves it as an
+// attachment, and nothing on the server parses it.
+func PDF(contentType string) bool { return MediaType(contentType) == "application/pdf" }
+
 // sandboxCSP is the Content-Security-Policy on EVERY served file. `sandbox`
 // (with no allow-* token) gives the response an opaque origin and runs no
 // script even if a browser did render it as a document; `default-src 'none'`

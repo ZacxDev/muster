@@ -18,7 +18,7 @@ import (
 // card's tool answer. Where the session can be told (a bound session, wakes
 // on), it says so — and 🔴 also that a card can lapse unannounced (an expiry
 // files no wake; a restart loses the pending decision and withdraws the card
-// without one), so it never promises the line for every ending. Every other
+// without one; an attention_answer's card is withdrawn with its ask), so it never promises the line for every ending. Every other
 // tool is pointed at the list tools for that case; route_reply, which has
 // none that shows a route's outcome, is told so. Each branch pinned whole.
 func TestStepUpOutcomeWhereNeverPromisesALineItCannotKeep(t *testing.T) {
@@ -28,7 +28,7 @@ func TestStepUpOutcomeWhereNeverPromisesALineItCannotKeep(t *testing.T) {
 	unbound := &attention.StepUpCard{}
 	const (
 		pastedOther = "muster pastes the outcome into this session when your owner decides it. A card can also lapse unannounced, " +
-			"if it expires undecided or muster restarts before it is decided; if no line comes, read the outcome with the list tools."
+			"if it expires undecided, muster restarts before it is decided, or the ask it would answer is settled first; if no line comes, read the outcome with the list tools."
 		pastedRoute = "muster pastes the outcome into this session when your owner decides it, or when muster closes it " +
 			"because its route stopped waiting for an answer. A card can also lapse unannounced, if it expires undecided " +
 			"or muster restarts before it is decided; no list tool shows a route's outcome."

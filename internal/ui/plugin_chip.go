@@ -99,7 +99,14 @@ import (
 //     there. A Terminal view has no transcript to watch, so no dot.
 //   - Both mint a one-time hand-off at CLICK time (POST /plugin-handoffs,
 //     aimed at this window) and go to the entry URL it answers; drawing the
-//     button mints nothing. One mint at a time.
+//     button mints nothing. One mint at a time: the mints are queued, so
+//     New tab tapped while the frame's own mint is in flight waits for it.
+//   - 🔴 A TAP ON NEW TAB IS NEVER DROPPED BECAUSE THE FRAME IS LOADING. The
+//     panel mints its frame's hand-off the moment it opens; New tab used to
+//     share that mint's busy flag, so a tap in the first moment after opening
+//     was swallowed (its default prevented, no tab, no message). Each control
+//     now has its own in-flight flag (a double tap of New tab still opens
+//     ONE tab), and the mints themselves are serialized.
 //   - 🔴 New tab opens its tab SYNCHRONOUSLY, inside the tap (window.open of
 //     about:blank), and only then mints; the tab is sent to the minted URL
 //     once it answers. A popup blocker (Safari's among them, which drops a tab
@@ -141,7 +148,7 @@ const PluginChipSandbox = "allow-scripts allow-same-origin allow-forms allow-pop
 
 // SessionPageSandbox is the Pages tab's frame's sandbox: the owner's own view
 // of a page (muster's shell, which frames the page's content in its own
-// sandbox, pages.ContentCSP). Same-origin and scripts, as the shell needs.
+// sandbox, pages.PolicyFor). Same-origin and scripts, as the shell needs.
 // 🔴 NO allow-top-navigation OF ANY KIND, as the preview's frame
 // (TestThePanelsNewTabAndFrameAreLockedDown): the shell's own links to
 // muster's screens open in a new tab when embedded (pages.ShellView.Embed).
@@ -728,7 +735,7 @@ type SessionAsk struct {
 	Answer string
 	// When is when it was asked, in words (ui.PlainWhen).
 	When string
-	// Page is the ask's own page (/attention/asks/{id}), "" where its reader
+	// Page is the ask's own page (/asks/asks/{id}), "" where its reader
 	// may not open one (api askHasPage): it is then listed unlinked.
 	Page string
 }
@@ -800,7 +807,9 @@ var previewPanelScriptSrc = staticJS("preview-panel", `
   var SIGN_IN = 'Your sign-in has expired: reload the page and sign in again.';
   var BLOCKED = 'The browser blocked the new tab. Allow pop-ups for this site, or use the preview here.';
   var FULL = '`+PreviewFullAttr+`';
-  var busy = false;
+  // framing / tabbing: the frame's mint, and New tab's, in flight. Separate,
+  // so one never swallows the other's tap (see the file comment).
+  var framing = false, tabbing = false;
   function panel() { return document.getElementById('preview-panel'); }
   // The button on screen: the header's, or the second row's below sm.
   function toggles() { return document.querySelectorAll('[data-preview-toggle]'); }
@@ -824,7 +833,15 @@ var previewPanelScriptSrc = staticJS("preview-panel", `
     var p = panel(), s = p.querySelector('[data-preview-plugin]');
     return Number(s ? s.value : p.getAttribute('data-plugin'));
   }
+  // mint posts one hand-off; mints run one at a time, each after the last
+  // has settled (queued, never dropped).
+  var mints = Promise.resolve();
   function mint() {
+    var r = mints.then(mintNow);
+    mints = r.then(function () {}, function () {});
+    return r;
+  }
+  function mintNow() {
     var p = panel();
     var body = { plugin: plugin(), target: { mirror: { host: p.getAttribute('data-host'), window: p.getAttribute('data-window') } } };
     if (p.getAttribute('data-owner')) body.owner = Number(p.getAttribute('data-owner'));
@@ -883,15 +900,15 @@ var previewPanelScriptSrc = staticJS("preview-panel", `
   // (so switching back to it does not mint again).
   var minted = false;
   function show() {
-    if (busy || !previewsOn()) return;
-    busy = true;
+    if (framing || !previewsOn()) return;
+    framing = true;
     minted = true;
     say('');
     mint().then(function (url) {
       if (!panel().hidden && tabNow() === 'previews') load(url);
     }).catch(function (e) {
       say(e && e.message ? e.message : 'the hand-off failed');
-    }).then(function () { busy = false; });
+    }).then(function () { framing = false; });
   }
   // 🔴 THE LAYOUT AROUND THE OPEN PANEL (the file comment): previewMode is
   // '' (closed), 'bar' (the panel above the live message bar: below sm, or
@@ -998,7 +1015,9 @@ var previewPanelScriptSrc = staticJS("preview-panel", `
     // viewport followed again (a frame's pagehide let go of it) and measured.
     window.addEventListener('pageshow', function () { var p = panel(); if (p && !p.hidden) watchViewport(); relayout(); });
     var c = compose();
-    if (c && typeof ResizeObserver !== 'undefined') new ResizeObserver(relayout).observe(c);
+    // Its border box, as composerPinScript follows it: the switcher's bar is in
+    // its padding.
+    if (c && typeof ResizeObserver !== 'undefined') new ResizeObserver(relayout).observe(c, { box: 'border-box' });
   }
   // watchViewport follows the keyboard's viewport. Inside the view switch's
   // frame that is the top window's, let go of on the frame's pagehide (a
@@ -1231,20 +1250,20 @@ var previewPanelScriptSrc = staticJS("preview-panel", `
     return true;
   }
   function newTab() {
-    if (busy) return;
+    if (tabbing) return;
     say('');
     // Inside the tap, before any await (see the file comment).
     var tab = window.open('about:blank', '_blank');
     if (!tab) { say(BLOCKED); return; }
     try { tab.opener = null; } catch (e) {}
-    busy = true;
+    tabbing = true;
     mint().then(function (url) {
       if (tab.closed) { say(BLOCKED); return; }
       tab.location.replace(url);
     }).catch(function (e) {
       try { tab.close(); } catch (x) {}
       say(e && e.message ? e.message : 'the hand-off failed');
-    }).then(function () { busy = false; });
+    }).then(function () { tabbing = false; });
   }
   document.addEventListener('click', function (ev) {
     var t = ev.target;

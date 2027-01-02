@@ -36,6 +36,10 @@ type unmutedStore struct{ push.Store }
 
 func (unmutedStore) Muted(context.Context, int64) ([]string, error) { return nil, nil }
 
+// ForOwner: no paired phone of the owner's own, so an officer's draft is
+// judged as for an older app (ownerPhoneView reads the owner's devices).
+func (unmutedStore) ForOwner(context.Context, int64) ([]push.Device, error) { return nil, nil }
+
 func (o *ownerPush) PublicKey() string         { return "k" }
 func (o *ownerPush) Store() push.Store         { return unmutedStore{} }
 func (o *ownerPush) Allowlist() push.Allowlist { return push.NewAllowlist(nil) }
@@ -133,7 +137,7 @@ func TestATeamOfficersNotificationsReachItsOperatorsAndManagers(t *testing.T) {
 
 	// 1. A team officer's ask.
 	o := officers.Officer{ID: "mk:a", Owner: team}
-	if _, err := (officerAsker{w.srv}).Raise(context.Background(), o, builtin.AskAbout{}, "Which launch date?", nil, false, time.Hour); err != nil {
+	if _, err := (officerAsker{w.srv}).Raise(context.Background(), o, builtin.AskAbout{}, "Which launch date?", "", nil, false, time.Hour, nil); err != nil {
 		t.Fatal(err)
 	}
 	w.srv.WaitForPushes()
@@ -181,7 +185,7 @@ func TestATeamOfficersNotificationsReachItsOperatorsAndManagers(t *testing.T) {
 
 	// 4. A PERSONAL officer's ask and draft: its owner alone, as before.
 	rec.reset()
-	if _, err := (officerAsker{w.srv}).Raise(context.Background(), officers.Officer{ID: "mk:own", Owner: mgr}, builtin.AskAbout{}, "Mine?", nil, false, time.Hour); err != nil {
+	if _, err := (officerAsker{w.srv}).Raise(context.Background(), officers.Officer{ID: "mk:own", Owner: mgr}, builtin.AskAbout{}, "Mine?", "", nil, false, time.Hour, nil); err != nil {
 		t.Fatal(err)
 	}
 	w.srv.notifyDraftAwaitingNoting(context.Background(), mgr, plugins.Draft{ID: 990003, OwnerID: mgr, Officer: &officer}, plugins.Message{}, "")
@@ -255,7 +259,7 @@ func TestEachTeamActionWritesItsAuditRow(t *testing.T) {
 	if rows := w.auditRows(t, team, "officer.type.put", "officer.def.put"); len(rows) != 0 {
 		t.Fatalf("a refused edit wrote audit rows %v", rows)
 	}
-	if rec := w.do(w.h, "POST", page+"/types/mk", url.Values{"name": {"Marketing"}, "charter": {"c1"}}.Encode(), cred{sessionUser: w.a.uid}); rec.Code != http.StatusSeeOther {
+	if rec := w.do(w.h, "POST", page+"/types/mk", url.Values{"name": {"Marketing"}, "charter": {"c1"}, "starter_prompts": {tStarterLines}}.Encode(), cred{sessionUser: w.a.uid}); rec.Code != http.StatusSeeOther {
 		t.Fatalf("the manager's type edit: %d", rec.Code)
 	}
 	if rec := w.do(w.h, "POST", page+"/defs/mk:a", url.Values{"mode": {"live"}, "enabled": {"1"}}.Encode(), cred{sessionUser: w.a.uid}); rec.Code != http.StatusSeeOther {

@@ -1,0 +1,14 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Color ✔   Pets ✔   Name   Submit                                           
+
+  Which pets do you have?                                                                           
+    1. [ ] Cat
+           Feline                                                                                   
+    2. [✔] Dog                                                        
+           Canine
+    3. [ ] Fish
+           Aquatic
+  ❯ 4. [✔] a hamster          
+       Next
+
+  ↑/↓ to navigate · enter to confirm · ctrl+g to edit in Nvim · esc to cancel

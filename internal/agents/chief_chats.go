@@ -44,7 +44,7 @@ type ChatSwitcher struct {
 }
 
 // SwitcherOrder is THE switcher's order, for every surface that lists a
-// chief's chats (the Sessions tab, on the chief page and in the panel): the
+// chief's chats (the sessions dropdown, on the chief page and in the panel): the
 // primary first, then the side chats by last activity (updated_at, newest
 // first; id breaks a tie, newest first), and the archived ones apart, in the
 // same order. 🔴 ONE RULE, ONE PLACE: a surface that sorted on its own would
@@ -94,7 +94,12 @@ type ChatStore interface {
 	// and archives the old primary, in ONE transaction: a reader of the default
 	// sees the old one or the new one, never both and never neither. It returns
 	// both. The agent must have a default already (DefaultSession elects one).
-	FreshPrimary(ctx context.Context, agentID int64, agentName, runtime, model string) (old, fresh ChatSession, err error)
+	//
+	// expectOld, when > 0, is the primary the caller judged: when the default
+	// is no longer that session (another process, or another replica, already
+	// replaced it) nothing is changed and the answer is ErrPrimaryMoved — so a
+	// decision taken on one primary is never applied to its successor.
+	FreshPrimary(ctx context.Context, agentID, expectOld int64, agentName, runtime, model string) (old, fresh ChatSession, err error)
 }
 
 // ListChats implements ChatStore.
@@ -102,8 +107,7 @@ func (s *PGStore) ListChats(ctx context.Context, agentID int64) ([]ChatListing, 
 	rows, err := s.pool.Query(ctx, `
 		SELECT `+sessionCols+`,
 		       EXISTS (SELECT 1 FROM chat_messages cm
-		                WHERE cm.session_id = chat_sessions.id AND cm.role = 'assistant'
-		                  AND cm.created_at > chat_sessions.read_at) AS unread
+		                WHERE cm.session_id = chat_sessions.id AND `+unreadReply("cm", "chat_sessions")+`) AS unread
 		FROM chat_sessions WHERE agent_id = $1
 		ORDER BY updated_at DESC, id DESC`, agentID)
 	if err != nil {
@@ -156,6 +160,10 @@ func (s *PGStore) SetArchived(ctx context.Context, agentID, sessionID int64, arc
 // primary right now; nothing was changed.
 var ErrFreshPrimaryBusy = errors.New("a fresh primary is already being made")
 
+// ErrPrimaryMoved: FreshPrimary was told which primary to replace, and the
+// agent's primary is another one now; nothing was changed.
+var ErrPrimaryMoved = errors.New("the primary chat changed since it was read; nothing was changed (reload to see the current one)")
+
 // freshPrimaryLockWait bounds FreshPrimary's wait for the primary row's lock:
 // long enough for any chat write holding it, short of a request timeout.
 const freshPrimaryLockWait = 5 * time.Second
@@ -176,7 +184,7 @@ const freshPrimaryLockWait = 5 * time.Second
 // reads no row — ErrFreshPrimaryBusy, changing nothing. So does a wait that
 // runs out (55P03). One call wins, never two primaries; the partial unique
 // index (chat_sessions_one_default) is the backstop.
-func (s *PGStore) FreshPrimary(ctx context.Context, agentID int64, agentName, runtime, model string) (ChatSession, ChatSession, error) {
+func (s *PGStore) FreshPrimary(ctx context.Context, agentID, expectOld int64, agentName, runtime, model string) (ChatSession, ChatSession, error) {
 	if runtime != SessionRuntimeLegacy {
 		m, err := ValidateSessionRuntime(runtime, model)
 		if err != nil {
@@ -205,6 +213,11 @@ func (s *PGStore) FreshPrimary(ctx context.Context, agentID int64, agentName, ru
 	case err != nil:
 		return ChatSession{}, ChatSession{}, fmt.Errorf("read the primary: %w", err)
 	}
+	// Under the row's lock, in the same transaction as the switch: the primary
+	// read here is the one replaced, so it is the one compared.
+	if expectOld > 0 && old.ID != expectOld {
+		return ChatSession{}, ChatSession{}, ErrPrimaryMoved
+	}
 	old, err = scanSession(tx.QueryRow(ctx,
 		`UPDATE chat_sessions SET is_default = false, archived_at = now() WHERE id = $1 RETURNING `+sessionCols, old.ID))
 	if err != nil {
@@ -221,4 +234,57 @@ func (s *PGStore) FreshPrimary(ctx context.Context, agentID int64, agentName, ru
 		return ChatSession{}, ChatSession{}, err
 	}
 	return old, fresh, nil
+}
+
+// FallbackChatStore is the record of a chief chat opened by "Continue on
+// OpenRouter" (migration 0221, chat_sessions.fallback_of): which Claude chat
+// it continues, so it can offer to carry the conversation back once a Claude
+// account is usable again (internal/api chief_limit.go). PGStore implements
+// it; every statement runs under the caller's principal, so the table's own
+// row-level security confines it to the caller's chats.
+type FallbackChatStore interface {
+	// MarkFallbackChat records that agentID's chat sessionID continues its
+	// chat of, ONLY when both are agentID's: reporting whether it wrote.
+	MarkFallbackChat(ctx context.Context, agentID, sessionID, of int64) (bool, error)
+	// FallbackOf is the Claude chat agentID's chat sessionID continues, 0 for
+	// none (or a chat that is not agentID's).
+	FallbackOf(ctx context.Context, agentID, sessionID int64) (int64, error)
+	// ClearFallbackChat forgets it once the conversation is carried back,
+	// ONLY while it is still of: reporting whether it wrote (one switch-back
+	// per tap, however many land).
+	ClearFallbackChat(ctx context.Context, agentID, sessionID, of int64) (bool, error)
+}
+
+// MarkFallbackChat implements FallbackChatStore.
+func (s *PGStore) MarkFallbackChat(ctx context.Context, agentID, sessionID, of int64) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE chat_sessions SET fallback_of = $3
+		WHERE id = $2 AND agent_id = $1 AND id <> $3
+		  AND EXISTS (SELECT 1 FROM chat_sessions o WHERE o.id = $3 AND o.agent_id = $1)`, agentID, sessionID, of)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// FallbackOf implements FallbackChatStore.
+func (s *PGStore) FallbackOf(ctx context.Context, agentID, sessionID int64) (int64, error) {
+	var of *int64
+	err := s.pool.QueryRow(ctx, `SELECT fallback_of FROM chat_sessions WHERE id = $2 AND agent_id = $1`, agentID, sessionID).Scan(&of)
+	if errors.Is(err, pgx.ErrNoRows) || of == nil {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return *of, nil
+}
+
+// ClearFallbackChat implements FallbackChatStore.
+func (s *PGStore) ClearFallbackChat(ctx context.Context, agentID, sessionID, of int64) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE chat_sessions SET fallback_of = NULL
+		WHERE id = $2 AND agent_id = $1 AND fallback_of = $3`, agentID, sessionID, of)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
 }

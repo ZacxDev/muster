@@ -23,7 +23,9 @@ func TestAViewOnlyNotesInfoShowsAnAdminTheSettingAndOthersAskYourAdmin(t *testin
 	}
 	admin := page(true)
 	for _, want := range []string{
-		`id="mv-readonly" class="min-w-0 text-[11px] text-muted">atlas is view-only, so you cannot type into it from here.</p>`,
+		// The note names no computer (MirrorViewOnlyComposerNote); the ⓘ does.
+		`id="mv-readonly" class="min-w-0 text-[11px] text-muted">View only. You can&#39;t type here.</p>`,
+		`<p class="text-sm text-fg2">Typing from muster is turned off on atlas. To allow it, restart its muster-mirror with this setting:</p>`,
 		`id="mv-readonly-info-open" popovertarget="mv-readonly-info" aria-haspopup="dialog" aria-controls="mv-readonly-info" aria-label="How to turn on typing"`,
 		`<p id="mv-readonly-info-title" class="flex-1 text-sm font-semibold text-fg">Turn on typing</p>`,
 		`data-info-code="">-interactive</code>`,
@@ -36,6 +38,10 @@ func TestAViewOnlyNotesInfoShowsAnAdminTheSettingAndOthersAskYourAdmin(t *testin
 	member := page(false)
 	if !strings.Contains(member, `data-info-withheld="">`+InfoSheetWithheldText+`</p>`) {
 		t.Errorf("a member's ⓘ does not say to ask the admin")
+	}
+	// A member's ⓘ still says WHICH computer: the note beside it does not.
+	if !strings.Contains(member, `<p class="text-sm text-fg2">Typing from muster is turned off on atlas.</p>`) {
+		t.Errorf("a member's ⓘ does not name the computer")
 	}
 	sheet := member[strings.Index(member, `id="mv-readonly-info" popover`):]
 	sheet = sheet[:strings.Index(sheet, "</div></div>")]

@@ -189,6 +189,57 @@ func (s *PGStore) fileRetryTx(ctx context.Context, tx pgx.Tx, failed Draft, afte
 	return RetryDecision{Next: &next}, nil
 }
 
+// errRetryNotOutbound refuses a reply draft's retry.
+var errRetryNotOutbound = RetryRefusal{RetryNotOutbound, "only an officer's outbound draft is retried; a reply draft is answered by a new one"}
+
+// retryRefused is why a chain whose latest attempt is last is not retried by hand,
+// read from that attempt alone; nil when it may be.
+func retryRefused(last Draft) error {
+	switch {
+	case last.Status == DraftApproved:
+		return RetryRefusal{RetryLive, "an attempt of this draft is already on its way; it is retried only once it has failed"}
+	case last.Status == DraftSent:
+		return RetryRefusal{RetrySent, "it was sent"}
+	case last.Status == DraftRejected:
+		return RetryRefusal{RetryRejected, "it was rejected"}
+	case last.Status == DraftExpired, last.Status == DraftFailed && !last.ExpiresAt.After(time.Now()):
+		return RetryRefusal{RetryExpired, "it expired: it was not sent within 7 days of being written"}
+	case last.Status == DraftUnconfirmed, last.Status == DraftFailed && !last.NothingSent:
+		return RetryRefusal{RetryUnknown, "its plugin did not say that nothing was sent, so it may have been posted: retrying it could post it twice"}
+	case last.Status != DraftFailed:
+		return RetryRefusal{RetryNotFailed, "it is " + string(last.Status) + ", not a failed send"}
+	case !last.BindingHolds():
+		return RetryRefusal{RetryUnbound, BindingBrokenDetail}
+	}
+	return nil
+}
+
+// RetryCheck is RetryDraft's answer for draft id as things stand, with nothing
+// written and no lock held: the chain's latest attempt, and why it would be refused
+// (RetryRefusal, ErrNotFound). It does not read whether the officer took the draft
+// back (OfficerLink.RetryTakeOverTx): the caller does.
+func (s *PGStore) RetryCheck(ctx context.Context, id int64) (Draft, error) {
+	var last Draft
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		cur, err := scanDraft(tx.QueryRow(ctx, `SELECT `+draftCols+` FROM plugin_reply_drafts WHERE id = $1`, id))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if !cur.IsOutbound() {
+			return errRetryNotOutbound
+		}
+		if last, err = scanDraft(tx.QueryRow(ctx, `SELECT `+draftCols+` FROM plugin_reply_drafts WHERE id = $1 OR retry_of = $1
+			ORDER BY attempt DESC LIMIT 1`, cur.ChainRoot())); err != nil {
+			return err
+		}
+		return retryRefused(last)
+	})
+	return last, err
+}
+
 // RetryDraft is the owner's MANUAL retry of outbound draft id's chain
 // (plugin_draft_retry over MCP, or the Asks card's Retry), recorded on its
 // audit row as made via via: a successor of the chain's LATEST attempt,
@@ -200,7 +251,7 @@ func (s *PGStore) fileRetryTx(ctx context.Context, tx pgx.Tx, failed Draft, afte
 // while an attempt of the chain is still approved (ONE LIVE ATTEMPT).
 func (s *PGStore) RetryDraft(ctx context.Context, id int64, via DraftDecisionSource) (Draft, error) {
 	switch via.Via {
-	case "", DraftViaBrowser:
+	case "", DraftViaBrowser, DraftViaPhone:
 		if via.Host != "" || via.Session != "" {
 			return Draft{}, invalid("only an MCP retry names a host and session")
 		}
@@ -225,7 +276,7 @@ func (s *PGStore) RetryDraft(ctx context.Context, id int64, via DraftDecisionSou
 		}
 		out = cur
 		if !cur.IsOutbound() {
-			return RetryRefusal{RetryNotOutbound, "only an officer's outbound draft is retried; a reply draft is answered by a new one"}
+			return errRetryNotOutbound
 		}
 		latest := func(lock string) (Draft, error) {
 			return scanDraft(tx.QueryRow(ctx, `SELECT `+draftCols+` FROM plugin_reply_drafts WHERE id = $1 OR retry_of = $1
@@ -246,21 +297,8 @@ func (s *PGStore) RetryDraft(ctx context.Context, id int64, via DraftDecisionSou
 		if last.ID != locked.ID {
 			return RetryRefusal{RetryLive, "an attempt of this draft is already on its way"}
 		}
-		switch {
-		case last.Status == DraftApproved:
-			return RetryRefusal{RetryLive, "an attempt of this draft is already on its way; it is retried only once it has failed"}
-		case last.Status == DraftSent:
-			return RetryRefusal{RetrySent, "it was sent"}
-		case last.Status == DraftRejected:
-			return RetryRefusal{RetryRejected, "it was rejected"}
-		case last.Status == DraftExpired, last.Status == DraftFailed && !last.ExpiresAt.After(time.Now()):
-			return RetryRefusal{RetryExpired, "it expired: it was not sent within 7 days of being written"}
-		case last.Status == DraftUnconfirmed, last.Status == DraftFailed && !last.NothingSent:
-			return RetryRefusal{RetryUnknown, "its plugin did not say that nothing was sent, so it may have been posted: retrying it could post it twice"}
-		case last.Status != DraftFailed:
-			return RetryRefusal{RetryNotFailed, "it is " + string(last.Status) + ", not a failed send"}
-		case !last.BindingHolds():
-			return RetryRefusal{RetryUnbound, BindingBrokenDetail}
+		if err := retryRefused(last); err != nil {
+			return err
 		}
 		// 🔴 A CHAIN HANDED BACK TO ITS OFFICER IS NOT RETRIED ONCE THE
 		// OFFICER HAS TAKEN IT UP (OfficerLink.RetryTakeOverTx: its

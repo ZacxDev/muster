@@ -72,17 +72,6 @@ func connectJSON(t *testing.T, r *rig, token, hello string) *jsonHost {
 	return h
 }
 
-// pasted is every paste the host received, as "<window>:<text>".
-func (h *jsonHost) pasted() []string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	var out []string
-	for _, m := range h.pastes {
-		out = append(out, m.Window+":"+m.Text)
-	}
-	return out
-}
-
 // sendWindows sends a sessions message whose windows are the JSON array ws.
 func (h *jsonHost) sendWindows(t *testing.T, ws string) {
 	t.Helper()

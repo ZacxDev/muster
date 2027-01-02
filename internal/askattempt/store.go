@@ -56,7 +56,7 @@ func prepare(a Attempt) (Attempt, error) {
 		return Attempt{}, fmt.Errorf("%w: reason %q is not in askattempt.Reasons", ErrBadAttempt, a.Reason)
 	}
 	switch {
-	case a.Runtime != RuntimeClaudeCode && a.Runtime != RuntimeOpenCode,
+	case a.Runtime != RuntimeClaudeCode && a.Runtime != RuntimeOpenCode && a.Runtime != RuntimeCodex,
 		a.Door != DoorCard && a.Door != DoorAttention && a.Door != DoorPhone,
 		a.Action != ActionSubmit && a.Action != ActionDismiss,
 		a.Method != MethodTyped && a.Method != MethodRelayed && a.Method != MethodEscape && a.Method != MethodMessage,

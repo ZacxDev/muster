@@ -82,7 +82,41 @@ import (
 //
 // 60 → 61: `page publish` (page.go), POST /api/pages/{id}/versions — publish
 // the next version of one of your pages from a script.
-const wantVerbCount = 61
+//
+// 61 → 63: `job pause` and `job resume` (job.go), POST
+// /api/host-jobs/{name}/pause|resume — pause or resume a job's schedule
+// without its failure notice (docs/host-jobs.md).
+//
+// 63 → 64: `task attach` (task.go), POST /api/tasks/{id}/attachments — add a
+// file to a task with your own personal token, as the task page's Add file
+// does (docs/officers-builtin.md: delivering an officer's task's files).
+//
+// 64 → 66: `token request` and `token collect` (token_request.go), POST
+// /mirror/token-requests and …/{id}/collect — a machine asks, with its own
+// mirror token, for a narrow key its owner approves on their phone, and
+// collects it once (docs/auth.md, "A narrow key approved on your phone").
+//
+// 66 → 67: `fleet-report` (fleet_report.go), GET /api/fleet-report — the
+// chief's fleet_report tool's report, read with no chief turn.
+//
+// 67 → 72: `content-set policy put|ls|disable` (content_set.go), the owner's
+// auto-approval policies (POST /api/plugins/{plugin}/content-policies, GET
+// /api/content-policies, POST /api/content-policies/{id}/disable; enabling
+// one is the browser's alone), and `agent content-set put|media`, the agent
+// door (POST /agent/content-sets/{plugin}, /agent/content-entries/{id}/media)
+// an agent working an officer's handed-off task files a set through.
+//
+// 72 → 74: `errors list` and `errors export` (errors.go), GET /api/errors and
+// /api/errors/export — reading this install's error log (docs/errors.md).
+//
+// 74 → 75: `page asset add` (page.go), POST /api/pages/{id}/assets — attach a
+// file to one of your pages with your own personal token.
+//
+// 75 → 80: `lander ask|status|hold|stop|review` (lander.go), /api/lander — the
+// merge queue (docs/lander.md): ask for a pull request to be landed, read the
+// queue, hold a change, stop it, and do its reviews on this machine. No verb
+// starts it or lets anything through: that is its owner's page's.
+const wantVerbCount = 80
 
 // minRunnableCommands is a hardcoded floor BELOW wantVerbCount. It exists so
 // that a tree wired to NOTHING cannot pass this file vacuously: a tree that lost
@@ -120,6 +154,7 @@ var wiring = []struct {
 	{"task create", []string{"task", "create", "--body", "x"}, "POST /api/tasks"},
 	{"task status", []string{"task", "status", "5", "in_progress"}, "PATCH /api/tasks/5/status"},
 	{"task comment", []string{"task", "comment", "5", "--body", "x"}, "POST /api/tasks/5/comments"},
+	{"task attach", []string{"task", "attach", "5", "/dev/null"}, "POST /api/tasks/5/attachments"},
 	// `chief ask` resolves the agent name over GET /api/agents first, so the
 	// route asserted here is the SECOND of its two requests.
 	{"chief ask", []string{"chief", "ask", "--text", "how are things?"},
@@ -130,6 +165,10 @@ var wiring = []struct {
 	// Accounts PR 6: personal API tokens and the identity probe.
 	{"token ls", []string{"token", "ls"}, "GET /api/tokens"},
 	{"token revoke", []string{"token", "revoke", "9"}, "DELETE /api/tokens/9"},
+	// A narrow key requested with this machine's mirror token (a later --token
+	// overrides the runner's), approved on the owner's phone, collected once.
+	{"token request", []string{"token", "request", "--scope", "task-delivery", "--wait", "--token", testMirrorToken}, "POST /mirror/token-requests"},
+	{"token collect", []string{"token", "collect", "3", "--token", testMirrorToken}, "POST /mirror/token-requests/3/collect"},
 	{"whoami", []string{"whoami"}, "GET /api/whoami"},
 	// Browser flows (muster 0012): a personal token's queue and read verbs.
 	{"flow enqueue", []string{"flow", "enqueue", "muse.poll", "--param", "thread=Side chat"}, "POST /api/flows/jobs"},
@@ -147,9 +186,20 @@ var wiring = []struct {
 	// here: the runner passes none), and the media as multipart.
 	{"content-set put", []string{"content-set", "put", "example-relay", "--file", "-"}, "POST /api/plugins/example-relay/content-sets"},
 	{"content-set media", []string{"content-set", "media", "412", "/dev/null"}, "POST /api/content-entries/412/media"},
+	// Auto-approval policies (content_set.go): propose, list, stop.
+	{"content-set policy put", []string{"content-set", "policy", "put", "example-relay", "--posting-officer", "social:main",
+		"--author-officer", "content:main", "--venue", "example.social"}, "POST /api/plugins/example-relay/content-policies"},
+	{"content-set policy ls", []string{"content-set", "policy", "ls"}, "GET /api/content-policies"},
+	{"content-set policy disable", []string{"content-set", "policy", "disable", "7"}, "POST /api/content-policies/7/disable"},
+	// The agent door (content_set.go): the calling agent's own token is the identity.
+	{"agent content-set put", []string{"agent", "content-set", "put", "example-relay", "--file", "-"}, "POST /agent/content-sets/example-relay"},
+	{"agent content-set media", []string{"agent", "content-set", "media", "412", "/dev/null"}, "POST /agent/content-entries/412/media"},
 	// Publishing a page's version (page.go): the blocks from a file, since
 	// the verb refuses blocks that are not JSON before any request.
 	{"page publish", []string{"page", "publish", "412", "--blocks", "testdata/page-blocks.json"}, "POST /api/pages/412/versions"},
+	// Attaching a file to a page (page.go): a file that exists, since the
+	// verb reads it before any request.
+	{"page asset add", []string{"page", "asset", "add", "412", "testdata/page-blocks.json"}, "POST /api/pages/412/assets"},
 	// The built-in officer store's admin API (officer.go, #503 slice 7): ten
 	// verbs. `officer type put` reads its charter from a file (stdin here: the
 	// runner passes none, so the empty charter is what is sent).
@@ -186,11 +236,25 @@ var wiring = []struct {
 	// Reading the ask log (asks.go): your asks, and their summary.
 	{"asks log", []string{"asks", "log", "--kind", "plain_text", "--since", "7d"}, "GET /api/asks/log"},
 	{"asks summary", []string{"asks", "summary"}, "GET /api/asks/summary"},
+	// Reading the error log (errors.go): its groups, and the export bundle.
+	{"errors list", []string{"errors", "list", "--since", "7d"}, "GET /api/errors"},
+	{"errors export", []string{"errors", "export"}, "GET /api/errors/export"},
+	// The fleet report with no chief turn (fleet_report.go): --json, so the
+	// stdout sweep (output_test.go) reads the one JSON form.
+	{"fleet-report", []string{"fleet-report", "--since", "2d", "--json"}, "GET /api/fleet-report"},
 	// Scheduled host jobs (job.go): the declared jobs, a job's runs, run now.
 	{"job list", []string{"job", "list"}, "GET /api/host-jobs"},
 	{"job runs", []string{"job", "runs", "smoke", "--host", "alpha"}, "GET /api/host-jobs/smoke/runs"},
 	{"job run", []string{"job", "run", "smoke"}, "POST /api/host-jobs/smoke/run"},
+	{"job pause", []string{"job", "pause", "smoke"}, "POST /api/host-jobs/smoke/pause"},
+	{"job resume", []string{"job", "resume", "smoke", "--host", "alpha"}, "POST /api/host-jobs/smoke/resume"},
 	{"job forget", []string{"job", "forget", "alpha", "smoke"}, "DELETE /api/host-jobs/smoke"},
+	// The Lander (lander.go).
+	{"lander ask", []string{"lander", "ask", "7"}, "POST /api/lander/changes"},
+	{"lander status", []string{"lander", "status"}, "GET /api/lander"},
+	{"lander hold", []string{"lander", "hold", "#7"}, "POST /api/lander/changes/7/hold"},
+	{"lander stop", []string{"lander", "stop"}, "POST /api/lander/stop"},
+	{"lander review", append(landerReviewArgs(), "--json"), "POST /api/lander/reviews/claim"},
 }
 
 // tenantWiring is the `tenant …` half of the ledger. These verbs manage files
@@ -346,6 +410,7 @@ func TestEveryCommandReachesItsRoute(t *testing.T) {
 			h.json("GET /api/tokens", http.StatusOK, `[]`)
 			h.json("DELETE /api/tokens/9", http.StatusOK, `{"id":9,"revoked":true}`)
 			h.json("GET /api/whoami", http.StatusOK, `{"userId":7,"role":"member","via":"api-token"}`)
+			tokenRequestRoutes(h)
 			h.json("POST /api/flows/jobs", http.StatusCreated, `{"id":9,"flow":"muse.poll","status":"queued"}`)
 			h.json("GET /api/flows/jobs", http.StatusOK, `[]`)
 			h.json("GET /api/flows/jobs/9", http.StatusOK, `{"id":9,"status":"done"}`)
@@ -355,7 +420,14 @@ func TestEveryCommandReachesItsRoute(t *testing.T) {
 			h.json("PUT /api/plugins/6/deliver-to", http.StatusOK, `{"plugin_id":6,"plugin_name":"example-relay","deliver_to":"officer:example:main"}`)
 			h.json("POST /api/plugins/example-relay/content-sets", http.StatusCreated, `{"id":3,"status":"pending","entries":[]}`)
 			h.json("POST /api/content-entries/412/media", http.StatusOK, `{"id":412,"key":"d-001","media_sha256":["x"]}`)
+			h.json("POST /api/plugins/example-relay/content-policies", http.StatusOK, `{"id":7,"status":"proposed","enable_at":"/plugins/content-policies#content-policy-7"}`)
+			h.json("GET /api/content-policies", http.StatusOK, `{"policies":[]}`)
+			h.json("POST /api/content-policies/7/disable", http.StatusOK, `{"id":7,"status":"disabled"}`)
+			h.json("POST /agent/content-sets/example-relay", http.StatusCreated, `{"set":{"id":3,"status":"approved"},"auto_approved":true}`)
+			h.json("POST /agent/content-entries/412/media", http.StatusOK, `{"id":412,"key":"d-001","media_sha256":["x"]}`)
 			h.json("POST /api/pages/412/versions", http.StatusCreated, `{"page_id":412,"version":2,"size":"1 KiB of 512 KiB"}`)
+			h.json("POST /api/pages/412/assets", http.StatusCreated, `{"asset_id":"AAAAAAAAAAAAAAAAAAAAAA","ref":"asset:AAAAAAAAAAAAAAAAAAAAAA"}`)
+			h.json("POST /api/tasks/5/attachments", http.StatusOK, `{"task_id":5,"attachments":[]}`)
 			h.json("DELETE /api/agents/officer-marketing-example-1", http.StatusAccepted, `{"removing":"officer-marketing-example-1","id":5,"teardown":"row"}`)
 			h.json("GET /api/officers/types", http.StatusOK, `{"types":[]}`)
 			h.json("GET /api/officers/types/marketing", http.StatusOK, `{"key":"marketing"}`)
@@ -379,17 +451,27 @@ func TestEveryCommandReachesItsRoute(t *testing.T) {
 			h.json("GET /api/pr-sessions", http.StatusOK, `{"repo":"acme/widget","pr":12,"sessions":[{"claude_session":"00000000-0000-4000-8000-000000000012","host":"alpha","kind":"gh-pr-create","first_seen":"2000-01-02T12:00:00Z"}]}`)
 			h.json("GET /api/asks/log", http.StatusOK, `{"asks":[{"id":3,"kind":"plain_text","question":"Shall I continue?","nested":{"a":1}}],"next":null}`)
 			h.json("GET /api/asks/summary", http.StatusOK, `{"total":1,"by_kind":{"plain_text":1},"top_questions":[]}`)
+			h.json("GET /api/errors", http.StatusOK, `{"groups":[]}`)
+			h.json("GET /api/errors/export", http.StatusOK, `{"format":"muster-errors/1","groups":[]}`)
+			h.json("GET /api/fleet-report", http.StatusOK, `{"type":"fleet_report","v":1,"window":{"since":"2000-01-01T00:00:00Z","until":"2000-01-03T00:00:00Z"},"coverage":{"sessions":0,"omitted":0,"hosts":[],"gaps":[]},"sessions":[]}`)
 			h.json("POST /api/chief/replace", http.StatusOK, `{"deleted":null,"created":true,"agent":{"id":2,"name":"chief"}}`)
 			h.json("GET /api/host-jobs", http.StatusOK, `{"hosts":[]}`)
 			h.json("GET /api/host-jobs/smoke/runs", http.StatusOK, `{"host":"alpha","job":"smoke","runs":[]}`)
 			h.json("POST /api/host-jobs/smoke/run", http.StatusOK, `{"host":"alpha","job":"smoke","run":{"id":4,"status":"running"}}`)
+			h.json("POST /api/host-jobs/smoke/pause", http.StatusOK, `{"host":"alpha","job":"smoke","paused":true}`)
+			h.json("POST /api/host-jobs/smoke/resume", http.StatusOK, `{"host":"alpha","job":"smoke","paused":false}`)
 			h.json("DELETE /api/host-jobs/smoke", http.StatusOK, `{"forgot":"smoke","host":"alpha"}`)
+			h.json("GET /api/lander", http.StatusOK, `{"mode":"shadow","queue":[],"ended":[]}`)
+			h.json("POST /api/lander/changes", http.StatusCreated, `{"created":true,"change":{"pr":7}}`)
+			h.json("POST /api/lander/changes/7/hold", http.StatusOK, `{"pr":7,"held":true}`)
+			h.json("POST /api/lander/stop", http.StatusOK, `{"mode":"off"}`)
+			h.json("POST /api/lander/reviews/claim", http.StatusOK, `{"review":null}`)
 			h.json("GET /api/attention/summary", http.StatusOK, `{"partial":false,"items":[`+
 				`{"key":"ask-3","kind":"notice","host":"alpha","target":"main:1","since":10}]}`)
 			h.json("GET /api/doctor", http.StatusOK, `{"auth_mode":"password","hook_token_armed":true,`+
 				`"push":true,"dictation":true,"mirror":{"enabled":true,"hosts":[{"host":"alpha","token":true,"online":true}]}}`)
 
-			got := h.runCLI(w.args...)
+			got := h.runCLIStdin(wiringStdin(w.name), w.args...)
 			if got.code != exitOK {
 				t.Fatalf("exit = %d, stderr=%q", got.code, got.stderr)
 			}

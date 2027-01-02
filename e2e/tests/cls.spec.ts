@@ -46,20 +46,34 @@ const PAGES: Record<string, { where: Where; url: string; ready?: string }> = {
   // The shared server builds no connector store, so its /connectors falls back
   // to the board; the full server below builds it and draws the real tab.
   'GET /connectors': { where: 'full', url: '/connectors', ready: '#panel-connectors button' },
-  'GET /attention': { where: 'shared', url: '/attention', ready: '[data-testid="attention-items"] li' },
+  // Account → Hosts (join a machine by its code): the mirror is on there.
+  'GET /account/hosts': { where: 'full', url: '/account/hosts', ready: '#host-join-code' },
+  'GET /asks': { where: 'shared', url: '/asks', ready: '[data-testid="attention-items"] li' },
+  // The Asks page's History (Done, decided Drafts, Nudges, Log), on its Done tab.
+  'GET /asks/history': { where: 'shared', url: '/asks/history', ready: '#asks-tabs [role="tab"][aria-selected="true"]' },
   // An open ask's own page (ASK: one made for the measurement, removed after).
-  'GET /attention/asks/{id}': { where: 'shared', url: 'ASK', ready: '[data-ask-question]' },
+  'GET /asks/asks/{id}': { where: 'shared', url: 'ASK', ready: '[data-ask-question]' },
   'GET /flows': { where: 'shared', url: '/flows', ready: 'main form button[type="submit"], main form button:not([type])' },
   'GET /share': { where: 'shared', url: '/share?title=Layout%20probe&text=hello', ready: '#task-modal textarea[name="body"]' },
   'GET /account': { where: 'shared', url: '/account', ready: '#notifications' },
   'GET /account/credentials': { where: 'shared', url: '/account/credentials', ready: 'main :is(form, section)' },
   'GET /account/tokens': { where: 'shared', url: '/account/tokens', ready: '#token-name' },
   'GET /account/features': { where: 'shared', url: '/account/features', ready: 'section[data-feature]' },
+  // Server appearance (the server's name, logo and theme): an admin's page; the
+  // shared server's operator is one, and its database holds the branding.
+  'GET /account/appearance': { where: 'shared', url: '/account/appearance', ready: '#branding-form' },
+  // The Update page (internal/api updates.go): an admin's; the shared server
+  // runs build e2e-a with its update check off, so it draws the version, the
+  // check's state and the commands.
+  'GET /account/update': { where: 'shared', url: '/account/update', ready: '#update-current' },
   'GET /tasks/{id}': { where: 'shared', url: '/tasks/1', ready: '#task-1' },
   'GET /agents/{name}': { where: 'shared', url: '/agents/docs-sweeper', ready: '#chat-log [data-tool-group]' },
   'GET /login': { where: 'login', url: '/login', ready: '#muster-password' },
   'GET /mirror/view': { where: 'full', url: 'VIEW', ready: '#mv-log [data-tool-row]' },
   'GET /mirror/terminal': { where: 'full', url: 'TERMINAL', ready: '#mv-input' },
+  // A mirrored session's Share page, and the page its link opens (session_share.go).
+  'GET /session-shares': { where: 'full', url: 'SHARE_PAGE', ready: '#session-share-new' },
+  'GET /w/{token}': { where: 'full', url: 'SHARE_LINK', ready: '#mv-log [data-tool-row]' },
   'GET /agents/{name}/terminal': { where: 'full', url: 'AGENT_TERMINAL', ready: '#term' },
   'GET /invite': { where: 'public', url: '/invite', ready: '#frag-form' },
   'GET /auth/claim': { where: 'public', url: '/auth/claim', ready: '#claim-form' },
@@ -74,6 +88,10 @@ const PAGES: Record<string, { where: Where; url: string; ready?: string }> = {
   'GET /usage': { where: 'signed-in', url: '/usage', ready: '[data-testid="usage-totals"]' },
   // Answer attempts (answers_page.go, #603): server-rendered rates and failures.
   'GET /answers': { where: 'signed-in', url: '/answers', ready: '[data-testid="answers-page"]' },
+  // The error log (errors.go): a server-rendered list of error groups, admins only.
+  'GET /errors': { where: 'signed-in', url: '/errors', ready: '[data-testid="errors-page"]' },
+  // The error-report intake's page (error_reports.go): other installs' reports, grouped, admins only.
+  'GET /admin/error-reports': { where: 'signed-in', url: '/admin/error-reports', ready: '[data-testid="error-reports-page"]' },
   'GET /admin/invites': { where: 'signed-in', url: '/admin/invites', ready: '#invite-ttl' },
   'GET /admin/users': { where: 'signed-in', url: '/admin/users', ready: '[data-user-email]' },
   'GET /admin/teams': { where: 'signed-in', url: '/admin/teams', ready: '#team-name' },
@@ -109,6 +127,14 @@ const PAGES: Record<string, { where: Where; url: string; ready?: string }> = {
   'GET /officers/new': { where: 'signed-in', url: '/officers/new', ready: '#officer-form input[name=template][value=blank]' },
   'GET /officers/{officer}': { where: 'signed-in', url: 'OFFICER', ready: '#officer-head h1' },
   'GET /officers/{officer}/edit': { where: 'signed-in', url: 'OFFICER_EDIT', ready: '#officer-form #officer-charter' },
+  // One content entry's page (content_entry_detail.go: what a Content tab card
+  // opens; its own page without htmx). CONTENT_ENTRY: one seeded under that
+  // officer by pluginfix contententry for the measurement.
+  'GET /plugins/content-entries/{id}': { where: 'signed-in', url: 'CONTENT_ENTRY', ready: '[data-content-detail]' },
+  // The owner's auto-approval policies (content_policies.go): each policy
+  // with its terms and Enable / Disable, or the empty state when there is
+  // none (this admin has none: the page draws its empty line).
+  'GET /plugins/content-policies': { where: 'signed-in', url: '/plugins/content-policies', ready: ':is([data-content-policy], [data-content-policies-empty])' },
   // Account → Teams (account_teams.go, team sharing phase 2b.1): the admin's
   // teams and each one's notify switch, or the empty state when it has none.
   'GET /account/teams': { where: 'signed-in', url: '/account/teams', ready: ':is(#account-teams li, #account-teams-none)' },
@@ -124,12 +150,21 @@ const PAGES: Record<string, { where: Where; url: string; ready?: string }> = {
   // its operator an admin) with the plain measure().
   'GET /admin/apps': { where: 'app-plain', url: '/admin/apps', ready: '#admin-app-install' },
   'GET /account/apps': { where: 'app-plain', url: '/account/apps', ready: ':is(#account-apps li, #account-apps-none)' },
+  // The Work report (fleet_report.go): its window picker and either a session
+  // card or the empty sentence, whichever the server's focus rows give.
+  'GET /fleet-report': {
+    where: 'shared',
+    url: '/fleet-report',
+    ready: '[data-testid="fleet-report"] :is([data-fleet-report-session], [data-testid="fleet-report-empty"])',
+  },
 };
 const NOT_A_PAGE: Record<string, string> = {
   // The morning report is off on every server here (404); its page's layout
   // shift is measured where it is on, in morning-report.spec.ts.
   'GET /morning': 'measured in morning-report.spec.ts (the report is off on these servers)',
   'GET /morning/{date}': 'measured in morning-report.spec.ts (the report is off on these servers)',
+  'GET /managed-sessions': 'measured in managed-sessions.spec.ts (managed sessions are off on these servers)',
+  'GET /managed-sessions/line': 'an HTML fragment (a session page\'s managed line, polled into #mv-managed)',
   'GET /.well-known/assetlinks.json': 'JSON (Digital Asset Links)',
   'GET /login/app/status': "the app sign-in's status poll (JSON)",
   // Single sign-on (internal/api oidc_signin.go): off on every server here (404).
@@ -141,7 +176,9 @@ const NOT_A_PAGE: Record<string, string> = {
   'GET /agent/approvals/{id}': 'agent API (JSON)',
   'GET /agent/connectors': 'agent API (JSON)',
   'GET /agent/connectors/{name}': 'agent API (JSON)',
+  'GET /mcp/ready': 'agent API (JSON)',
   'GET /agent/muster': 'agent API (JSON)',
+  'GET /agent/officer/chat-files/{id}': 'a file download (a locked officer instance fetching a file attached in a person\'s chat, on its own token)',
   'GET /agent/task': 'agent API (JSON)',
   'GET /agents/{name}/logs/stream': 'event stream',
   'GET /agents/{name}/send': 'a redirect back to the agent page',
@@ -161,6 +198,12 @@ const NOT_A_PAGE: Record<string, string> = {
   'GET /ui-kit/v1/theme.css': 'a stylesheet (the server\'s theme tokens)',
   'GET /ui-kit/v1/icons.svg': 'an image sprite (the UI kit\'s icons)',
   'GET /ui-kit/v1/kit.js': 'a script (the UI kit\'s behaviours)',
+  'GET /ui-kit/v1/pdf.mjs': 'a script (the UI kit\'s PDF reader, pdf.js)',
+  'GET /ui-kit/v1/pdf.worker.mjs': 'a script (the PDF reader\'s worker)',
+  // The preview chat's frame: framed only by a preview origin, so a
+  // top-level visit is refused (400); its layout is measured inside the
+  // preview by preview-chat.spec.ts.
+  'GET /embed/preview-chat': 'a frame only a preview may embed (preview-chat.spec.ts measures it in place)',
   'GET /health': 'JSON',
   'GET /readyz': 'JSON',
   'GET /manifest.webmanifest': 'JSON',
@@ -178,23 +221,36 @@ const NOT_A_PAGE: Record<string, string> = {
   'GET /mirror/view/successor': 'JSON (the view\'s succession read: its card and where the successor is)',
   'GET /mirror/view/subagent': 'an HTML fragment (an opened subagent card\'s steps, fetched into the card)',
   'GET /mirror/view/ws': 'websocket',
+  'GET /w/{token}/ws': 'websocket',
+  'GET /w/{token}/terminal/ws': 'websocket',
+  'GET /w/{token}/subagent': 'an HTML fragment (an opened subagent card\'s steps, fetched into the card)',
+  'GET /w/{token}/watch': 'the same document as GET /w/{token} (one renderer, renderSessionLinkWatch), measured there; a full link watched without an account is driven in session-guest.spec.ts',
+  // A guest's pages need GoTrue and a guest account: measured where those are.
+  'GET /shared': 'measured in session-guest.spec.ts (a guest with one link is sent on to /shared/{id})',
+  'GET /shared/{id}': 'measured in session-guest.spec.ts (a guest\'s shared session)',
+  'GET /shared/{id}/asks': 'an HTML fragment (the shared session\'s own questions, polled into the page)',
   'GET /send-queue': 'an htmx partial (the queue list)',
-  'GET /attention/items': 'an html partial (the attention list)',
-  'GET /attention/badge': 'an htmx partial (the attention count badge)',
+  'GET /asks/items': 'an html partial (the attention list)',
+  'GET /asks/badge': 'an htmx partial (the attention count badge)',
+  'GET /attention': 'a 301 to /asks, the Asks page\'s former address (no document of its own)',
+  'GET /attention/{rest...}': 'a 301 to the same address under /asks (no document of its own)',
   'GET /account/devices/live': 'an htmx partial (Account → Devices\' list, re-fetched live)',
-  'GET /attention/drafts': 'JSON (the Asks page\'s Reply drafts lists, re-fetched live)',
-  'GET /attention/log': 'an HTML fragment (the Asks page\'s Log tab panel, fetched when the tab is opened)',
-  'GET /attention/asker': 'an HTML fragment (a session page\'s asks badge, re-fetched live)',
-  'GET /attention/open/{key}': 'a redirect (a notification\'s tap, resolved to its session or its Asks item)',
+  'GET /asks/drafts': 'JSON (the Asks page\'s Reply drafts lists, re-fetched live)',
+  'GET /asks/log': 'an HTML fragment (the Asks page\'s Log tab panel, fetched when the tab is opened)',
+  'GET /asks/asker': 'an HTML fragment (a session page\'s asks badge, re-fetched live)',
+  'GET /asks/open/{key}': 'a redirect (a notification\'s tap, resolved to its session or its Asks item)',
   'GET /notify/open': 'a redirect (an agent\'s notification tap to an allowlisted address, re-checked on every tap; no document of its own)',
   'GET /static/': 'static files',
   'GET /sw.js': 'service worker script',
   'GET /tasks/{id}/attachments/{aid}': 'a file download',
   'GET /f/{id}': 'a file download (the signed link an agent fetches)',
   'GET /uploads/{id}/file': 'a file download (the owner\'s attachment thumbnail)',
-  'GET /attention/asks/{id}/attachments/{upload}': 'a file download, not a rendered page (an ask\'s attachment: its thumbnail and full-size view)',
+  'GET /asks/asks/{id}/attachments/{upload}': 'a file download, not a rendered page (an ask\'s attachment: its thumbnail and full-size view)',
   'GET /plugins/drafts/{id}/media/{n}': 'a file download (an outbound draft\'s image or video, on its card)',
   'GET /plugins/content-entries/{id}/media/{n}': 'a file download (a content entry\'s bound image or video, on its card)',
+  // The Lander needs a GitHub App of its own, which no server here has. Its page
+  // is drawn whole by the server, with nothing fetched or polled into it.
+  'GET /lander': 'not measured: 404 without MUSTER_LANDER (TestTheLandersPageIsPlain reads its markup)',
   // Shareable pages need MUSTER_PAGES and an agent-made page, which no server
   // here has: pages.spec.ts measures them (its own server, the same bar).
   'GET /pages': 'measured in pages.spec.ts (the Pages screen)',
@@ -203,11 +259,23 @@ const NOT_A_PAGE: Record<string, string> = {
   'GET /pages/{id}/preview': 'a redirect to /pages/{id}/view, the view\'s former address (no document of its own)',
   'GET /pages/{id}/versions/{v}/content': 'the sandboxed content document the owner\'s view frames',
   'GET /pages/{id}/versions/{v}/assets/{asset}': 'a file download (an author\'s image or video the owner\'s view hands its frame)',
+  'GET /pages/{id}/versions/{v}/assets/{asset}/stream': 'a JSON cap for a video\'s stream, which the owner\'s view\'s shell fetches (no document of its own)',
+  'GET /pages/{id}/live': 'event stream (the owner\'s view\'s live updates)',
   'GET /pages/{id}/card': 'a page card fragment the chat\'s live stream fetches and inserts (no document of its own)',
+  'GET /pages/{id}/switcher': 'the page view\'s switcher cards, a fragment its shell fetches and inserts (no document of its own)',
+  'GET /officers/{officer}/chat-log': 'an HTML fragment (an officer\'s Chat tab log, re-read into the tab; no document of its own)',
+  'GET /officers/{officer}/chat-questions': 'an HTML fragment (an officer\'s Chat tab questions slot, re-read into the tab; no document of its own)',
   'GET /pages/{id}/responses/{rid}/raw': 'a file download (one response\'s stored form, an admin\'s raw ⓘ)',
   'GET /s/{token}': 'measured in pages.spec.ts (a stranger\'s shell)',
   'GET /s/{token}/content': 'the sandboxed content document the shell frames',
   'GET /s/{token}/assets/{asset}': 'a file download (an author\'s image or video the shell hands its frame)',
+  'GET /s/{token}/assets/{asset}/stream': 'a JSON cap for a video\'s stream, which the link\'s shell fetches (no document of its own)',
+  'GET /s/{token}/card.png': 'an image (the picture a chat app draws of a share link; no document of its own)',
+  'GET /s/{token}/card.jpg': 'an image (the same, when it is a picture from the page; no document of its own)',
+  'GET /s/{token}/preview.mp4': 'a video (the one a chat app may play of a share link; no document of its own)',
+  'GET /pages/{id}/link-picture': 'an image (the share link\'s picture, on the page\'s own screen; no document of its own)',
+  'GET /s/{token}/live': 'event stream (an open shared page\'s live updates)',
+  'GET /page-media/{cap}': 'a media stream (a page\'s video or audio, in ranges, to its frame\'s player; no document of its own)',
 };
 
 const BAR = 0.01;
@@ -264,7 +332,7 @@ const pluginfix = (...args: string[]) =>
   execFileSync('go', ['run', './e2e/pluginfix', ...args], { cwd: repoRoot, env: { ...process.env, DATABASE_URL: dsn } }).toString().trim();
 
 // A chief agent with threads, so the panel's open state is a real one (intro,
-// the chat on screen named, the Sessions tab), not the "no chief" notice. Its own agent, removed afterwards.
+// the chat on screen named, the sessions dropdown), not the "no chief" notice. Its own agent, removed afterwards.
 const chiefName = 'e2e-cls-chief-' + Date.now().toString(36);
 function mkchief(del: boolean) {
   execFileSync('go', ['run', './e2e/mkchat'], {
@@ -316,7 +384,7 @@ for (const vp of viewports) {
       try {
         for (const [route, p] of Object.entries(PAGES)) {
           if (p.where !== 'shared') continue;
-          const url = p.url === 'ASK' ? `/attention/asks/${askID}` : p.url;
+          const url = p.url === 'ASK' ? `/asks/asks/${askID}` : p.url;
           const r = await measure(page, url, p.ready);
           seen.push(`${route} ${r.total}`);
           if (r.total >= BAR) bad.push(report(`${route} (${url})`, r));
@@ -459,8 +527,8 @@ for (const vp of viewports) {
       mkchief(false);
       try {
         // Opened: not a tap (a tap's shifts are excluded as input) but a click
-        // dispatched by script on a launcher — ChiefPanelToggle's markup, whose
-        // handler is delegated on document — so whatever the panel's loading
+        // dispatched by script on a launcher — a button carrying
+        // data-chief-panel-toggle, whose handler is delegated on document — so whatever the panel's loading
         // moves is counted.
         await measure(page, '/tasks');
         await resetCls(page);
@@ -537,6 +605,9 @@ test.describe('the full server', () => {
     return { ctx, page };
   }
 
+  // shareLink is a read link to main (made once, by the first viewport).
+  let shareLink = '';
+
   // A claude-code agent of this spec's own, created stopped through POST
   // /api/agents (lib/seed.ts: the terminal spec's path, which replaced the
   // deleted dispatch sheet), so its terminal page exists.
@@ -560,7 +631,17 @@ test.describe('the full server', () => {
         // main reported as a Claude pane: its sidebar row opens a rendered view.
         await rig.waitListed(page, 'data-mirror-claude');
         if (!ccAgent) ccAgent = await dispatchCC(page);
-        const urls: Record<string, string> = { VIEW: view, TERMINAL: term, AGENT_TERMINAL: `/agents/${ccAgent}/terminal` };
+        // A link to main, made through its Share page's own form, for the page
+        // a link's holder opens.
+        const sharePage = `/session-shares?host=${host}&session=main`;
+        if (!shareLink) {
+          await page.goto(morigin + sharePage);
+          await page.locator('#session-share-new button[type="submit"]').click();
+          const made = page.locator('#session-share-made input[type="text"]');
+          await expect(made, 'the Share page made a link').toHaveCount(1);
+          shareLink = new URL(await made.inputValue(), morigin).pathname;
+        }
+        const urls: Record<string, string> = { VIEW: view, TERMINAL: term, AGENT_TERMINAL: `/agents/${ccAgent}/terminal`, SHARE_PAGE: sharePage, SHARE_LINK: shareLink };
         for (const [route, p] of Object.entries(PAGES)) {
           if (p.where !== 'full') continue;
           const r = await measure(page, morigin + (urls[p.url] ?? p.url), p.ready);
@@ -838,6 +919,8 @@ const signedComposeEnv = {
   MUSTER_E2E_GOTRUE_SITE: signedURL,
   MUSTER_E2E_GOTRUE_PASSKEYS: 'true',
 };
+// The plugin the signed-in measurement's content entry sits under (pluginfix contententry).
+const clsContentPlugin = 'cls-content';
 test.describe('signed-in pages in gotrue mode', () => {
   let sserver: Running | undefined;
   test.use({ storageState: { cookies: [], origins: [] } });
@@ -862,6 +945,11 @@ test.describe('signed-in pages in gotrue mode', () => {
   });
   test.afterAll(async () => {
     await sserver?.stop();
+    try {
+      pluginfix('rmplugin', '1', clsContentPlugin);
+    } catch (e) {
+      console.log(`[cls] removing the content fixture: ${e}`);
+    }
     execFileSync('docker', ['compose', '-f', signedCompose, 'down', '-v'], { env: signedComposeEnv, stdio: 'inherit' });
     // The claim bound user 1 to this spec's GoTrue user: unbind it again, or the
     // next spec that claims the admin (gotrue-login does, without a reset of its
@@ -898,11 +986,16 @@ test.describe('signed-in pages in gotrue mode', () => {
     // wizard's own POST, as the form submits it.
     const made = await fp.request.post(signedURL + '/officers/new', {
       headers: { Origin: signedURL },
-      form: { template: 'blank', name: 'CLS officer', charter: 'Measure nothing; never post.', runtime: 'auto', wake: 'manual', mode: 'shadow' },
+      form: { template: 'blank', name: 'CLS officer', charter: 'Measure nothing; never post.', starter_prompts: 'What are you working on?\nWhat is waiting on me?\nWhat did you do today?', runtime: 'auto', wake: 'manual', mode: 'shadow' },
       maxRedirects: 0,
     });
     expect(made.status(), 'the officer was made').toBe(303);
     await first.close();
+    // A content entry of that officer's (the CONTENT_ENTRY url): no route makes
+    // one without an officer run, so the fixture does. The admin is user 1 (the
+    // claim bound it); rmplugin in afterAll removes it.
+    const entryID = pluginfix('contententry', '1', 'cls-officer:main', clsContentPlugin, 'example.social', 'A post measured for layout shift.');
+    expect(entryID, 'the content entry was made').toMatch(/^\d+$/);
 
     const bad: string[] = [];
     for (const vp of viewports) {
@@ -922,7 +1015,8 @@ test.describe('signed-in pages in gotrue mode', () => {
             : p.url === 'TEAM_CHIEF' ? `/teams/${teamID}/chief`
             : p.url === 'TEAM_CONNECTORS' ? `/teams/${teamID}/connectors` : p.url === 'TEAM_HOSTS' ? `/teams/${teamID}/hosts`
             : p.url === 'TEAM_PLUGINS' ? `/teams/${teamID}/plugins`
-            : p.url === 'OFFICER' ? '/officers/cls-officer:main' : p.url === 'OFFICER_EDIT' ? '/officers/cls-officer:main/edit' : p.url;
+            : p.url === 'OFFICER' ? '/officers/cls-officer:main' : p.url === 'OFFICER_EDIT' ? '/officers/cls-officer:main/edit'
+            : p.url === 'CONTENT_ENTRY' ? `/plugins/content-entries/${entryID}` : p.url;
           const r = await measure(page, signedURL + url, p.ready);
           console.log(`[cls ${vp.name}] ${route} ${r.total}`);
           if (r.total >= BAR) bad.push(report(`${vp.name} ${route}`, r));

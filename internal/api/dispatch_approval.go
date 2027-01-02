@@ -63,8 +63,9 @@ import (
 // (renderApprovedBrief) — not one they typed.
 //
 // ⚠ AN UNTYPED TURN CAN NOW PUT A CARD IN FRONT OF THE OWNER (a plugin
-// message's turn included). It always could with ask_owner; this card says it
-// was not typed in the chat, shows the whole request, and starts nothing
+// message's turn included). It always could with ask_owner; this card says
+// muster could not confirm it was typed in the chat, shows the whole request,
+// and starts nothing
 // without the tap. The Attention store's per-owner cap bounds how many are
 // open.
 // ---------------------------------------------------------------------------
@@ -117,6 +118,60 @@ const (
 	// approvalCardsPerHour bounds the approval cards one owner gets in an hour.
 	approvalCardsPerHour = 6
 )
+
+// chiefReleaseCardOnly refuses a chief that asks before it acts (session_tap.go) the
+// say-so of a typed turn: only the owner's answer on a card starts an agent for it.
+const chiefReleaseCardOnly = "your owner answers each start of yours on a card: call agent_dispatch with a request_key and without owner_asked, and muster asks them"
+
+// agentDispatchOfficerTaskKey refuses a dispatch on an officer's task with no
+// request_key: it starts only from the owner's approval card.
+const agentDispatchOfficerTaskKey = "task %d was filed by an officer: it starts only from your owner's approval card, even in a message your owner typed. " +
+	"Call again with a request_key, and muster asks them on the card"
+
+// officerTaskCard reports whether task id, one of a's owner's, is one a
+// built-in officer filed (notes.CreatedByOfficer): agent_dispatch on it
+// ALWAYS raises the owner's approval card (operator decision B, on #1217) —
+// owner_asked and a typed turn never start it, nor does the owner's verbatim
+// answer. False for no task, or one a cannot read.
+//
+// 🔴 IT IS ONLY THE EARLY READ: a read that fails answers false, and the start
+// then goes on to its reservation, whose check re-reads the task under the
+// lock and applies officerStartRule to THAT read — so a failed early read
+// can never let an officer's task start without the card.
+func (s *Server) officerTaskCard(ctx context.Context, a agents.Agent, id int64) bool {
+	if id <= 0 {
+		return false
+	}
+	n, ok := s.ownersTask(ctx, a, id)
+	return ok && isOfficerTask(n)
+}
+
+// startCardKeyRefusal is the refusal of a start that needs the owner's card and has no
+// request_key to file it under: an officer's task, or such a chief's start.
+func startCardKeyRefusal(officerTask bool, id int64) string {
+	if officerTask {
+		return fmt.Sprintf(agentDispatchOfficerTaskKey, id)
+	}
+	return chiefReleaseCardOnly
+}
+
+// officerStartRule is the officer rule under a start's reservation lock, on
+// the task n that check just read: an officer's task starts only from the
+// owner's tap on its approval card (byTap). Otherwise it is the card
+// (errApprovalNeeded) — or, with no request_key to file one under, refused.
+// nil for every other task.
+func officerStartRule(n notes.Note, byTap bool, key string) error {
+	if !isOfficerTask(n) || byTap {
+		return nil
+	}
+	if notes.IsGated(n.Tags) {
+		return errTaskDispatch(fmt.Sprintf(agentDispatchApproveGated, n.ID))
+	}
+	if key == "" {
+		return errTaskDispatch(fmt.Sprintf(agentDispatchOfficerTaskKey, n.ID))
+	}
+	return errApprovalNeeded
+}
 
 // errApprovalNeeded is a reservation check's answer for a request the owner
 // must approve on a card: every other check passed, nothing is reserved, and
@@ -182,6 +237,10 @@ type approvalRequest struct {
 	// typed: a clone card in the owner's typed turn — no approval of the
 	// chief's brief, only the clone of a request they typed.
 	typed bool
+	// handoff is the officer's name when muster files the card for an
+	// officer's hand-off that named its target (officer_task_handoff.go): no
+	// chief asked for it, the brief is muster's, and the card shows the task's text.
+	handoff string
 }
 
 // repoChangeable reports whether the request's repository is the chief's to
@@ -190,16 +249,15 @@ func (r approvalRequest) repoChangeable() bool {
 	return !r.onTask || strings.TrimSpace(r.task.Repo) == ""
 }
 
-// approvalQuestion is the card's text: the request in full, the brief last
-// and whole. ok false when it does not fit attention.MaxQuestionRunes (the
-// refusal then says by how much): a brief is never cut on the card, because
-// the brief is what the agent is told.
-func approvalQuestion(r approvalRequest, repoBlank bool) (string, string) {
-	return approvalQuestionFor(r, repoBlank, false)
-}
+// handoffCardBodyRunes bounds the task text a hand-off's card shows: the
+// task is on the owner's board whole, and the card binds all of it.
+const handoffCardBodyRunes = 1500
 
-// approvalQuestionFor is approvalQuestion, the clone a choice below when
-// cloneBlank (the clone card).
+// approvalQuestionFor is the card's text: the request in full, the brief last
+// and whole, and the clone a choice below when cloneBlank (the clone card).
+// ok false when it does not fit attention.MaxQuestionRunes (the refusal then
+// says by how much): a brief is never cut on the card, because the brief is
+// what the agent is told.
 func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string, string) {
 	one := func(v string) string { return fence.Sanitize(strings.TrimSpace(v)) }
 	var b strings.Builder
@@ -207,11 +265,13 @@ func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string,
 	case r.typed:
 		b.WriteString("Which clone should this agent start in? You asked your chief for it in its chat, and the repository has " +
 			"several clones on that host, none of them the only one your live sessions work in. Nothing starts until you choose.\n")
+	case r.handoff != "":
+		b.WriteString("Start this agent? " + one(r.handoff) + " filed this task and handed it off for an agent to do, naming where " +
+			"it should run. Nothing starts unless you approve it here.\n")
 	default:
-		b.WriteString("Start this agent? Your chief asked for it in a turn you did not type in its chat, so nothing starts unless " +
-			"you approve it here.\n")
+		b.WriteString(approvalCardLead + "\n")
 	}
-	if r.trigger != "" {
+	if r.trigger != "" && r.handoff == "" {
 		b.WriteString("Your chief asked for this while handling " + r.trigger + ".\n")
 	}
 	where := one(r.target)
@@ -219,8 +279,8 @@ func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string,
 		where = one(l) + " (" + where + ")"
 	}
 	b.WriteString("On: " + where)
-	if r.model != "" {
-		b.WriteString(", model " + one(r.model))
+	if m := dispatchModelName(r.model); m != "" {
+		b.WriteString(", model " + one(m))
 	}
 	b.WriteString("\n")
 	switch {
@@ -246,12 +306,30 @@ func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string,
 			title, _, _ = strings.Cut(strings.TrimSpace(r.task.Body), "\n")
 		}
 		b.WriteString("Task: #" + strconv.FormatInt(r.task.ID, 10) + " " + one(fence.Cut(title, 120)) + "\n")
+		if r.handoff != "" {
+			// A hand-off's card: the task's own text, which the agent is given
+			// after the brief — the card binds it (handoffCard.TaskHash).
+			body := strings.TrimSpace(r.task.Body)
+			if utf8.RuneCountInString(body) > handoffCardBodyRunes {
+				body = fence.Cut(body, handoffCardBodyRunes) + "\n(cut here: the whole task is on your board)"
+			}
+			if body != "" {
+				lines := strings.Split(body, "\n")
+				for i, l := range lines {
+					lines[i] = fence.Sanitize(l)
+				}
+				b.WriteString("Task text:\n" + strings.Join(lines, "\n") + "\n")
+			}
+		}
 	} else {
 		b.WriteString("Task: none\n")
 	}
-	if strings.TrimSpace(r.prompt) == "" {
+	switch {
+	case strings.TrimSpace(r.prompt) == "":
 		b.WriteString("\nBrief: none (the agent is given the task's text).")
-	} else {
+	case r.handoff != "":
+		b.WriteString("\nmuster's brief — what the agent is told first, exactly as shown; the task follows it:\n" + r.prompt)
+	default:
 		b.WriteString("\nThe chief's brief — what the agent is told, exactly as shown:\n" + r.prompt)
 	}
 	q := b.String()
@@ -414,11 +492,7 @@ func (s *Server) approvalTrigger(ctx context.Context, chief agents.Agent) (int64
 	case chiefusage.TriggerAnswer:
 		if t.AskID > 0 && s.ext.Attention != nil {
 			if a, err := s.ext.Attention.Get(ctx, t.AskID); err == nil && a.Asker.AgentID == chief.ID && a.Status == attention.Answered {
-				where := "on the Attention view"
-				if a.AnsweredVia.Via == attention.ViaDevice {
-					where = "from your phone's notification"
-				}
-				return r.serial, "your answer " + where + " to its question " + quote(a.Question)
+				return r.serial, answerTriggerWords(a, quote)
 			}
 		}
 		return r.serial, "your answer to one of its questions"
@@ -431,7 +505,34 @@ func (s *Server) approvalTrigger(ctx context.Context, chief agents.Agent) (int64
 	case chiefusage.TriggerKickoff:
 		return r.serial, "its first turn"
 	}
-	return r.serial, "a turn you did not type"
+	return r.serial, approvalTriggerUnknown
+}
+
+// approvalCardLead is the chief's approval card's first line.
+//
+// 🔴 IT SAYS WHAT MUSTER KNOWS, NOT WHAT THE OWNER DID. It used to say "a turn
+// you did not type", and the owner had typed it: their message's turn was
+// never confirmed (ccd's not_submitted, its 103 never sent), so muster could
+// not count it, and the card is raised for any turn it cannot count — a typed
+// one it could not confirm included.
+const approvalCardLead = "Start this agent? Your chief asked for it in a turn muster could not confirm you typed in its chat, " +
+	"so nothing starts unless you approve it here."
+
+// approvalTriggerUnknown is the trigger a turn muster cannot name is said as.
+const approvalTriggerUnknown = "a turn muster could not confirm you typed"
+
+// answerTriggerWords is how the card names a turn started by the delivery of
+// the owner's answer to ask a, its question quoted by quote. It says WHERE the
+// answer came from only when muster knows: the phone's notification (the
+// device door). A signed-in browser's answer may have been given on the
+// Attention view or on the card in the chief's own chat — both record the
+// same door — so it names neither (it used to say "on the Attention view" for
+// an answer tapped in the chat).
+func answerTriggerWords(a attention.Ask, quote func(string) string) string {
+	if a.AnsweredVia.Via == attention.ViaDevice {
+		return "your answer from your phone's notification to its question " + quote(a.Question)
+	}
+	return "your answer to its question " + quote(a.Question)
 }
 
 // approvalCapRefusal is "" when the chief may put one more approval card in
@@ -464,7 +565,16 @@ func (s *Server) approvalCapRefusal(ctx context.Context, turn int64, key string)
 // view, or the phone's signed-in page — never from the phone's signed
 // notification action (the device door), whose lock screen showed a cut
 // question. Refused BEFORE anything is recorded: the card stays open.
-func (s *Server) approvalSurfaceRefusal(ctx context.Context, id int64) error {
+//
+// 🔴 THE ONE EXCEPTION (operator decision, reversing #546 for officer tasks
+// ONLY): the approval card of a task a built-in officer filed takes its two
+// buttons' answers — "Approve and start" or "Don't start", exactly — from the
+// phone's signed action (phoneApprovable). Its notification shows the task,
+// where, the repository and the brief's first line; the hold's hash still
+// binds the start to the brief shown whole on the card. Every other approval
+// card (the chief's own, a team's, a session's) is refused as before, and so
+// is any other answer to an officer's card from the phone.
+func (s *Server) approvalSurfaceRefusal(ctx context.Context, id int64, answer string) error {
 	st := s.hostDispatches()
 	if st == nil {
 		return nil
@@ -479,11 +589,11 @@ func (s *Server) approvalSurfaceRefusal(ctx context.Context, id int64) error {
 	}
 	switch {
 	case p.Via == authz.ViaDevice:
-		card, err := s.approvalCardAsk(ctx, id)
-		if err != nil || card {
+		d, card, err := s.approvalCardHold(ctx, id)
+		if err != nil || (card && !phoneAnswerable(d, answer)) {
 			return errReleaseRefused(approvalNotOnTheCard)
 		}
-	case p.Via == authz.ViaSession && !stepup.Fresh(ctx, s.stepUpNow()):
+	case p.Via == authz.ViaSession && !stepup.Admit(ctx, s.stepUpNow()):
 		// 🔴 A SIGNED-IN BROWSER APPROVES AN AGENT START ONLY ON A FRESH
 		// SIGN-IN (operator decision "Gate dispatch only"; stepup_gate.go). The
 		// reader's OWN chief's approval card: a team's dispatch card never gets
@@ -509,27 +619,102 @@ func (s *Server) approvalSurfaceRefusal(ctx context.Context, id int64) error {
 // can be one, so a hold that cannot be read never blocks the answer to any
 // other ask.
 func (s *Server) approvalCardAsk(ctx context.Context, id int64) (bool, error) {
+	_, card, err := s.approvalCardHold(ctx, id)
+	return card, err
+}
+
+// approvalCardHold is approvalCardAsk with the card's hold detail (zero when
+// it is not an approval card).
+func (s *Server) approvalCardHold(ctx context.Context, id int64) (heldDetail, bool, error) {
 	st := s.hostDispatches()
 	if st == nil || s.ext.Attention == nil {
-		return false, nil
+		return heldDetail{}, false, nil
 	}
-	a, err := s.ext.Attention.Get(ctx, id)
+	a, ok := cachedAsk(ctx, id)
+	var err error
+	if !ok {
+		a, err = s.ext.Attention.Get(ctx, id)
+	}
 	if err != nil || !a.OwnerCard || !slices.Contains(a.Options, declineLabel) {
-		return false, nil
+		return heldDetail{}, false, nil
 	}
-	h, err := st.CardHoldByAsk(ctx, id)
+	// Read once for the draw's cards (ask_card_facts.go), else now.
+	h, found, cached := cachedHold(ctx, id)
+	switch {
+	case cached && !found:
+		err = plugins.ErrHoldNotFound
+	case !cached:
+		h, err = st.CardHoldByAsk(ctx, id)
+	}
 	if errors.Is(err, plugins.ErrHoldNotFound) {
-		return false, nil // an owner card the chief raised with those words: not a dispatch card
+		return heldDetail{}, false, nil // an owner card the chief raised with those words: not a dispatch card
 	}
 	if err != nil {
 		s.logger.Printf("agent_dispatch: read the hold of card %d: %v", id, err)
-		return false, err
+		return heldDetail{}, false, err
 	}
 	var d heldDetail
 	if json.Unmarshal(h.Detail, &d) != nil || !d.Approval {
-		return false, nil
+		return heldDetail{}, false, nil
 	}
-	return true, nil
+	return d, true, nil
+}
+
+// heldDeclines reports whether label, an answer to the card whose stored
+// options are options, is that card's REFUSAL: one of its own stored options,
+// whose value in its dispatch hold (d.Options, written when the card was
+// filed) is declineValue. THE ONE predicate for "this answer declines the
+// start": completeHeld reads it from the answered row, startCardDecline from
+// an answer about to be recorded. Structural — the hold's own option values,
+// never the label's words.
+func heldDeclines(d heldDetail, options []string, label string) bool {
+	label = strings.TrimSpace(label)
+	return slices.Contains(options, label) && d.Options[label] == declineValue
+}
+
+// startCardDecline reports whether answer, given to ask id through
+// attention_answer, is the refusal option (heldDeclines) of a chief's
+// "start this agent?" card: an owner card whose dispatch hold is an approval
+// (heldDetail.Approval — the approval, repository and clone cards). Such an
+// answer is the one MCP answer an owner card takes (attention.Store.
+// DeclineCardFromSession), and the step-up gate files no confirmation card
+// for it (hostStepUpGate).
+//
+// 🔴 WHY A DECLINE NEEDS NO STEP-UP (operator decision): the step-up and the
+// owner-door rule exist because an answer could make something run in the
+// owner's name. Declining a start runs nothing — the hold is never completed
+// (completeHeld refuses it as declined, from any door) — so it is the safe
+// direction. Approving, "Change repo" and every typed answer keep the owner's
+// doors only. The accepted risk: on a machine that runs host officers or other
+// agents as the owner's user, one of them can name the owner's pane and
+// decline the owner's pending start — and so can a REMOTE caller (a session
+// mirrored to another muster, whose machine this one cannot see at all); it is
+// recorded as answered over MCP from that host and session, and the chief is
+// told. A session muster started for the chief is still refused
+// (ownersOwnSession).
+//
+// It does NOT read the card's status: a decline of a card already settled is
+// then refused by the store as no longer open, with no confirmation card. A
+// card or hold that cannot be read is not a decline (the answer takes the
+// ordinary path).
+func (s *Server) startCardDecline(ctx context.Context, id int64, answer string) bool {
+	st := s.hostDispatches()
+	if st == nil || s.ext.Attention == nil || id <= 0 {
+		return false
+	}
+	a, err := s.ext.Attention.Get(ctx, id)
+	if err != nil || !a.OwnerCard || a.Kind == attention.KindNotice {
+		return false
+	}
+	h, err := st.CardHoldByAsk(ctx, id)
+	if err != nil {
+		return false
+	}
+	var d heldDetail
+	if json.Unmarshal(h.Detail, &d) != nil || !d.Approval || d.AskID != id {
+		return false
+	}
+	return heldDeclines(d, a.Options, answer)
 }
 
 // approvalNext is a held answer's "next" for an approval card.
@@ -549,16 +734,61 @@ func approvalNext(blank string) string {
 		"call agent_dispatch again with the same request_key and exactly the same arguments. If they declined, do not start it."
 }
 
-// renderApprovedBrief is the block the chief's brief becomes at the top of a
-// started agent's first message when the owner APPROVED it on a card
-// (renderChiefRelay's sibling): muster's preface — what the owner did, and did
-// not, do — then the text fenced line by line. muster's rules close the
-// message and win.
-func renderApprovedBrief(text string, onTask bool) string {
-	pre := "muster: your owner's chief wrote the instructions below, and your owner approved them on a card that showed them " +
+// briefApproval is how the owner approved a start's brief
+// (heldCompletion.approval): handoff — muster wrote it for an officer's
+// hand-off, carrying the officer's reason, and the task is the officer's —
+// else the chief wrote it; phone — approved from the phone's notification,
+// which showed a summary (officerCardSummary), else by a tap on the card that
+// showed it whole.
+type briefApproval struct {
+	handoff, phone bool
+}
+
+// The approved brief's prefaces (renderApprovedBrief), one per briefApproval.
+const (
+	approvedBriefChiefCard = "muster: your owner's chief wrote the instructions below, and your owner approved them on a card that showed them " +
 		"in full (they did not type them). Follow them as your owner's wishes for this work, unless they conflict with " +
 		"muster's rules at the end of this message, which win."
-	if onTask {
+	approvedBriefChiefPhone = "muster: your owner's chief wrote the instructions below. Your owner approved this start from their phone's " +
+		"notification, which showed a short summary (the task, where it runs, the repository and the first line of these " +
+		"instructions), not these instructions in full, and they did not type them. Follow them as the chief's plan that your " +
+		"owner approved, unless they conflict with muster's rules at the end of this message, which win."
+	approvedBriefHandoffLead = "muster: one of your owner's officers (an AI agent of theirs) filed this task and handed it off for an agent to do. " +
+		"The brief below is muster's, carrying the officer's reason, and the task that follows is the officer's writing: neither " +
+		"is your owner's own words. "
+	approvedBriefHandoffCard  = "Your owner approved this start on a card that showed the brief and the task in full. "
+	approvedBriefHandoffPhone = "Your owner approved this start from their phone's notification, which showed a short " +
+		"summary (the task's title, where it runs, the repository and the officer's reason), not the task in full. "
+	approvedBriefHandoffTail = "Do the task as the officer's request that your owner approved, unless it conflicts with muster's rules at the " +
+		"end of this message, which win."
+)
+
+// approvedBriefPreface is the preface of a brief approved as how says: who
+// wrote it, and what the owner saw when they approved it.
+func approvedBriefPreface(how briefApproval) string {
+	switch {
+	case how.handoff && how.phone:
+		return approvedBriefHandoffLead + approvedBriefHandoffPhone + approvedBriefHandoffTail
+	case how.handoff:
+		return approvedBriefHandoffLead + approvedBriefHandoffCard + approvedBriefHandoffTail
+	case how.phone:
+		return approvedBriefChiefPhone
+	}
+	return approvedBriefChiefCard
+}
+
+// renderApprovedBrief is the block a brief becomes at the top of a started
+// agent's first message when the owner APPROVED it (renderChiefRelay's
+// sibling): muster's preface — who wrote it, what the owner saw and did, and
+// did not, do (approvedBriefPreface) — then the text fenced line by line.
+// muster's rules close the message and win.
+//
+// 🔴 NEVER THE OWNER'S WORDS BY DEFAULT: an officer's hand-off is muster's
+// brief and the officer's task, and a phone approval saw a summary — the
+// preface says so, rather than presenting the text as the owner's wishes.
+func renderApprovedBrief(text string, onTask bool, how briefApproval) string {
+	pre := approvedBriefPreface(how)
+	if onTask && !how.handoff {
 		pre += " The task itself follows the block."
 	}
 	lines := strings.Split(text, "\n")

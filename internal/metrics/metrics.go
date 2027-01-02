@@ -77,7 +77,7 @@ var (
 
 	// PageLinkRequests counts requests to a page's share-link routes
 	// (/s/{token}…, internal/api pages.go) by route (shell, content, submit,
-	// upload) and outcome: served, not_found (unknown, not live or expired —
+	// upload, asset, live, card, video) and outcome: served, not_found (unknown, not live or expired —
 	// one answer for all) and throttled (too many failed lookups from one
 	// address). The token is never a label.
 	PageLinkRequests = promauto.NewCounterVec(prometheus.CounterOpts{
@@ -295,6 +295,17 @@ var (
 		Help: "Cross-process kickoff claim outcomes (won|lost|error|renew_lost|renew_error|shutdown_released|shutdown_release_failed|stale_swept).",
 	}, []string{"result"})
 
+	// ChiefPrimaryRollovers counts the automatic primary rollover's decisions
+	// on a chief whose primary chat is over its threshold
+	// (internal/api chief_primary_rollover.go): rolled (a fresh primary was
+	// made), not_idle (a turn, a delivery or another fresh primary was in the
+	// way; tried again next sweep) or failed (the switch errored). A primary
+	// under its threshold is not counted.
+	ChiefPrimaryRollovers = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "muster_chief_primary_rollovers_total",
+		Help: "Automatic chief primary rollovers of a primary over its threshold, by result (rolled|not_idle|failed).",
+	}, []string{"result"})
+
 	// TasksCreated counts tasks created through the HTTP API, by their derived
 	// producer source.
 	//
@@ -408,6 +419,16 @@ var (
 		Help:    "A request to a mirror host, frame written to answer read, by op and reason.",
 		Buckets: []float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 40},
 	}, []string{"op", "reason"})
+
+	// MirrorFramesDropped counts frames a mirror host sent that the hub's
+	// read loop read and could not use, by reason (mirror.FrameDrop: short_data,
+	// not_json, unknown_type). The link stays up; the first drop of each reason
+	// on a link is also logged (mirror.FrameDrops). unknown_type is version
+	// skew between the host and the server: zero in a same-version pair.
+	MirrorFramesDropped = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "muster_mirror_frames_dropped_total",
+		Help: "Frames a mirror host sent that the hub could not use, by reason.",
+	}, []string{"reason"})
 
 	// ViewDisconnects counts a session view's socket ENDING, by view and
 	// reason (mirror.Reason's vocabulary, plus client_left when the browser

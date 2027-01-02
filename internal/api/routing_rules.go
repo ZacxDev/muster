@@ -49,6 +49,10 @@ import (
 // A rule fills the gap those leave, and never overrides them.
 // ---------------------------------------------------------------------------
 
+// RoutingRulesTitle is the Routing rules page's name: its heading, and the
+// heading of its notice while plugins are off (requirePluginsOnFor).
+const RoutingRulesTitle = "Routing rules"
+
 const (
 	routingRulesPath     = "/rules"
 	routingRuleProposeTo = chiefusage.RuleProposeTool
@@ -268,7 +272,9 @@ func (s *Server) toolRoutingRulePropose(ctx context.Context, a agents.Agent, arg
 	}
 	s.logger.Printf("rules: %s proposed rule %d (%s) for plugin %s (card %d)", a.Name, r.ID, r.Action, p.Name, ask.ID)
 	s.proposalCardFiled(ask)
-	return toolJSON(map[string]any{"rule_id": r.ID, "state": r.State, "match": plugins.RuleSummary(r.Match), "action": r.Action,
+	// ask_id names the card, so the chief's chat draws it under this call
+	// (chief_chat_asks.go).
+	return toolJSON(map[string]any{"rule_id": r.ID, "ask_id": ask.ID, "state": r.State, "match": plugins.RuleSummary(r.Match), "action": r.Action,
 		"next": "Your owner approves or declines it with one tap. Until then nothing changes; handle this message as you would anyway."})
 }
 
@@ -360,6 +366,9 @@ func (s *Server) isRuleCard(ctx context.Context, a attention.Ask) bool {
 	if st == nil || !a.OwnerCard || a.Asker.AgentID <= 0 {
 		return false
 	}
+	if found, cached := cachedRule(ctx, a.ID); cached {
+		return found // read once for the draw's cards (ask_card_facts.go)
+	}
 	_, err := st.RuleByAsk(ctx, a.ID)
 	return err == nil
 }
@@ -367,7 +376,7 @@ func (s *Server) isRuleCard(ctx context.Context, a attention.Ask) bool {
 // --- the Rules page ---------------------------------------------------------------
 
 func (s *Server) registerRoutingRuleRoutes(mux Mux) {
-	mux.HandleFunc("GET "+routingRulesPath, s.requirePluginsOn(s.requireSession(s.handleRulesPage)))
+	mux.HandleFunc("GET "+routingRulesPath, s.requirePluginsOnFor(s.requireSession(s.handleRulesPage), RoutingRulesTitle))
 	mux.HandleFunc("POST "+routingRulesPath+"/{id}/disable", s.requirePluginsOn(s.requireOperatorWrite(s.handleRuleDisable)))
 	mux.HandleFunc("POST "+routingRulesPath+"/{id}/enable", s.requirePluginsOn(s.requireOperatorWrite(s.handleRuleEnable)))
 	mux.HandleFunc("POST "+routingRulesPath+"/{id}/delete", s.requirePluginsOn(s.requireOperatorWrite(s.handleRuleDelete)))
@@ -469,7 +478,7 @@ func (s *Server) renderRulesPage(w http.ResponseWriter, r *http.Request, code in
 	esc := html.EscapeString
 	var b strings.Builder
 	b.WriteString(`<section class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line" data-testid="rules-page">
-<h1 class="text-balance text-base font-semibold text-fg">Routing rules</h1>
+<h1 class="text-balance text-base font-semibold text-fg">` + RoutingRulesTitle + `</h1>
 <p class="text-sm text-fg2">` + RoutingRulesLead + `</p>
 `)
 	b.WriteString(problemNode(problem))
@@ -505,5 +514,5 @@ func (s *Server) renderRulesPage(w http.ResponseWriter, r *http.Request, code in
 <p class="text-sm text-fg2">How much your chief costs, and what the rules save: <a href="` + usagePath + `" class="text-accent underline">Usage</a>.</p>
 <a href="` + pluginsPath + `" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to plugins</a>
 </section>`)
-	s.writeNavDocument(w, r, code, "Routing rules", "", false, b.String())
+	s.writeNavDocument(w, r, code, RoutingRulesTitle, "", false, navCards(b.String(), ""))
 }

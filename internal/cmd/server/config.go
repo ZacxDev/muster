@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/ZacxDev/muster/internal/officers"
+	"github.com/ZacxDev/muster/internal/pages"
 	"maps"
 	"net"
 	"net/netip"
@@ -162,6 +163,9 @@ const (
 	// may stay stopped before it is destroyed. A Go duration, 336h when unset,
 	// "0"/"off" turns the reaper off, refused below 1h otherwise.
 	envAgentReapStoppedAfter = "MUSTER_AGENT_REAP_STOPPED_AFTER"
+	// envAgentSleepAfter is how long an agent is idle before muster puts it to
+	// sleep (internal/api agent_sleep.go): done=15m,failed=1h,idle=2h; 0 or off.
+	envAgentSleepAfter = "MUSTER_AGENT_SLEEP_AFTER"
 	// The officer runtime (internal/officers, docs/officers.md): MUSTER_OFFICERS
 	// is a JSON array of declared officers, each officer's HQ token is read from
 	// MUSTER_OFFICER_TOKEN_<NAME> (officers.TokenEnvPrefix, read inside
@@ -212,9 +216,28 @@ const (
 	envUsagePing       = "MUSTER_USAGE_PING"
 	envUsagePingURL    = "MUSTER_USAGE_PING_URL"
 	envUsagePingDeploy = "MUSTER_DEPLOY_MODE"
+	// The update check (internal/updatecheck; docs/upgrading.md): ON by
+	// default; off turns it off, and so does DO_NOT_TRACK, always, with the
+	// usage ping's own rule (usageping.Decide). The URL overrides GitHub's
+	// latest-release address (a test stub, a mirror of GitHub).
+	envUpdateCheck    = "MUSTER_UPDATE_CHECK"
+	envUpdateCheckURL = "MUSTER_UPDATE_CHECK_URL"
+	// Opt-in error reports (internal/errlog report.go; docs/errors.md): OFF
+	// unless the URL is set — the intake, another muster server's POST
+	// /api/error-reports — and then the token, that intake's error-report
+	// access key, is required too.
+	envErrorReportURL   = "MUSTER_ERROR_REPORT_URL"
+	envErrorReportToken = "MUSTER_ERROR_REPORT_TOKEN"
 	// The OpenRouter model suggestions are generated with (suggest.DefaultModel
 	// when unset), spelled as OpenRouter's model list names it.
 	envSuggestModel = "MUSTER_SUGGEST_MODEL"
+	// An ask's headline summary (internal/suggest headline.go, internal/api
+	// ask_headline.go): "off" is the kill switch — no summary is asked for,
+	// and an ask with no headline shows its question's first sentence. The
+	// model is MUSTER_ASK_HEADLINE_MODEL (suggest.DefaultHeadlineModel when
+	// unset), spelled as OpenRouter's model list names it.
+	envAskHeadlines     = "MUSTER_ASK_HEADLINES"
+	envAskHeadlineModel = "MUSTER_ASK_HEADLINE_MODEL"
 	// The Idle section (internal/ui/idle_section.go): how long an entry must
 	// have had no activity to be drawn in the sidebar's collapsed "Idle" group. Days ("14d") or a Go duration, 14d when unset, "0"/"off" turns it
 	// off, refused outside 1h–365d otherwise.
@@ -290,6 +313,12 @@ const (
 	// agents. Non-empty (with task routing on) is what offers the chief
 	// agent_dispatch, for the listed owners only; empty, it is not offered.
 	envChiefDispatchOwners = "MUSTER_CHIEF_DISPATCH_OWNERS"
+	// The OFFICER LANE's caps per owner (internal/api officer_lane.go): how
+	// many agents started on officers' tasks may be live at once, and how many
+	// such starts in 24 hours. Separate from the chief's own caps; unset means
+	// plugins.DefaultOfficerLaneLive / DefaultOfficerLanePerDay.
+	envOfficerDispatchLive   = "MUSTER_OFFICER_DISPATCH_LIVE"
+	envOfficerDispatchPerDay = "MUSTER_OFFICER_DISPATCH_PER_DAY"
 	// envTeamsOnServerPool is the TEAMS (ids, comma-separated) whose Claude Code
 	// agents — the team chief first — run on the server's Claude pool
 	// (MUSTER_AGENT_CC_ACCOUNTS), as an admin's do (team sharing phase 4,
@@ -314,11 +343,19 @@ const (
 	// are sent (live).
 	envChiefNudges  = "MUSTER_CHIEF_NUDGES"
 	envSessionState = "MUSTER_SESSION_STATE"
-	envFleetDigest  = "MUSTER_FLEET_DIGEST"
-	// envFleetOrchestration is off (the default) or propose: the chief's fleet
-	// write tools and the digest's proposal cards (internal/api
-	// fleet_actions.go). Later phases add shadow and live.
-	envFleetOrchestration   = "MUSTER_FLEET_ORCHESTRATION"
+	// envManagedSessions turns on managed sessions (docs/managed-sessions.md).
+	envManagedSessions = "MUSTER_MANAGED_SESSIONS"
+	envFleetDigest     = "MUSTER_FLEET_DIGEST"
+	// envFleetCairn: the chief's session_arc and session_cairn_search tools
+	// and the session view's arc line (internal/api session_arc.go,
+	// session_cairn_search.go). Off by default.
+	envFleetCairn = "MUSTER_FLEET_CAIRN"
+	// (MUSTER_FLEET_ORCHESTRATION, fleet proposals, was removed: it is no
+	// longer read and, like any unknown MUSTER_* name, is ignored.)
+	// envChiefPrimaryRolloverTokens: the chief's automatic primary rollover
+	// threshold (internal/api chief_primary_rollover.go); 0 turns it off.
+	envChiefPrimaryRolloverTokens = "MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS"
+
 	envChiefNudgeIdle       = "MUSTER_CHIEF_NUDGE_IDLE"
 	envChiefNudgeHourlyCap  = "MUSTER_CHIEF_NUDGE_HOURLY_CAP"
 	envChiefNudgeLiveOwners = "MUSTER_CHIEF_NUDGE_LIVE_OWNERS"
@@ -346,9 +383,15 @@ const (
 	// unknown entry still refuses to boot.
 	envChiefSessionRuntimes = "MUSTER_CHIEF_SESSION_RUNTIMES"
 	// How long a sign-in stays fresh enough to TYPE into a mirrored session
-	// (internal/stepup): a Go duration, 30m when unset, refused outside
-	// 1m–24h. Freshness is per browser session, never per user.
+	// (internal/stepup): a Go duration, 1h when unset, refused outside
+	// 1m–24h. It slides: every step-up action that succeeds resets it.
+	// Freshness is per browser session, never per user.
 	envStepUpWindow = "MUSTER_STEPUP_WINDOW"
+	// The hard cap on the sliding step-up window (internal/stepup MaxAge): how
+	// long after a sign-in or confirm a step-up action can still be fresh,
+	// however busy the session. A Go duration, 12h when unset (or the window,
+	// if that is longer), refused outside 1m–168h or below the window.
+	envStepUpMaxAge = "MUSTER_STEPUP_MAX_AGE"
 	// How often every live socket and event stream a page holds sends a
 	// heartbeat (internal/ui/live.go): a Go duration, 15s when unset, refused
 	// outside 250ms–5m. A page replaces a stream silent for about two of them.
@@ -357,8 +400,9 @@ const (
 	// The morning report (internal/morning; docs/features.md#morning-report):
 	// on/off, and the zone its fixed 08:00 is read in — a server setting,
 	// since muster stores no time zone per owner yet.
-	envMorningReport   = "MUSTER_MORNING_REPORT"
-	envMorningReportTZ = "MUSTER_MORNING_REPORT_TZ"
+	envMorningReport     = "MUSTER_MORNING_REPORT"
+	envMorningReportTZ   = "MUSTER_MORNING_REPORT_TZ"
+	envMorningReportPush = "MUSTER_MORNING_REPORT_PUSH"
 
 	// THE ASK LOG (internal/asklog, internal/api/ask_log.go, docs/asks.md;
 	// asklog_config.go parses them): its switch (off by default), how long
@@ -368,6 +412,13 @@ const (
 	envAskLogTextTTL  = "MUSTER_ASK_LOG_TEXT_TTL"
 	envAskLogClassify = "MUSTER_ASK_LOG_CLASSIFY"
 
+	// THE LANDER (internal/lander, lander.go, docs/lander.md): what it lands
+	// on, its own GitHub App's private key, and its reviewers' key. Off unless
+	// the first is set; then all three are required.
+	envLander          = "MUSTER_LANDER"
+	envLanderAppKey    = "MUSTER_LANDER_APP_KEY"
+	envLanderReviewKey = "MUSTER_LANDER_REVIEW_KEY"
+
 	// SHAREABLE PAGES (internal/pages, internal/api/pages.go, docs/pages.md):
 	// agents publish pages and ask for share links; off by default, and it
 	// needs a database.
@@ -375,6 +426,12 @@ const (
 	// The bytes one page's files may hold in all (pages.DefaultUploadBytesPerPage
 	// when unset), a byte count from 1 MiB to 100 GiB.
 	envPagesUploadBytes = "MUSTER_PAGES_UPLOAD_BYTES"
+	// A page's author assets (internal/pages asset.go): the bytes one may be
+	// (1 MiB to pages.MaxAssetBytesCeiling, 4 GiB), the bytes a page's may be
+	// in all (1 MiB to 100 GiB) and how many a page may hold (1 to 10000).
+	envPagesAssetMaxBytes  = "MUSTER_PAGES_ASSET_MAX_BYTES"
+	envPagesAssetsMaxBytes = "MUSTER_PAGES_ASSETS_MAX_BYTES"
+	envPagesAssetsMaxCount = "MUSTER_PAGES_ASSETS_MAX_COUNT"
 	// The public pages listener (api.PagesPublicSurface): an address,
 	// `[host]:port`, on which ONLY share links are served, and the base URL
 	// the links handed on are written under. Both or neither, and only with
@@ -529,6 +586,23 @@ const (
 	envChiefSessionsKey        = "MUSTER_CHIEF_SESSIONS_OPENROUTER_KEY"
 	envChiefSessionsDailyUSD   = "MUSTER_CHIEF_SESSIONS_DAILY_USD"
 	envChiefSessionsSessionUSD = "MUSTER_CHIEF_SESSIONS_SESSION_USD"
+	// envChiefFallbackModel is the OpenRouter model the chief's "Continue on
+	// OpenRouter" starts on (chiefsessions.go, api chief_limit.go).
+	envChiefFallbackModel = "MUSTER_CHIEF_FALLBACK_MODEL"
+	// Codex in muster's containers (codexcontainers.go): the switch, the OpenAI
+	// key it spends on, and the limits on a day and on one chat.
+	envCodexContainers = "MUSTER_CODEX_CONTAINERS"
+	envCodexOpenAIKey  = "MUSTER_CODEX_OPENAI_API_KEY"
+	envCodexDailyUSD   = "MUSTER_CODEX_DAILY_USD"
+	envCodexChatUSD    = "MUSTER_CODEX_CHAT_USD"
+	// Chat inside a preview (previewchat.go): the OpenRouter management key's
+	// file (the switch), the minted key's USD limit, each preview's daily cap
+	// and the model.
+	envPreviewChatProvisioningKeyFile = "MUSTER_OPENROUTER_PROVISIONING_KEY_FILE"
+	envPreviewChatKeyLimitUSD         = "MUSTER_PREVIEW_CHAT_KEY_LIMIT_USD"
+	envPreviewChatDailyUSD            = "MUSTER_PREVIEW_CHAT_DAILY_USD"
+	envPreviewChatModels              = "MUSTER_PREVIEW_CHAT_MODELS"
+	envPreviewChatVisionModel         = "MUSTER_PREVIEW_CHAT_VISION_MODEL"
 
 	// --- agent provisioning (see provisioner.go) ---
 	envAgentProvisioner  = "MUSTER_AGENT_PROVISIONER"
@@ -585,6 +659,10 @@ const (
 	envAgentCCAccounts    = "MUSTER_AGENT_CC_ACCOUNTS"
 	envAgentCCTokenPrefix = "MUSTER_AGENT_CC_TOKEN_"
 	envAgentCCStorage     = "MUSTER_AGENT_CC_STORAGE_SIZE"
+	// envAgentCCEphemeral is a claude-code agent container's ephemeral-storage
+	// request and limit (agentspec.ClaudeCodeConfig.EphemeralStorage). Unset
+	// is defaultAgentCCEphemeral; "0" sets none.
+	envAgentCCEphemeral = "MUSTER_AGENT_CC_EPHEMERAL_STORAGE"
 
 	// The account pool's two limits (internal/ccpool.Limits): how long an
 	// account rests after a `rate_limited` whose message states no readable reset
@@ -696,6 +774,11 @@ const (
 	// A fake chat-completions URL the officer charter summary's model is
 	// pointed at (on a fixed invented key). Read only by e2eupstreams.go.
 	envE2ECharterSummaryURL = "MUSTER_E2E_CHARTER_SUMMARY_URL"
+	// A fake OpenRouter API base for chat inside previews: its key-management
+	// API (<base>/v1/keys) and its messages endpoint (<base>/v1/messages), so
+	// the preview chat's spec never calls the real provider. Read only by
+	// e2eupstreams.go.
+	envE2EOpenRouterAPI = "MUSTER_E2E_OPENROUTER_API"
 	// The GoTrue verifier's clock skew (a Go duration) instead of
 	// gotrue.DefaultSkew, so the specs that outlive an access token wait
 	// seconds rather than 35 s. Read only by e2egotrue.go.
@@ -823,6 +906,11 @@ var headerName = regexp.MustCompile(`^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$`)
 type config struct {
 	Port     int
 	Database string
+	// NoMigrate makes buildApp CHECK the schema (db.CheckCurrent) instead of
+	// migrating it. Never read from the environment: only `muster server
+	// demo-seed ask` sets it (demoseed_cmd.go), a second process that must not
+	// move the schema under the running server.
+	NoMigrate bool
 	// DatabaseFallback is DATABASE_URL_FILE's URL when DATABASE_URL is set as
 	// well (databaseFallback, main): tried with its credentials only when
 	// Postgres refuses Database's login (connectDatabase). "" for none.
@@ -898,6 +986,9 @@ type config struct {
 	// AgentReapStoppedAfter is MUSTER_AGENT_REAP_STOPPED_AFTER
 	// (api.DefaultAgentReapStoppedAfter when unset; 0 = the reaper is off).
 	AgentReapStoppedAfter time.Duration
+	// AgentSleep is MUSTER_AGENT_SLEEP_AFTER (api.DefaultAgentSleepAfter when
+	// unset; the zero value = no agent sleeps).
+	AgentSleep api.AgentSleepAfter
 	// Officers is MUSTER_OFFICERS parsed, each with its token
 	// (officers.Parse). Empty: the officer runtime is off.
 	Officers []officers.Officer
@@ -942,8 +1033,22 @@ type config struct {
 	UsagePing       usageping.Decision
 	UsagePingURL    string
 	UsagePingDeploy string
+	// UpdateCheck is the update check's decision (usageping.Decide over
+	// MUSTER_UPDATE_CHECK and DO_NOT_TRACK); UpdateCheckURL its address (""
+	// is updatecheck.LatestURL).
+	UpdateCheck    usageping.Decision
+	UpdateCheckURL string
+	// ErrorReportURL and ErrorReportToken are the opt-in error reports'
+	// intake and its key; "" (the default) sends nothing (errorreport.go).
+	ErrorReportURL   string
+	ErrorReportToken string
 	// SuggestModel is MUSTER_SUGGEST_MODEL (suggest.DefaultModel unset).
 	SuggestModel string
+	// AskHeadlinesOff is MUSTER_ASK_HEADLINES=off: no ask headline summary is
+	// made. AskHeadlineModel is MUSTER_ASK_HEADLINE_MODEL
+	// (suggest.DefaultHeadlineModel unset).
+	AskHeadlinesOff  bool
+	AskHeadlineModel string
 	// AgentsIdleAfter is MUSTER_AGENTS_IDLE_AFTER (ui.DefaultIdleSectionAfter
 	// when unset; 0 = no Idle section). AgentsIdleAfterRaw is the value as
 	// set ("" unset), for the banner.
@@ -994,6 +1099,10 @@ type config struct {
 	TaskRouting            bool
 	ChiefDispatchOwnersRaw string
 	ChiefDispatchOwners    map[int64]bool
+	// OfficerDispatchLive and OfficerDispatchPerDay are
+	// MUSTER_OFFICER_DISPATCH_LIVE / _PER_DAY (0: the default).
+	OfficerDispatchLive   int
+	OfficerDispatchPerDay int
 	// TeamsOnServerPool is MUSTER_TEAMS_ON_SERVER_POOL, parsed (loadConfig
 	// refuses one that does not parse; boot refuses an id that is not a team,
 	// checkTeamsOnServerPool).
@@ -1005,6 +1114,10 @@ type config struct {
 	// ChiefDispatchModels is MUSTER_CHIEF_DISPATCH_MODELS, parsed
 	// (parseDispatchModels): the model card's OpenRouter models.
 	ChiefDispatchModels []string
+	// ChiefPrimaryRolloverTokens is MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS
+	// (default api.DefaultChiefPrimaryRolloverTokens; 0: the rollover is off).
+	ChiefPrimaryRolloverTokens int64
+
 	// ChiefNudges is MUSTER_CHIEF_NUDGES=1; ChiefNudgeIdle, ChiefNudgeHourlyCap
 	// and ChiefNudgeLiveOwners its settings (loadConfig refuses a value that
 	// does not parse).
@@ -1022,13 +1135,16 @@ type config struct {
 	// SessionState runs session state's pass (MUSTER_SESSION_STATE=1; off by
 	// default): every session's state and its episodes (internal/sessionstate).
 	SessionState bool
+	// ManagedSessions is MUSTER_MANAGED_SESSIONS=1 (off by default): sessions
+	// their owner asks their chief to keep going (docs/managed-sessions.md).
+	ManagedSessions bool
 	// FleetDigest turns on the chief panel's fleet digest card and
 	// fleet_list's fleet fields (MUSTER_FLEET_DIGEST=1; off by default).
 	FleetDigest bool
-	// FleetPropose is MUSTER_FLEET_ORCHESTRATION=propose (off by default):
-	// the chief proposes actions on the owner's sessions, each sent only on
-	// the owner's tap. It needs FleetDigest (the cards are the digest's).
-	FleetPropose           bool
+	// FleetCairn offers the chief session_arc and session_cairn_search and
+	// adds a session's arc to session_context (MUSTER_FLEET_CAIRN=1; off by
+	// default).
+	FleetCairn             bool
 	ChiefNudgeAskThreshold float64
 	// MorningReport runs the morning report (MUSTER_MORNING_REPORT=1; off by
 	// default) on the schedule MorningReportAt: 08:00 (morning.ReportHour) in
@@ -1036,6 +1152,10 @@ type config struct {
 	// which Go reads as UTC when the host names none).
 	MorningReport   bool
 	MorningReportAt morning.Schedule
+	// MorningReportPush sends each day's report to its owner's devices
+	// (MUSTER_MORNING_REPORT_PUSH=1; off by default: the report is stored
+	// and reachable either way).
+	MorningReportPush bool
 
 	// DialDenyPrivate is MUSTER_DIAL_DENY_PRIVATE=1 (off by default): the
 	// postgres connector dials its database through safedial (dialGuard).
@@ -1048,10 +1168,19 @@ type config struct {
 	// AskLog is the ask log's configuration (asklog_config.go).
 	AskLog askLogConfig
 
+	// Lander is the merge queue (MUSTER_LANDER and its two keys, lander.go);
+	// nil while off.
+	Lander *api.LanderConfig
 	// Pages turns shareable pages on (MUSTER_PAGES=1; off by default).
 	Pages bool
 	// PagesUploadBytes is MUSTER_PAGES_UPLOAD_BYTES (0: the default).
 	PagesUploadBytes int64
+	// PagesAssetMaxBytes, PagesAssetsMaxBytes and PagesAssetsMaxCount are
+	// MUSTER_PAGES_ASSET_MAX_BYTES, MUSTER_PAGES_ASSETS_MAX_BYTES and
+	// MUSTER_PAGES_ASSETS_MAX_COUNT (0: the default).
+	PagesAssetMaxBytes  int64
+	PagesAssetsMaxBytes int64
+	PagesAssetsMaxCount int
 	// PagesPublicListen is MUSTER_PAGES_PUBLIC_LISTEN, the public pages
 	// listener's address ("" : none), and PagesPublicPort its port.
 	PagesPublicListen string
@@ -1072,6 +1201,10 @@ type config struct {
 	// StepUpWindow is internal/stepup's freshness window (MUSTER_STEPUP_WINDOW;
 	// stepup.DefaultWindow when unset). loadConfig refuses an out-of-bounds one.
 	StepUpWindow time.Duration
+	// StepUpMaxAge is the sliding window's hard cap (MUSTER_STEPUP_MAX_AGE; 0
+	// when unset: stepup.MaxAge's default). loadConfig refuses one out of
+	// bounds or shorter than the window.
+	StepUpMaxAge time.Duration
 	// LiveHeartbeat is MUSTER_LIVE_HEARTBEAT (0 when unset: ui's default).
 	// loadConfig refuses an out-of-bounds one.
 	LiveHeartbeat time.Duration
@@ -1173,15 +1306,21 @@ type config struct {
 	// as it did before this knob existed.
 	AgentProvisioner string
 
-	// ChiefRuntime is MUSTER_CHIEF_RUNTIME: "" or "compose" (composechief.go),
-	// which runs the chief in the docker compose install's `chief` container
-	// and sets the agent plane above itself. ChiefSpecDir is the shared
-	// volume's mount point (MUSTER_CHIEF_SPEC_DIR); ChiefClaudeToken is the
-	// chief's Claude subscription token (MUSTER_CHIEF_CLAUDE_TOKEN), "" for the
-	// OpenRouter key through the LLM proxy.
-	ChiefRuntime     string
-	ChiefSpecDir     string
-	ChiefClaudeToken string
+	// ChiefRuntime is MUSTER_CHIEF_RUNTIME (composechief.go): "compose", which
+	// runs the chief in the docker compose install's `chief` container and sets
+	// the agent plane above itself; "host", the chief on a machine each user
+	// chooses; or "none", the chief only where the agent provisioner runs it.
+	// After loadConfig it is never "": an unset value is resolved by
+	// chiefRuntimeDefault (host with no agent provisioner, none beside one;
+	// three components PR 5c), and ChiefRuntimeDefaulted records that it was.
+	// ChiefSpecDir is the shared volume's mount point (MUSTER_CHIEF_SPEC_DIR);
+	// ChiefClaudeToken is the chief's Claude subscription token
+	// (MUSTER_CHIEF_CLAUDE_TOKEN), "" for the OpenRouter key through the LLM
+	// proxy.
+	ChiefRuntime          string
+	ChiefRuntimeDefaulted bool
+	ChiefSpecDir          string
+	ChiefClaudeToken      string
 	// ChiefLLMModel is MUSTER_CHIEF_LLM_MODEL: the OpenRouter model the
 	// chief's requests are pinned to when it runs on the OpenRouter key
 	// (api.DefaultChiefLLMModel when unset).
@@ -1195,6 +1334,12 @@ type config struct {
 	// ChiefSessions is the chief's OpenRouter sessions' spend door
 	// (chiefsessions.go): On when MUSTER_CHIEF_SESSIONS_OPENROUTER=1.
 	ChiefSessions chiefSessionsConfig
+	// CodexContainers is Codex in muster's containers (codexcontainers.go): On
+	// when MUSTER_CODEX_CONTAINERS=1.
+	CodexContainers codexContainersConfig
+	// PreviewChat is chat inside a preview (previewchat.go): On when
+	// MUSTER_OPENROUTER_PROVISIONING_KEY_FILE is set.
+	PreviewChat previewChatConfig
 
 	// AgentGateway names the agent runtime whose chat wire this deployment talks:
 	// one of gatewayChoices. Default gatewayNone, which leaves
@@ -1366,6 +1511,9 @@ type config struct {
 	AgentCCTokens       map[string]string
 	// AgentCCStorage is the claude-code kind's /data volume size ("" = 10Gi).
 	AgentCCStorage string
+	// AgentCCEphemeral is MUSTER_AGENT_CC_EPHEMERAL_STORAGE as read ("" =
+	// unset: defaultAgentCCEphemeral; "0" = none). agentCCEphemeral resolves it.
+	AgentCCEphemeral string
 	// AgentCCCooldown and AgentCCMaxJobs are the account pool's limits
 	// (MUSTER_AGENT_CC_RATE_LIMIT_COOLDOWN, MUSTER_AGENT_CC_MAX_CONCURRENT_JOBS);
 	// zero is unset: ccpool.DefaultCooldown for the cooldown, and NO cap.
@@ -1701,11 +1849,17 @@ func splitList(v string) []string {
 }
 
 // parseOwnerIDs parses a comma list of positive user ids. Empty is no owners.
-// defaultDispatchModels is MUSTER_CHIEF_DISPATCH_MODELS when it is unset: four
-// coding models, each in OpenRouter's public model list when the design was
-// written. Configuration, not a recommendation: the host still checks each one
-// against its own opencode's list at the spawn (bad_model).
-var defaultDispatchModels = []string{"qwen/qwen3-coder", "moonshotai/kimi-k2-0905", "z-ai/glm-4.6", "deepseek/deepseek-v3.2"}
+// maxOfficerLaneCap bounds MUSTER_OFFICER_DISPATCH_LIVE and _PER_DAY: the
+// lane is meant to be small.
+const maxOfficerLaneCap = 100
+
+// defaultDispatchModels is MUSTER_CHIEF_DISPATCH_MODELS when it is unset: the
+// two OpenRouter models the operator chose to be offered (the earlier four
+// had aged out of use), each in OpenRouter's public model list when it was
+// set. Configuration, not a recommendation: the host still checks each one
+// against its own opencode's list at the spawn (bad_model), and the chief's
+// model fields list only those still in the catalogue.
+var defaultDispatchModels = []string{"deepseek/deepseek-v4.1-flash", "openai/gpt-6-luna"}
 
 // maxDispatchModels bounds the list: the card holds Claude, the list and the
 // typed-id option, at most attention.MaxOptions (10) together.
@@ -1866,6 +2020,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		AgentCCImage:              strings.TrimSpace(getenv(envAgentCCImage)),
 		AgentCCAccountNames:       splitList(getenv(envAgentCCAccounts)),
 		AgentCCStorage:            strings.TrimSpace(getenv(envAgentCCStorage)),
+		AgentCCEphemeral:          strings.TrimSpace(getenv(envAgentCCEphemeral)),
 		AgentCCBypassPools:        splitList(getenv(envAgentCCBypassPools)),
 		AgentNetpolFromNS:         strings.TrimSpace(getenv(envAgentNetpolFromNS)),
 		AgentNetpolFromLabels:     strings.TrimSpace(getenv(envAgentNetpolFromLabels)),
@@ -2043,6 +2198,11 @@ func loadConfig(getenv func(string) string) (config, error) {
 		return config{}, fmt.Errorf("invalid %s: %w", envStepUpWindow, err)
 	}
 	c.StepUpWindow = w
+	ma, err := stepup.ParseMaxAge(getenv(envStepUpMaxAge), w)
+	if err != nil {
+		return config{}, fmt.Errorf("invalid %s: %w", envStepUpMaxAge, err)
+	}
+	c.StepUpMaxAge = ma
 	hb, err := ui.ParseLiveHeartbeat(strings.TrimSpace(getenv(envLiveHeartbeat)))
 	if err != nil {
 		return config{}, fmt.Errorf("invalid %s: %w", envLiveHeartbeat, err)
@@ -2063,7 +2223,13 @@ func loadConfig(getenv func(string) string) (config, error) {
 		return config{}, err
 	}
 	c.AgentReapStoppedAfter = d
+	if c.AgentSleep, err = api.ParseAgentSleepAfter(getenv(envAgentSleepAfter)); err != nil {
+		return config{}, fmt.Errorf("invalid %s: %w", envAgentSleepAfter, err)
+	}
 	if c.Officers, err = officers.Parse(getenv(envOfficers), getenv, c.AgentNamespacePrefix); err != nil {
+		return config{}, err
+	}
+	if c.Lander, err = parseLander(getenv); err != nil {
 		return config{}, err
 	}
 	// read_at "release": the tag of the release this binary IS, from its own
@@ -2133,6 +2299,13 @@ func loadConfig(getenv func(string) string) (config, error) {
 	default:
 		return config{}, fmt.Errorf("invalid %s %q: want off (the kill switch) or on", envSuggest, v)
 	}
+	switch v := strings.ToLower(strings.TrimSpace(getenv(envAskHeadlines))); v {
+	case "", "on", "1", "true":
+	case "off", "0", "false":
+		c.AskHeadlinesOff = true
+	default:
+		return config{}, fmt.Errorf("invalid %s %q: want off or on", envAskHeadlines, v)
+	}
 	switch v := strings.ToLower(strings.TrimSpace(getenv(envCharterSummary))); v {
 	case "", "on", "1", "true":
 	case "off", "0", "false":
@@ -2152,6 +2325,20 @@ func loadConfig(getenv func(string) string) (config, error) {
 		}
 	}
 	c.UsagePingDeploy = usageping.Deploy(getenv, getenv(envUsagePingDeploy) == usageping.DeployCompose)
+	updateCheck, err := usageping.Decide(envUpdateCheck, getenv(envUpdateCheck), getenv(usageping.DoNotTrackEnv))
+	if err != nil {
+		return config{}, fmt.Errorf("invalid %w: want off or on", err)
+	}
+	c.UpdateCheck = updateCheck
+	c.UpdateCheckURL = strings.TrimSpace(getenv(envUpdateCheckURL))
+	if c.UpdateCheckURL != "" {
+		if u, perr := url.Parse(c.UpdateCheckURL); perr != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			return config{}, fmt.Errorf("invalid %s: want an http(s) URL", envUpdateCheckURL)
+		}
+	}
+	if c.ErrorReportURL, c.ErrorReportToken, err = errorReportConfig(getenv); err != nil {
+		return config{}, err
+	}
 	c.FocusModel = strings.TrimSpace(getenv(envFocusModel))
 	if c.FocusModel == "" {
 		c.FocusModel = focus.DefaultModel
@@ -2159,6 +2346,10 @@ func loadConfig(getenv func(string) string) (config, error) {
 	c.SuggestModel = strings.TrimSpace(getenv(envSuggestModel))
 	if c.SuggestModel == "" {
 		c.SuggestModel = suggest.DefaultModel
+	}
+	c.AskHeadlineModel = strings.TrimSpace(getenv(envAskHeadlineModel))
+	if c.AskHeadlineModel == "" {
+		c.AskHeadlineModel = suggest.DefaultHeadlineModel
 	}
 	// 🔴 A ROUTE MUST OUTLAST ITS OWN PASTE. A routed message is pasted only
 	// once the window has been idle for MUSTER_SEND_QUEUE_IDLE, so a deadline
@@ -2216,6 +2407,20 @@ func loadConfig(getenv func(string) string) (config, error) {
 		return config{}, fmt.Errorf("invalid %s: %v (want user ids, comma-separated)", envChiefDispatchOwners, err)
 	}
 	c.ChiefDispatchOwners = owners
+	for _, lc := range []struct {
+		env string
+		to  *int
+		def int
+	}{{envOfficerDispatchLive, &c.OfficerDispatchLive, plugins.DefaultOfficerLaneLive},
+		{envOfficerDispatchPerDay, &c.OfficerDispatchPerDay, plugins.DefaultOfficerLanePerDay}} {
+		if v := strings.TrimSpace(getenv(lc.env)); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 || n > maxOfficerLaneCap {
+				return config{}, fmt.Errorf("invalid %s %q: want an integer 1-%d (unset means %d)", lc.env, v, maxOfficerLaneCap, lc.def)
+			}
+			*lc.to = n
+		}
+	}
 	if c.TeamsOnServerPool, err = parseOwnerIDs(strings.TrimSpace(getenv(envTeamsOnServerPool))); err != nil {
 		return config{}, fmt.Errorf("invalid %s: %v (want team ids, comma-separated)", envTeamsOnServerPool, err)
 	}
@@ -2227,21 +2432,11 @@ func loadConfig(getenv func(string) string) (config, error) {
 	}
 	c.ChiefNudges = envFlag(getenv, envChiefNudges)
 	c.SessionState = envFlag(getenv, envSessionState)
+	c.ManagedSessions = envFlag(getenv, envManagedSessions)
 	c.FleetDigest = envFlag(getenv, envFleetDigest)
-	switch v := strings.ToLower(strings.TrimSpace(getenv(envFleetOrchestration))); v {
-	case "", "off":
-	case "propose":
-		if !c.FleetDigest {
-			return config{}, fmt.Errorf("%s=propose needs %s=1: its proposals are the fleet digest's cards", envFleetOrchestration, envFleetDigest)
-		}
-		if !c.SessionState {
-			return config{}, fmt.Errorf("%s=propose needs %s=1: a proposal is filed on a session's stop, and stops are session state's", envFleetOrchestration, envSessionState)
-		}
-		c.FleetPropose = true
-	default:
-		return config{}, fmt.Errorf("invalid %s %q: want off or propose", envFleetOrchestration, v)
-	}
+	c.FleetCairn = envFlag(getenv, envFleetCairn)
 	c.MorningReport = envFlag(getenv, envMorningReport)
+	c.MorningReportPush = envFlag(getenv, envMorningReportPush)
 	if c.MorningReportAt, err = parseMorningReportTZ(getenv(envMorningReportTZ)); err != nil {
 		return config{}, err
 	}
@@ -2257,6 +2452,30 @@ func loadConfig(getenv func(string) string) (config, error) {
 		}
 		c.PagesUploadBytes = n
 	}
+	for _, b := range []struct {
+		env      string
+		dst      *int64
+		min, max int64
+		what     string
+	}{
+		{envPagesAssetMaxBytes, &c.PagesAssetMaxBytes, 1 << 20, pages.MaxAssetBytesCeiling, "1 MiB to 4 GiB"},
+		{envPagesAssetsMaxBytes, &c.PagesAssetsMaxBytes, 1 << 20, 100 << 30, "1 MiB to 100 GiB"},
+	} {
+		if v := strings.TrimSpace(getenv(b.env)); v != "" {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil || n < b.min || n > b.max {
+				return config{}, fmt.Errorf("invalid %s %q: want a byte count from %d to %d (%s)", b.env, v, b.min, b.max, b.what)
+			}
+			*b.dst = n
+		}
+	}
+	if v := strings.TrimSpace(getenv(envPagesAssetsMaxCount)); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 10000 {
+			return config{}, fmt.Errorf("invalid %s %q: want a whole number from 1 to 10000", envPagesAssetsMaxCount, v)
+		}
+		c.PagesAssetsMaxCount = n
+	}
 	if v := strings.TrimSpace(getenv(envPagesPublicListen)); v != "" {
 		_, port, err := net.SplitHostPort(v)
 		p, perr := strconv.Atoi(port)
@@ -2270,6 +2489,9 @@ func loadConfig(getenv func(string) string) (config, error) {
 		return config{}, err
 	}
 	if c.CCUsage, err = parseCCUsage(getenv); err != nil {
+		return config{}, err
+	}
+	if c.ChiefPrimaryRolloverTokens, err = parseChiefPrimaryRollover(getenv); err != nil {
 		return config{}, err
 	}
 	c.ChiefNudgeIdle = chiefnudge.DefaultIdle
@@ -2371,6 +2593,12 @@ func loadConfig(getenv func(string) string) (config, error) {
 		return config{}, err
 	}
 	if err := c.applyChiefSessions(getenv); err != nil {
+		return config{}, err
+	}
+	if err := c.applyCodexContainers(getenv); err != nil {
+		return config{}, err
+	}
+	if err := c.applyPreviewChat(getenv); err != nil {
 		return config{}, err
 	}
 	// Last: it refuses agent-plane variables set beside it, so every one of
@@ -3390,6 +3618,9 @@ func (c config) validateProvisioner() error {
 	if err := c.validateSessionRuntimes(); err != nil {
 		return err
 	}
+	if err := c.validateCodexOfficers(); err != nil {
+		return err
+	}
 
 	if err := c.validateNamespaceClusterRole(); err != nil {
 		return err
@@ -3620,10 +3851,10 @@ func (c config) validateClaudeCodeKind() error {
 				"bypass permissions on, so it would be an armed switch that does nothing. Add %s to %s, or unset it",
 				envAgentCCBypassTasks, envAgentKinds, agents.KindClaudeCode, agents.KindClaudeCode, envAgentKinds)
 		}
-		if c.AgentCCImage != "" || len(c.AgentCCAccountNames) > 0 || c.AgentCCStorage != "" {
-			return fmt.Errorf("%s, %s or %s is set but %s does not include %s: those settings would be "+
+		if c.AgentCCImage != "" || len(c.AgentCCAccountNames) > 0 || c.AgentCCStorage != "" || c.AgentCCEphemeral != "" {
+			return fmt.Errorf("%s, %s, %s or %s is set but %s does not include %s: those settings would be "+
 				"an armed switch that does nothing. Add %s to %s, or unset them",
-				envAgentCCImage, envAgentCCAccounts, envAgentCCStorage, envAgentKinds, agents.KindClaudeCode,
+				envAgentCCImage, envAgentCCAccounts, envAgentCCStorage, envAgentCCEphemeral, envAgentKinds, agents.KindClaudeCode,
 				agents.KindClaudeCode, envAgentKinds)
 		}
 		if c.AgentCCCooldown != 0 || c.AgentCCMaxJobs != 0 {
@@ -3702,6 +3933,11 @@ func (c config) validateClaudeCodeKind() error {
 	if c.AgentCCStorage != "" {
 		if _, err := resource.ParseQuantity(c.AgentCCStorage); err != nil {
 			return fmt.Errorf("invalid %s %q: %v (want a Kubernetes quantity, e.g. 10Gi)", envAgentCCStorage, c.AgentCCStorage, err)
+		}
+	}
+	if c.AgentCCEphemeral != "" {
+		if q, err := resource.ParseQuantity(c.AgentCCEphemeral); err != nil || q.Sign() < 0 {
+			return fmt.Errorf("invalid %s %q: want a Kubernetes quantity, e.g. 20Gi, or 0 for none", envAgentCCEphemeral, c.AgentCCEphemeral)
 		}
 	}
 	if len(c.AgentCCAccountNames) == 0 {
@@ -3816,4 +4052,55 @@ func parseMorningReportTZ(tz string) (morning.Schedule, error) {
 		return morning.Schedule{}, fmt.Errorf("invalid %s %q: want an IANA time zone such as Europe/Berlin", envMorningReportTZ, tz)
 	}
 	return morning.In(loc), nil
+}
+
+// The bounds of MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS other than 0 (off).
+//
+// minChiefPrimaryRolloverTokens: below it a chief's primary would be rolled
+// after only a few deliveries (its own instructions and tools are tens of
+// thousands of tokens before any conversation), which is churn, not a guard.
+// maxChiefPrimaryRolloverTokens: the largest context window muster's own
+// table knows (agents.ClaudeContextWindow, 1M); a threshold above it could
+// never be reached, so it is refused as the typo it most likely is (an extra
+// zero) rather than silently doing nothing.
+const (
+	minChiefPrimaryRolloverTokens = 50_000
+	maxChiefPrimaryRolloverTokens = 1_000_000
+)
+
+// parseChiefPrimaryRollover reads MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS: unset
+// is api.DefaultChiefPrimaryRolloverTokens, 0 turns the rollover off, and
+// anything but 0 or a whole number from minChiefPrimaryRolloverTokens to
+// maxChiefPrimaryRolloverTokens refuses to boot.
+func parseChiefPrimaryRollover(getenv func(string) string) (int64, error) {
+	v := strings.TrimSpace(getenv(envChiefPrimaryRolloverTokens))
+	if v == "" {
+		return api.DefaultChiefPrimaryRolloverTokens, nil
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || (n != 0 && (n < minChiefPrimaryRolloverTokens || n > maxChiefPrimaryRolloverTokens)) {
+		return 0, fmt.Errorf("invalid %s %q: want 0 (off) or a whole number of tokens from %d to %d", envChiefPrimaryRolloverTokens, v,
+			minChiefPrimaryRolloverTokens, maxChiefPrimaryRolloverTokens)
+	}
+	return n, nil
+}
+
+// defaultAgentCCEphemeral is a claude-code agent container's ephemeral-storage
+// request and limit when MUSTER_AGENT_CC_EPHEMERAL_STORAGE is unset: room for
+// a few toolchains in the image's Nix store and their caches, beside the
+// separate /data volume.
+const defaultAgentCCEphemeral = "20Gi"
+
+// agentCCEphemeral is the configured ephemeral-storage quantity: the default
+// when unset, "" (none) for any zero quantity ("0", "0Gi"), else the value.
+// validateClaudeCodeKind has already refused one that does not parse.
+func (c config) agentCCEphemeral() string {
+	v := c.AgentCCEphemeral
+	if v == "" {
+		return defaultAgentCCEphemeral
+	}
+	if q, err := resource.ParseQuantity(v); err == nil && q.IsZero() {
+		return ""
+	}
+	return v
 }

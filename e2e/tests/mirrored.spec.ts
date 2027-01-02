@@ -28,6 +28,9 @@ test.use({ viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true
 const rig = new MirrorRig(mirrorPort, 'e2e');
 const origin = rig.origin;
 const host = rig.host;
+// A view-only computer's composer note (ui.MirrorViewOnlyComposerNote): it names
+// no computer — the header's pill and the note's ⓘ do.
+const VIEW_ONLY_NOTE = "View only. You can't type here.";
 
 // startMirror (re)starts the host binary; read-only unless interactive. The e2e
 // server is plain http on localhost, so the TEST-ONLY -allow-http is set (by the
@@ -137,11 +140,10 @@ test('a read-only host’s sessions appear in the sidebar and open the shared te
   await expect(page.locator('#term-back')).toHaveAttribute('href', `/?${new URLSearchParams({ leave_host: rig.host, leave_session: 'main' })}`);
   // Online and with no note from its host: no line under the header.
   await expect(page.locator('#term-host-note')).toHaveCount(0);
-  // The host did not advertise -interactive: its keys are off, and there is no
-  // switch to turn them on.
+  // The host did not advertise -interactive: its keys are off, there is no
+  // switch to turn them on, and no key bar is drawn (keys that can do nothing).
   await expect(page.locator('#term')).toHaveAttribute('data-keys-off', '');
-  await expect(page.locator('#term-keys [data-key="up"]')).toBeDisabled();
-  await expect(page.locator('#term-keys-more')).toBeDisabled();
+  await expect(page.locator('#term-keys')).toHaveCount(0);
   await expect(page.locator('#term-mode')).toHaveCount(0);
   await noHorizontalScroll(page);
 
@@ -350,7 +352,7 @@ test('the terminal never says read-only where its composer can send; a read-only
   await expect(page.locator('#term-status')).toHaveText('Connected · typing is off');
   await expect(page.locator('#term-mode')).toHaveCount(0);
   await expect(page.locator('#mv-input')).toBeDisabled();
-  await expect(page.locator('#mv-readonly')).toContainText(`${host} is view-only`);
+  await expect(page.locator('#mv-readonly')).toHaveText(VIEW_ONLY_NOTE);
   expect((await readOnlyShown(page)).length, 'control: the note itself is seen').toBeGreaterThan(0);
   // The composer's note, and the composer's own fields (its tooltip and placeholder carry the same words).
   expect(await readOnlyShown(page, ['#mv-readonly', '#mv-compose']), 'read-only wording outside the composer').toEqual([]);
@@ -495,10 +497,11 @@ test('a mirrored Claude pane opens in the rendered view: collapsed tool rows, li
   await expect(page.locator('#mv-working')).toBeHidden({ timeout: 15_000 });
   await expect(log).not.toContainText('PRIVATE');
 
-  // Read-only host: the composer is there and disabled, and says why.
+  // Read-only host: the composer is there and disabled, and says why — with no
+  // Send, since nothing can be sent.
   await expect(page.locator('#mv-input')).toBeDisabled();
-  await expect(page.locator('#mv-send')).toBeDisabled();
-  await expect(page.locator('#mv-readonly')).toContainText('view-only');
+  await expect(page.locator('#mv-send')).toHaveCount(0);
+  await expect(page.locator('#mv-readonly')).toHaveText(VIEW_ONLY_NOTE);
   await noHorizontalScroll(page);
 
   // The Terminal is one tap away, and back: the ⋯ menu's Terminal entry (the
@@ -928,7 +931,8 @@ test.describe('phone 390×844 touch: a view-only computer says so plainly', () =
     await waitForClaude(page, 'read-only');
     await page.goto(origin + viewPath('main'));
     const note = page.locator('#mv-readonly');
-    await expect(note).toHaveText(`${host} is view-only, so you cannot type into it from here.`);
+    // The note names no computer: the header's pill does, and so does the ⓘ.
+    await expect(note).toHaveText(VIEW_ONLY_NOTE);
     await expect(page.locator('#mv-input')).toHaveAttribute('placeholder', 'View only');
     await shot(page, 'view-only-banner');
     for (const sel of ['header', '#mv-compose', '#mv-readonly']) {
@@ -944,6 +948,7 @@ test.describe('phone 390×844 touch: a view-only computer says so plainly', () =
     await expect(sheet).toHaveAttribute('role', 'dialog');
     await expect(sheet).toHaveAccessibleName('Turn on typing');
     await expect(sheet.locator('[data-info-code]')).toHaveText('-interactive');
+    await expect(sheet, 'the ⓘ says which computer').toContainText(`Typing from muster is turned off on ${host}.`);
     const sb = (await sheet.boundingBox())!;
     expect(sb.x >= -0.5 && sb.x + sb.width <= 390.5, 'the sheet fits the phone').toBe(true);
     await shot(page, 'view-only-banner-info');
@@ -965,7 +970,7 @@ test.describe('phone 390×844 touch: a view-only computer says so plainly', () =
     await page.goto(origin + termPath('main'));
     await expect(screen(page)).toContainText('FAKE-MIRROR session=main mode=ro');
     await expect(page.locator('#term-status')).toHaveText('Connected · typing is off');
-    await expect(page.locator('#mv-readonly')).toHaveText(`${host} is view-only, so you cannot type into it from here.`);
+    await expect(page.locator('#mv-readonly')).toHaveText(VIEW_ONLY_NOTE);
     await expect(page.locator('#mv-readonly-info-open')).toHaveAccessibleName('How to turn on typing');
     await shot(page, 'view-only-terminal');
     for (const sel of ['header', '#mv-compose', '#mv-readonly']) {
@@ -986,9 +991,10 @@ test('a read-only host’s Terminal view draws its composer disabled and says wh
     await page.goto(origin + termPath(session));
     await expect(screen(page)).toContainText(`FAKE-MIRROR session=${session} mode=ro`);
     await expect(page.locator('#mv-input'), `${session}: a read-only host’s composer is disabled`).toBeDisabled();
-    await expect(page.locator('#mv-send')).toBeDisabled();
-    await expect(page.locator('#mv-readonly')).toContainText(`${host} is view-only`);
-    await expect(page.locator('#term-keys'), 'control: the rest of the page is there').toBeVisible();
+    await expect(page.locator('#mv-send'), `${session}: nothing can be sent, so no Send`).toHaveCount(0);
+    await expect(page.locator('#mv-readonly')).toHaveText(VIEW_ONLY_NOTE);
+    await expect(page.locator('#term-keys'), `${session}: no key bar where no key can be sent`).toHaveCount(0);
+    await expect(page.locator('#term-status'), 'control: the rest of the page is there').toHaveText('Connected · typing is off');
   }
 
   // Interactive: the SAME composer on the rendered view answers an empty Send

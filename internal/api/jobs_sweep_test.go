@@ -100,7 +100,8 @@ func TestNoSweepUnlessTheJobStillRunsAndTheServerIsNotStopping(t *testing.T) {
 	if got := h.seen(); len(got) != 0 {
 		t.Fatalf("a job that is not running swept: %q", got)
 	}
-	if ok, err := f.store.Start(ctx, j.ID, "", 0); !ok || err != nil {
+	held, ok, err := f.store.Start(ctx, j.ID, "", 0)
+	if !ok || err != nil {
 		t.Fatalf("start: %v %v", ok, err)
 	}
 	// Running, server stopping: no sweep.
@@ -116,7 +117,7 @@ func TestNoSweepUnlessTheJobStillRunsAndTheServerIsNotStopping(t *testing.T) {
 		t.Fatalf("control: a running job on a live server swept %d time(s), want 1: %q", len(got), got)
 	}
 	// Ended by the store (the reaper) while its runner lives: no further sweep.
-	if _, err := f.store.Finish(ctx, j.ID, jobs.Failed(jobs.ReasonInterrupted, "reaped")); err != nil {
+	if _, err := f.store.Finish(ctx, j.ID, held, jobs.Failed(jobs.ReasonInterrupted, "reaped")); err != nil {
 		t.Fatal(err)
 	}
 	f.s.sweepJobWorktrees(ctx, a, j)

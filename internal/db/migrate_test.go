@@ -24,7 +24,7 @@ import (
 // applied. (0005 dropped the five privilege and runbook tables 0001 created;
 // 0006 added users, invites, api_tokens and audit_log; 0008 added mirror_tokens;
 // 0011 added user_credentials; 0012 added flow_jobs and flow_runner_tokens;
-// 0013 added push_subscriptions and push_preferences; 0014 added flow_requests; 0015 added plugins and plugin_messages; 0016 added plugin_reply_drafts; 0017 added pins; 0018 added recents; 0019 added send_queue; 0020 added agent_focus; 0021 added session_routes; 0022 added agent_focus_history; 0024 added uploads; 0025 added attention_asks; 0037 added jobs; 0039 added devices and device_pairing_codes; 0043 added connector_standing_grants; 0048 added suggest_preferences; 0049 added suggest_usage; 0054 added plugin_threads; 0055 added session_prs; 0056 added mail_resumes; 0058 added device_challenges; 0059 dropped github_connection; 0060 added chief_preferences; 0064 added chief_nudges; 0066 added cc_account_failovers; 0072 added task_ref_writes; 0073 added session_episodes; 0075 added officer_llm_usage; 0082 added officer_judgement_sessions; 0086 added session_tags; 0089 added asks; 0093 added host_dispatches; 0094 added notify_preferences; 0100 added chief_proposals; 0104 added plugin_handoffs; 0105 added instance_branding; 0107 added routing_rules, chief_turn_usage and plugin_message_handling; 0108 added cc_account_usage; 0113 added ask_attempts; 0116 added pages, page_versions, page_links and page_responses; 0118 added officer_types, officer_defs, officer_items and officer_schedules; 0119 added officer_pr_loops; 0122 added plugin_pair_requests and plugin_pair_decoys; 0125 added officer_host_spawns; 0126 added team_members; 0128 added agent_secrets; 0132 added officer_contacts and officer_contact_events; 0138 added officer_public_branches; 0141 added plugin_chief_instructions; 0144 added chief_session_llm_usage and chief_session_llm_reservations; 0147 added fleet_owner_marks; 0148 added officer_connector_blocks; 0156 added officer_seen; 0157 added officer_cap_raises; 0158 added fleet_actions; 0160 added officer_chat_cards; 0161 added morning_reports; 0164 added page_assets and page_version_assets; 0166 added host_jobs and host_job_runs; 0169 added officer_pr_queue; 0170 added officer_auto_restarts; 0172 added plugin_server_users and plugin_server_tasks; 0174 added signin_requests; 0177 added session_wakes; 0179 added plugin_server_pairs; 0188 added passkey_rules; 0199 added plugin_content_sets and plugin_content_entries; 0201 added user_identities.)
+// 0013 added push_subscriptions and push_preferences; 0014 added flow_requests; 0015 added plugins and plugin_messages; 0016 added plugin_reply_drafts; 0017 added pins; 0018 added recents; 0019 added send_queue; 0020 added agent_focus; 0021 added session_routes; 0022 added agent_focus_history; 0024 added uploads; 0025 added attention_asks; 0037 added jobs; 0039 added devices and device_pairing_codes; 0043 added connector_standing_grants; 0048 added suggest_preferences; 0049 added suggest_usage; 0054 added plugin_threads; 0055 added session_prs; 0056 added mail_resumes; 0058 added device_challenges; 0059 dropped github_connection; 0060 added chief_preferences; 0064 added chief_nudges; 0066 added cc_account_failovers; 0072 added task_ref_writes; 0073 added session_episodes; 0075 added officer_llm_usage; 0082 added officer_judgement_sessions; 0086 added session_tags; 0089 added asks; 0093 added host_dispatches; 0094 added notify_preferences; 0100 added chief_proposals; 0104 added plugin_handoffs; 0105 added instance_branding; 0107 added routing_rules, chief_turn_usage and plugin_message_handling; 0108 added cc_account_usage; 0113 added ask_attempts; 0116 added pages, page_versions, page_links and page_responses; 0118 added officer_types, officer_defs, officer_items and officer_schedules; 0119 added officer_pr_loops; 0122 added plugin_pair_requests and plugin_pair_decoys; 0125 added officer_host_spawns; 0126 added team_members; 0128 added agent_secrets; 0132 added officer_contacts and officer_contact_events; 0138 added officer_public_branches; 0141 added plugin_chief_instructions; 0144 added chief_session_llm_usage and chief_session_llm_reservations; 0147 added fleet_owner_marks; 0148 added officer_connector_blocks; 0156 added officer_seen; 0157 added officer_cap_raises; 0158 added fleet_actions (0227 dropped it); 0160 added officer_chat_cards; 0161 added morning_reports; 0164 added page_assets and page_version_assets; 0166 added host_jobs and host_job_runs; 0169 added officer_pr_queue; 0170 added officer_auto_restarts; 0172 added plugin_server_users and plugin_server_tasks; 0174 added signin_requests; 0177 added session_wakes; 0179 added plugin_server_pairs; 0188 added passkey_rules; 0199 added plugin_content_sets and plugin_content_entries; 0201 added user_identities; 0208 added officer_task_handoffs; 0210 added plugin_readbacks; 0211 added session_shares; 0214 added plugin_content_templates and plugin_content_template_uses; 0228 added preview_chat_tokens, preview_chat_closed, preview_chats, preview_chat_messages, preview_chat_llm_usage, and preview_chat_key; 0243 added asks_wait_done; 0246 added plugin_content_policies; 0253 added officer_lapse_epoch; 0255 added push_log; 0258 added error_events; 0259 added error_report_state and error_reports; 0269 added codex_llm_requests; 0272 added managed_sessions and managed_rounds; 0273 added lander_state, lander_batches, lander_changes, lander_records, lander_matches, lander_reviews and lander_events; 0274 added agent_wake_queue.)
 //
 // 🔴 A LEDGER, NOT A SPOT CHECK. It fails when the set GROWS or SHRINKS, so a
 // table quietly dropped from 0001 reddens here and a table added without a
@@ -35,10 +35,12 @@ var tablesThisSchemaMustHave = []string{
 	"agent_focus_history",
 	"agent_retired_names",
 	"agent_secrets",
+	"agent_wake_queue",
 	"agents",
 	"api_tokens",
 	"ask_attempts",
 	"asks",
+	"asks_wait_done",
 	"attention_asks",
 	"audit_log",
 	"cc_account_failovers",
@@ -52,6 +54,7 @@ var tablesThisSchemaMustHave = []string{
 	"chief_session_llm_reservations",
 	"chief_session_llm_usage",
 	"chief_turn_usage",
+	"codex_llm_requests",
 	"connector_audit",
 	"connector_grants",
 	"connector_standing_grants",
@@ -59,7 +62,9 @@ var tablesThisSchemaMustHave = []string{
 	"device_challenges",
 	"device_pairing_codes",
 	"devices",
-	"fleet_actions",
+	"error_events",
+	"error_report_state",
+	"error_reports",
 	"fleet_owner_marks",
 	"flow_jobs",
 	"flow_requests",
@@ -70,7 +75,16 @@ var tablesThisSchemaMustHave = []string{
 	"instance_branding",
 	"invites",
 	"jobs",
+	"lander_batches",
+	"lander_changes",
+	"lander_events",
+	"lander_matches",
+	"lander_records",
+	"lander_reviews",
+	"lander_state",
 	"mail_resumes",
+	"managed_rounds",
+	"managed_sessions",
 	"mirror_tokens",
 	"morning_reports",
 	"note_attachments",
@@ -87,12 +101,15 @@ var tablesThisSchemaMustHave = []string{
 	"officer_host_spawns",
 	"officer_items",
 	"officer_judgement_sessions",
+	"officer_kpi_baselines",
+	"officer_lapse_epoch",
 	"officer_llm_usage",
 	"officer_pr_loops",
 	"officer_pr_queue",
 	"officer_public_branches",
 	"officer_schedules",
 	"officer_seen",
+	"officer_task_handoffs",
 	"officer_types",
 	"page_assets",
 	"page_links",
@@ -104,18 +121,30 @@ var tablesThisSchemaMustHave = []string{
 	"pins",
 	"plugin_chief_instructions",
 	"plugin_content_entries",
+	"plugin_content_policies",
 	"plugin_content_sets",
+	"plugin_content_template_uses",
+	"plugin_content_templates",
 	"plugin_handoffs",
 	"plugin_message_handling",
 	"plugin_messages",
 	"plugin_pair_decoys",
 	"plugin_pair_requests",
+	"plugin_post_metrics",
+	"plugin_readbacks",
 	"plugin_reply_drafts",
 	"plugin_server_pairs",
 	"plugin_server_tasks",
 	"plugin_server_users",
 	"plugin_threads",
 	"plugins",
+	"preview_chat_closed",
+	"preview_chat_key",
+	"preview_chat_llm_usage",
+	"preview_chat_messages",
+	"preview_chat_tokens",
+	"preview_chats",
+	"push_log",
 	"push_preferences",
 	"push_subscriptions",
 	"recents",
@@ -124,6 +153,7 @@ var tablesThisSchemaMustHave = []string{
 	"session_episodes",
 	"session_prs",
 	"session_routes",
+	"session_shares",
 	"session_tags",
 	"session_wakes",
 	"signin_requests",
@@ -211,6 +241,16 @@ var tablesWithNoIdentityColumn = []string{
 	// instance_branding is keyed by `singleton` (always true): one row for the
 	// whole server (0105), so there is nothing for an identity to number.
 	"instance_branding",
+	// preview_chat_key is keyed by id = 1: the server's one minted key for
+	// preview chats (0227), for instance_branding's reason.
+	"preview_chat_key",
+	// preview_chat_closed is keyed by (owner_id, preview_id): a preview is
+	// closed once (0227), for the agent_retired_names reason.
+	"preview_chat_closed",
+	// asks_wait_done is keyed by (owner_id, host, session, window): one Done
+	// per window per owner (0243), replaced by the next, for the
+	// agent_retired_names reason.
+	"asks_wait_done",
 	// passkey_rules is keyed by `singleton` too: one row, when the server
 	// started recording which passkeys may approve a card (0188).
 	"passkey_rules",
@@ -224,9 +264,15 @@ var tablesWithNoIdentityColumn = []string{
 	// team_members is keyed by (team_id, user_id): one role per person per
 	// team (0126), for the agent_retired_names reason.
 	"team_members",
+	// error_report_state is the server's ONE row (0259), keyed by
+	// singleton, as instance_branding and usage_ping are.
+	"error_report_state",
 	// usage_ping is keyed by `singleton`: the server's one install id
 	// (0200), for the instance_branding reason.
 	"usage_ping",
+	// officer_lapse_epoch is keyed by `singleton`: when the server started
+	// lapsing unanswered escalations (0253), for the instance_branding reason.
+	"officer_lapse_epoch",
 }
 
 func migrated(t *testing.T) (context.Context, *pgxpool.Pool) {

@@ -38,6 +38,9 @@ func TaskNotFoundPage(id string, feat Features) g.Node {
 				Meta(Name("color-scheme"), Content("dark light")),
 				ThemeHead(),
 				docHead(feat.Brand),
+				// The sidebar's in-place router (nav_inplace.go): in the head, so its
+				// popstate listener is bound before htmx's.
+				navInPlaceScript(),
 				TitleEl(g.Text(label+" not found · muster")),
 				Link(Rel("stylesheet"), Href(web.Asset("/static/app.css"))),
 				Script(Src(web.Asset("/static/vendor/htmx.min.js")), Defer()),
@@ -60,6 +63,8 @@ func TaskNotFoundPage(id string, feat Features) g.Node {
 							sidebarOpenButton(),
 						),
 					),
+					// The skip link's target (skip_link.go).
+					mainTargetBefore(),
 					Main(
 						// contentWidth(): the shell's ONE measure. The sidebar offset is on
 						// the wrapper above (lg:pl-72), not on this column, so widening it
@@ -95,7 +100,7 @@ func TaskNotFoundPage(id string, feat Features) g.Node {
 				// The global session switcher bar (switcher_global.go).
 				globalSwitcherBar(feat, false),
 				// Sidebar open/close.
-				appScript(feat),
+				appScripts(feat),
 				// The worker, update toast and app badge — on every document, not
 				// just the shell, so an update is offered wherever the operator is.
 				pwaChrome(),

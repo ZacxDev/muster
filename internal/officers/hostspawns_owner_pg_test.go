@@ -63,7 +63,7 @@ func TestTheRuntimesSpawnReadsAreTheActingOwnersOwn(t *testing.T) {
 	const officer, instance, host, window = "marketing:example", "officer-marketing-example-1", "host-alpha", "@3"
 	spawn := func(ctx context.Context, session string, notice int64) officers.HostSpawn {
 		t.Helper()
-		h, err := st.InsertHostSpawn(ctx, officer, instance, host)
+		h, err := st.InsertHostSpawn(ctx, officer, instance, host, "claude")
 		if err != nil {
 			t.Fatal(err)
 		}

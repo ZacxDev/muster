@@ -25,6 +25,9 @@ import (
 //   - an opencode process ON THE PANE'S TERMINAL (openCodeShape,
 //     onPaneTerminal): sending to opencode is not supported yet, and a blind
 //     paste+Enter there can answer its permission dialog;
+//   - a Codex TUI on the pane's terminal (codexTUI), for the same reason —
+//     except to the Terminal view's own box (typeIntoTerminal), where the
+//     person types into the program they see;
 //   - a terminal multiplexer CLIENT (tmux, screen, dtach, abduco, zellij):
 //     `TMUX= tmux -L other attach` in a pane shows a session of ANOTHER server,
 //     whose processes are not in this pane's tree, so an opencode there would
@@ -55,6 +58,9 @@ var (
 	// ErrOpenCodePane: the pane's process tree holds opencode, which muster
 	// does not type into (openCodeShape).
 	ErrOpenCodePane = errors.New(mirror.PasteRefusedOpenCodeText)
+	// ErrCodexPane: the pane runs the Codex TUI (codexTUI), which muster types
+	// into from the Terminal view only.
+	ErrCodexPane = errors.New(mirror.PasteRefusedCodexText)
 )
 
 // pasteRefusalOf is the Msg.Refusal kind of a guard refusal, "" for any other
@@ -95,6 +101,10 @@ const (
 	// muster's send to opencode goes through opencode's own API, never
 	// keystrokes, once that exists.
 	ruleOpenCode = "opencode"
+	// ruleCodex: the Codex TUI (codexTUI) on the pane's terminal. Its
+	// subcommands do not match: Claude Code keeps a `codex mcp-server` child
+	// whose controlling terminal is the pane's, and it reads no typed key.
+	ruleCodex = "codex"
 )
 
 // multiplexers are the terminal multiplexers whose client, in a pane, shows
@@ -133,8 +143,10 @@ var procWalkBound = 4096
 
 // InTree is the nearest process at or below root (a pane's #{pane_pid}),
 // breadth-first, that makes the guard refuse — an opencode process on the
-// pane's terminal or a multiplexer client — and true; or false when the tree
-// holds none.
+// pane's terminal, a multiplexer client, a Codex TUI on the pane's terminal —
+// and true; or false when the tree holds none. One the Terminal view may type
+// into (pasteGuard.terminalTypes) is answered only when nothing else in the
+// tree refuses, so it never hides a process that refuses every door.
 //
 // The error is the guard's fail-closed case, which the caller refuses on: the
 // proc root could not be read; root is not in it; a process in the tree could
@@ -162,6 +174,7 @@ func (h PaneProcs) InTree(root int) (GuardProc, bool, error) {
 	if _, ok := procs[root]; !ok {
 		return GuardProc{}, false, fmt.Errorf("process %d is not in %s", root, h.proc())
 	}
+	var soft *GuardProc // the nearest one the Terminal view may type into
 	queue, seen := []int{root}, map[int]bool{}
 	for len(queue) > 0 {
 		pid := queue[0]
@@ -214,13 +227,34 @@ func (h PaneProcs) InTree(root int) (GuardProc, bool, error) {
 			}
 			p = q
 		}
-		if rule, ok := guardShape(p); ok && (rule != ruleOpenCode || h.onPaneTerminal(pid, p, root, procs)) {
-			return GuardProc{PID: pid, Rule: rule}, true, nil
+		// A Codex stopped at the shell (Ctrl-Z, state T) reads no key until it is
+		// brought back, and does not hold up what was started after it.
+		if rule, ok := guardShape(p); ok && !(rule == ruleCodex && p.state == "T") && (rule == ruleMultiplexer || h.onPaneTerminal(pid, p, root, procs)) {
+			if g, owned := guardOf(rule); !owned || !g.terminalTypes() {
+				return GuardProc{PID: pid, Rule: rule}, true, nil
+			}
+			if soft == nil {
+				soft = &GuardProc{PID: pid, Rule: rule}
+			}
 		}
 		queue = append(queue, children[pid]...)
 		queue = append(queue, h.kernelChildren(pid)...)
 	}
+	if soft != nil {
+		return *soft, true, nil
+	}
 	return GuardProc{}, false, nil
+}
+
+// guardOf is the runtime's paste guard that owns rule, false for none (the
+// multiplexer rule).
+func guardOf(rule string) (pasteGuard, bool) {
+	for _, r := range knownRuntimes {
+		if g, ok := r.(pasteGuard); ok && g.owns(rule) {
+			return g, true
+		}
+	}
+	return nil, false
 }
 
 // onPaneTerminal reports whether process pid (p) is on the terminal of the
@@ -370,25 +404,42 @@ func (t Tmux) panePID(ctx context.Context, paneID string) (int, error) {
 	return pid, nil
 }
 
-// typeInto is the ONE way this host types into a pane: the Terminal view's
-// paste, the rendered view's paste and an answer's keys all come through here
-// (paneguard_ledger_test.go fails when a call that types reaches tmux any
+// typeInto is the way this host types into a pane, with typeIntoTerminal for
+// the Terminal view's own box: every paste and an answer's keys come through
+// one of the two (paneguard_ledger_test.go fails when a call that types reaches tmux any
 // other way). 🔴 It runs the paste guard on pane FIRST — by what runs in the
 // pane NOW, whatever muster sent, so it holds whichever server version asked —
 // then cancels this connection's copy-mode, then types. A refusal types
 // nothing and touches nothing.
 func (h *hostSide) typeInto(ctx context.Context, pane string, keys func() error) error {
-	if err := h.guardPane(ctx, pane); err != nil {
+	return h.typeGuarded(ctx, pane, false, keys)
+}
+
+// typeIntoTerminal is typeInto for the Terminal view's box (Msg.AnyPane): the
+// same guard, except that a runtime whose terminalTypes says so (Codex) is
+// typed into, as the person would at the keyboard.
+func (h *hostSide) typeIntoTerminal(ctx context.Context, pane string, keys func() error) error {
+	return h.typeGuarded(ctx, pane, true, keys)
+}
+
+func (h *hostSide) typeGuarded(ctx context.Context, pane string, terminal bool, keys func() error) error {
+	if err := h.guardDoor(ctx, pane, terminal); err != nil {
 		return err
 	}
 	h.leaveCopyModeFor(pane)
 	return keys()
 }
 
-// guardPane is the paste guard for pane: nil to admit, else the
-// refusal. Internals (tmux's stderr, which process could not be read) are
-// logged here and never put in the refusal the person sees.
+// guardPane is the paste guard for pane at every door but the Terminal view's
+// (guardDoor).
 func (h *hostSide) guardPane(ctx context.Context, pane string) error {
+	return h.guardDoor(ctx, pane, false)
+}
+
+// guardDoor is the paste guard for pane: nil to admit, else the
+// refusal. terminal says the Terminal view's box is typing. Internals (tmux's stderr, which process could not be read) are
+// logged here and never put in the refusal the person sees.
+func (h *hostSide) guardDoor(ctx context.Context, pane string, terminal bool) error {
 	g, ok := PaneGuardOf(h.c.cfg.Backend)
 	if !ok {
 		return nil
@@ -406,11 +457,12 @@ func (h *hostSide) guardPane(ctx context.Context, pane string) error {
 	}
 	// The runtime whose rule matched refuses in its own words. A rule no
 	// runtime owns is refused as unchecked: the guard fails closed.
-	for _, r := range knownRuntimes {
-		if rg, ok := r.(pasteGuard); ok && rg.owns(hp.Rule) {
-			h.c.log.Printf("muster-mirror: pane %s runs %s (pid %d, %s); nothing is typed into it", pane, rg.label(), hp.PID, hp.Rule)
-			return rg.refusal()
+	if rg, ok := guardOf(hp.Rule); ok {
+		if terminal && rg.terminalTypes() {
+			return nil
 		}
+		h.c.log.Printf("muster-mirror: pane %s runs %s (pid %d, %s); nothing is typed into it", pane, rg.label(), hp.PID, hp.Rule)
+		return rg.refusal()
 	}
 	h.c.log.Printf("muster-mirror: pane %s: process %d matched rule %q, which no runtime owns; nothing is typed into it", pane, hp.PID, hp.Rule)
 	return ErrPaneUnchecked

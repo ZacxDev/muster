@@ -120,7 +120,7 @@ func TestAnAgentReplyIsClampedFromItsTailOnEverySurface(t *testing.T) {
 		{Type: "user", Text: "OC-PROMPT-MARK go"},
 		{Type: "assistant", Finish: "stop", Content: []opencodehost.Content{{Type: "text", Text: "OC-REPLY-MARK went"}}},
 	} {
-		for _, k := range opencodehost.Render(m) {
+		for _, k := range opencodehost.Render(m, cctranscript.Shortener{}) {
 			evs = append(evs, k.Event)
 		}
 	}

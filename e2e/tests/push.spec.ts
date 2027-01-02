@@ -251,7 +251,7 @@ test.describe('on an iPhone Safari tab', () => {
 });
 
 // The ATTENTION notification, the service worker's half: a new item is shown
-// with its per-item tag and a tap target on /attention, and the "resolved"
+// with its per-item tag and a tap target on /asks, and the "resolved"
 // message carrying the same tag closes it. The payloads are EXACTLY what the
 // server sends — internal/api's TestTheAttentionPayloadsAreWhatTheWorkerReads
 // pins the same two JSON documents — delivered to the REAL worker's push
@@ -274,12 +274,13 @@ test('an attention notification is shown with its tag and link, and its resolved
     await navigator.serviceWorker.ready;
   });
   await worker.evaluate(() => {
-    type Note = { title: string; body: string; tag: string; url: string; icon: string; open: boolean; close: () => void };
+    type Note = { title: string; body: string; tag: string; url: string; icon: string; badge: string; actions: string[]; open: boolean; close: () => void };
     const sink: Note[] = [];
     (self as unknown as { __notes: Note[] }).__notes = sink;
     const reg = (self as unknown as { registration: ServiceWorkerRegistration }).registration;
     reg.showNotification = async (title: string, o?: NotificationOptions) => {
-      const n: Note = { title, body: o?.body ?? '', tag: o?.tag ?? '', url: (o?.data || {}).url, icon: o?.icon ?? '', open: true, close: () => (n.open = false) };
+      const acts = ((o as { actions?: { action: string; title: string }[] } | undefined)?.actions || []).map((a) => a.action + '=' + a.title);
+      const n: Note = { title, body: o?.body ?? '', tag: o?.tag ?? '', url: (o?.data || {}).url, icon: o?.icon ?? '', badge: o?.badge ?? '', actions: acts, open: true, close: () => (n.open = false) };
       sink.push(n);
     };
     reg.getNotifications = (async (f?: { tag?: string }) =>
@@ -293,92 +294,36 @@ test('an attention notification is shown with its tag and link, and its resolved
   const registrationId = regs.find((r) => r.scopeURL === origin + '/' && !r.isDeleted)!.registrationId;
   const shown = () =>
     worker.evaluate(() =>
-      (self as unknown as { __notes: { title: string; body: string; tag: string; url: string; icon: string; open: boolean }[] }).__notes.map((n) => ({
-        title: n.title, body: n.body, tag: n.tag, url: n.url, icon: n.icon, open: n.open,
+      (self as unknown as { __notes: { title: string; body: string; tag: string; url: string; icon: string; badge: string; actions: string[]; open: boolean }[] }).__notes.map((n) => ({
+        title: n.title, body: n.body, tag: n.tag, url: n.url, icon: n.icon, badge: n.badge, actions: n.actions, open: n.open,
       })),
     );
   const deliver = (data: string) => cdp.send('ServiceWorker.deliverPushMessage', { origin, registrationId, data });
 
   await deliver(
-    '{"type":"attention","id":"ask-41","title":"worker-7 is asking","body":"Deploy the importer now? More detail below.","tag":"attention-ask-41","data":{"url":"/attention/open/ask-41"},"icon":"/static/icons/icon-192.png"}',
+    '{"type":"attention","id":"ask-41","title":"worker-7 asks","body":"Deploy the importer now? More detail below.","tag":"attention-ask-41","data":{"url":"/asks/open/ask-41"},"icon":"/static/icons/icon-192.png","kind":"ask","badge":"/static/badges/ask-96.png","actions":[{"action":"open","title":"Open"}]}',
   );
-  const note = { title: 'worker-7 is asking', body: 'Deploy the importer now? More detail below.', tag: 'attention-ask-41', url: '/attention/open/ask-41', icon: '/static/icons/icon-192.png' };
+  // Its kind's badge and its one button (internal/push/kinds.go).
+  const note = { title: 'worker-7 asks', body: 'Deploy the importer now? More detail below.', tag: 'attention-ask-41', url: '/asks/open/ask-41', icon: '/static/icons/icon-192.png', badge: '/static/badges/ask-96.png', actions: ['open=Open'] };
   await expect.poll(shown).toEqual([{ ...note, open: true }]);
   await deliver('{"type":"resolved","id":"ask-41","tag":"attention-ask-41"}');
   await expect.poll(shown).toEqual([{ ...note, open: false }]);
   // A server with a logo names its icon (internal/api sendPush,
   // docs/branding.md): the worker draws THAT, not muster's.
   await deliver(
-    '{"type":"attention","id":"ask-42","title":"t","body":"b","tag":"attention-ask-42","data":{"url":"/attention/open/ask-42"},"icon":"/brand/icon-192.png?v=0123456789abcdef"}',
+    '{"type":"attention","id":"ask-42","title":"t","body":"b","tag":"attention-ask-42","data":{"url":"/asks/open/ask-42"},"icon":"/brand/icon-192.png?v=0123456789abcdef"}',
   );
   await expect.poll(async () => (await shown()).find((n) => n.tag === 'attention-ask-42')?.icon).toBe('/brand/icon-192.png?v=0123456789abcdef');
-});
-
-// "N PROPOSALS WAITING" FOLLOWS ITS PROPOSALS, the worker's half
-// (internal/api fleetPushSync; docs/push.md "When a notification is
-// withdrawn"): the alert is shown; the replacement under the same tag — a new
-// count, a link to a proposal still waiting, `silent` — is shown in its place
-// with silent set and renotify off (no sound, no second alert) and its new
-// link; the resolved message closes it. Same stub as above: headless Chromium
-// refuses showNotification, so the sink records what the worker asked for.
-//
-// ⚠ AN INVARIANT GUARD, NOT THIS CHANGE'S REGRESSION TEST: sw.js already
-// passed `silent` with `renotify: false` and closed by tag on `resolved`
-// before the fleet push used them; this pins that the fleet's payloads ride
-// that existing behaviour. It was green before the change too.
-test('the fleet push is replaced quietly in place, then closed by its resolved message', async ({ page, context }) => {
-  await signIn(page, origin);
-  const registered = context.serviceWorkers().length ? Promise.resolve(context.serviceWorkers()[0]) : context.waitForEvent('serviceworker');
-  await page.goto(origin + '/tasks');
-  const worker = await registered;
-  await page.evaluate(async () => {
-    await navigator.serviceWorker.ready;
-  });
-  await worker.evaluate(() => {
-    type Note = { title: string; tag: string; url: string; silent: boolean; renotify: boolean; open: boolean; close: () => void };
-    const sink: Note[] = [];
-    (self as unknown as { __fleet: Note[] }).__fleet = sink;
-    const reg = (self as unknown as { registration: ServiceWorkerRegistration }).registration;
-    reg.showNotification = async (title: string, o?: NotificationOptions & { renotify?: boolean }) => {
-      // A notification under a tag already showing REPLACES it (the
-      // Notifications API's rule): the old one is no longer open.
-      for (const old of sink) if (old.open && old.tag === (o?.tag ?? '')) old.open = false;
-      const n: Note = { title, tag: o?.tag ?? '', url: (o?.data || {}).url, silent: o?.silent === true, renotify: o?.renotify === true, open: true, close: () => (n.open = false) };
-      sink.push(n);
-    };
-    reg.getNotifications = (async (f?: { tag?: string }) =>
-      sink.filter((n) => n.open && (!f?.tag || n.tag === f.tag))) as unknown as typeof reg.getNotifications;
-  });
-  const cdp = await context.newCDPSession(page);
-  const regs: { registrationId: string; scopeURL: string; isDeleted?: boolean }[] = [];
-  cdp.on('ServiceWorker.workerRegistrationUpdated', (e) => regs.push(...e.registrations));
-  await cdp.send('ServiceWorker.enable');
-  await expect.poll(() => regs.find((r) => r.scopeURL === origin + '/' && !r.isDeleted)?.registrationId ?? '').not.toBe('');
-  const registrationId = regs.find((r) => r.scopeURL === origin + '/' && !r.isDeleted)!.registrationId;
-  const open = () =>
-    worker.evaluate(() =>
-      (self as unknown as { __fleet: { title: string; tag: string; url: string; silent: boolean; renotify: boolean; open: boolean }[] }).__fleet
-        .filter((n) => n.open)
-        .map((n) => ({ title: n.title, tag: n.tag, url: n.url, silent: n.silent, renotify: n.renotify })),
-    );
-  const deliver = (data: string) => cdp.send('ServiceWorker.deliverPushMessage', { origin, registrationId, data });
-
+  // A plain ask answerable in place: its two options are its buttons.
   await deliver(
-    '{"type":"attention","id":"fleet-proposals","title":"2 proposals waiting","body":"Wrap \'quartz-ledger\'? +1 more. Nothing is sent until you approve them.","tag":"fleet-proposals","data":{"url":"/tasks?chief=open\\u0026fleet=proposed\\u0026proposal=907"}}',
+    '{"type":"attention","id":"ask-43","title":"t","body":"b","tag":"attention-ask-43","data":{"url":"/asks/open/ask-43"},"kind":"ask","badge":"/static/badges/ask-96.png","actions":[{"action":"answer-0","title":"Ship","ask":43,"answer":"Ship"},{"action":"answer-1","title":"Hold","ask":43,"answer":"Hold"}]}',
   );
-  await expect.poll(open).toEqual([{ title: '2 proposals waiting', tag: 'fleet-proposals', url: '/tasks?chief=open&fleet=proposed&proposal=907', silent: false, renotify: false }]);
-  await deliver(
-    '{"type":"attention","id":"fleet-proposals","title":"1 proposal waiting","body":"Continue \'basalt-intake\'? Nothing is sent until you approve it.","tag":"fleet-proposals","data":{"url":"/tasks?chief=open\\u0026fleet=proposed\\u0026proposal=906"},"silent":true}',
-  );
-  await expect.poll(open).toEqual([{ title: '1 proposal waiting', tag: 'fleet-proposals', url: '/tasks?chief=open&fleet=proposed&proposal=906', silent: true, renotify: false }]);
-  await deliver('{"type":"resolved","id":"fleet-proposals","tag":"fleet-proposals"}');
-  await expect.poll(open).toEqual([]);
+  await expect.poll(async () => (await shown()).find((n) => n.tag === 'attention-ask-43')?.actions).toEqual(['answer-0=Ship', 'answer-1=Hold']);
 });
-
 
 // TAPPING an attention notification (operator ask: "go straight to the
 // session"): the notification brings the OPEN muster tab forward and moves it
-// to its tap route, GET /attention/open/<key>, which redirects to wherever the
+// to its tap route, GET /asks/open/<key>, which redirects to wherever the
 // item opens now (internal/api attention_push_target.go). Each payload reaches
 // the real worker exactly as the server sends it (internal/api's
 // TestTheSessionPushPayloadIsWhatTheWorkerReads pins the session one), and the
@@ -386,7 +331,7 @@ test('the fleet push is replaced quietly in place, then closed by its resolved m
 //
 // ⚠ WHAT THIS DOES NOT COVER: the session-page branch of the tap route.
 // This server mirrors no host and raised no ask, so both keys resolve to
-// openTarget's not-found fallback (the item on the queue, /attention#<key>),
+// openTarget's not-found fallback (the item on the queue, /asks#<key>),
 // and pushTargetFor never runs. Its rule is guarded by the Go tests in
 // internal/api (attention_push_target_test.go, _pg_test.go); attention.spec.ts
 // and attention-delivery.spec.ts follow the route to a live session page.
@@ -458,7 +403,7 @@ async function tapHarness(page: Page, context: BrowserContext, worker: Worker) {
     deliverAndTap: async (key: string, payload?: string) => {
       await deliver(
         payload ??
-          JSON.stringify({ type: 'attention', id: key, title: 'muster is asking', body: 'A plugin message needs you.', tag: 'attention-' + key, data: { url: '/attention/open/' + key } }),
+          JSON.stringify({ type: 'attention', id: key, title: 'muster is asking', body: 'A plugin message needs you.', tag: 'attention-' + key, data: { url: '/asks/open/' + key } }),
       );
       await expect
         .poll(() => worker.evaluate((t) => (self as unknown as { __notes: { tag: string }[] }).__notes.some((n) => n.tag === t), 'attention-' + key))
@@ -510,20 +455,21 @@ test('tapping an attention notification follows its tap route in the open tab', 
   await tap.deliverAndTap(
     'session-0011223344556677',
     '{"type":"attention","id":"session-0011223344556677","title":"A session is waiting on you","body":"Waiting: build @ ws",' +
-      '"tag":"attention-session-0011223344556677","data":{"url":"/attention/open/session-0011223344556677"},"icon":"/static/icons/icon-192.png"}',
+      '"tag":"attention-session-0011223344556677","data":{"url":"/asks/open/session-0011223344556677"},"icon":"/static/icons/icon-192.png",' +
+      '"kind":"session","badge":"/static/badges/session-96.png","actions":[{"action":"open","title":"Open"}]}',
   );
-  await page.waitForURL(origin + '/attention#session-0011223344556677');
-  expect(tap.opened, 'the tab went through the tap route').toContain('/attention/open/session-0011223344556677');
+  await page.waitForURL(origin + '/asks#session-0011223344556677');
+  expect(tap.opened, 'the tab went through the tap route').toContain('/asks/open/session-0011223344556677');
   expect(await tap.focused(), 'the open tab is the one brought forward').toBe(1);
   expect(context.pages(), 'no second tab is opened').toHaveLength(1);
 
   // A question muster raised itself (no session): its item on the queue.
   await tap.deliverAndTap(
     'ask-71',
-    '{"type":"attention","id":"ask-71","title":"muster is asking","body":"A plugin message needs you.\\nOptions: No action needed","tag":"attention-ask-71","data":{"url":"/attention/open/ask-71"}}',
+    '{"type":"attention","id":"ask-71","title":"muster is asking","body":"A plugin message needs you.\\nOptions: No action needed","tag":"attention-ask-71","data":{"url":"/asks/open/ask-71"}}',
   );
-  await page.waitForURL(origin + '/attention#ask-71');
-  expect(tap.opened).toContain('/attention/open/ask-71');
+  await page.waitForURL(origin + '/asks#ask-71');
+  expect(tap.opened).toContain('/asks/open/ask-71');
   expect(await tap.focused()).toBe(2);
   expect(context.pages()).toHaveLength(1);
   expect(await tap.windows(), 'no window is opened').toEqual([]);
@@ -544,8 +490,8 @@ test('tapping an attention notification moves an UNCONTROLLED open tab to its ta
   expect(await tap.allURLs(), 'CONTROL: the worker still sees the tab').toEqual(['/tasks']);
 
   await tap.deliverAndTap('ask-71');
-  await expect(page, 'the same tab moved to the tap target').toHaveURL(origin + '/attention#ask-71');
-  expect(tap.opened, 'the tab went through the tap route').toContain('/attention/open/ask-71');
+  await expect(page, 'the same tab moved to the tap target').toHaveURL(origin + '/asks#ask-71');
+  expect(tap.opened, 'the tab went through the tap route').toContain('/asks/open/ask-71');
   expect(await tap.focused(), 'the tab was brought forward').toBe(1);
   expect(await tap.windows(), 'no window is opened').toEqual([]);
   expect(context.pages(), 'no second tab is opened').toHaveLength(1);
@@ -570,7 +516,7 @@ test('a tap the open tab will not take opens its tap route in a new window', asy
 
   await tap.deliverAndTap('ask-71');
   expect(await page.evaluate(() => (window as unknown as { __dropped: number }).__dropped), 'CONTROL: the worker did ask the page').toBe(1);
-  expect(await tap.windows(), 'the route opened in a new window').toEqual(['/attention/open/ask-71']);
+  expect(await tap.windows(), 'the route opened in a new window').toEqual(['/asks/open/ask-71']);
   // 🔴 A trusted notificationclick grants ONE window-interaction token, and
   // Chromium's WindowClient.focus() consumes it, so an openWindow() after a
   // focus() is refused ("Not allowed to open a window"). The stubs cannot see
@@ -604,7 +550,7 @@ for (const uncontrolled of ['first', 'second'] as const) {
     expect((await tap.allURLs()).sort(), 'CONTROL: the worker sees both tabs').toEqual(['/account', '/tasks']);
 
     await tap.deliverAndTap('ask-71');
-    await expect(live, 'the controlled tab moved').toHaveURL(origin + '/attention#ask-71');
+    await expect(live, 'the controlled tab moved').toHaveURL(origin + '/asks#ask-71');
     expect(new URL(stale.url()).pathname, 'the uncontrolled tab stayed').toBe(stalePath);
     expect(await tap.windows(), 'no window is opened').toEqual([]);
   });
@@ -645,7 +591,7 @@ test('the page follows a NAVIGATE only to its own origin', async ({ page, contex
 });
 
 // RESPECT THE SWIPE, the worker's half (docs/push.md "When a notification is
-// withdrawn"): the user closes the fleet push (`notificationclose`, which the
+// withdrawn"): the user closes a notification (`notificationclose`, which the
 // browser fires only for a user's dismissal); a quiet replacement for that tag
 // is then NOT shown — the browser would bring the closed notification back. A
 // loud alert for the tag is shown and forgets the close (a quiet one after it
@@ -685,29 +631,29 @@ test('a quiet replacement does not bring back a notification the user closed', a
     worker.evaluate(async () => {
       const e = new Event('notificationclose') as Event & { notification: { tag: string }; waitUntil: (p: Promise<unknown>) => void };
       const pending: Promise<unknown>[] = [];
-      e.notification = { tag: 'fleet-proposals' };
+      e.notification = { tag: 'attention-session-x' };
       e.waitUntil = (p) => pending.push(p);
       self.dispatchEvent(e);
       await Promise.all(pending);
     });
   const loud = (title: string) =>
-    `{"type":"attention","id":"fleet-proposals","title":"${title}","body":"b","tag":"fleet-proposals","data":{"url":"/tasks"}}`;
+    `{"type":"attention","id":"attention-session-x","title":"${title}","body":"b","tag":"attention-session-x","data":{"url":"/tasks"}}`;
   const quiet = (title: string) =>
-    `{"type":"attention","id":"fleet-proposals","title":"${title}","body":"b","tag":"fleet-proposals","data":{"url":"/tasks"},"silent":true}`;
+    `{"type":"attention","id":"attention-session-x","title":"${title}","body":"b","tag":"attention-session-x","data":{"url":"/tasks"},"silent":true}`;
 
-  await deliver(loud('2 proposals waiting'));
-  await expect.poll(shown).toEqual(['2 proposals waiting']);
+  await deliver(loud('2 sessions waiting'));
+  await expect.poll(shown).toEqual(['2 sessions waiting']);
   await close();
-  await deliver(quiet('1 proposal waiting'));
+  await deliver(quiet('1 session waiting'));
   // A marker after it: the quiet one, had it been shown, would be before it.
-  await deliver(loud('3 proposals waiting'));
-  await expect.poll(shown).toEqual(['2 proposals waiting', '3 proposals waiting']);
+  await deliver(loud('3 sessions waiting'));
+  await expect.poll(shown).toEqual(['2 sessions waiting', '3 sessions waiting']);
   // The loud alert forgot the close: a quiet replacement shows again.
-  await deliver(quiet('2 proposals waiting (quiet)'));
-  await expect.poll(shown).toEqual(['2 proposals waiting', '3 proposals waiting', '2 proposals waiting (quiet)']);
+  await deliver(quiet('2 sessions waiting (quiet)'));
+  await expect.poll(shown).toEqual(['2 sessions waiting', '3 sessions waiting', '2 sessions waiting (quiet)']);
   // Closed again, then withdrawn: the withdrawal forgets the close too.
   await close();
-  await deliver('{"type":"resolved","id":"fleet-proposals","tag":"fleet-proposals"}');
-  await deliver(quiet('1 proposal waiting (after resolved)'));
-  await expect.poll(async () => (await shown()).at(-1)).toBe('1 proposal waiting (after resolved)');
+  await deliver('{"type":"resolved","id":"attention-session-x","tag":"attention-session-x"}');
+  await deliver(quiet('1 session waiting (after resolved)'));
+  await expect.poll(async () => (await shown()).at(-1)).toBe('1 session waiting (after resolved)');
 });

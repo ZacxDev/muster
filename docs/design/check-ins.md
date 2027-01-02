@@ -380,7 +380,7 @@ principal) calls `collectFleet` with `[base.published_at, now]`, or
 4. **Needs-you**: every `attentionItems` entry tied to the session, plus
    shadow-mode `would_ask` decisions (live ones are already asks). Session-less
    items (reply drafts) become one owner-level count linking to
-   `/attention?tab=drafts`. Text is cut to 200 characters with
+   `/asks?tab=drafts`. Text is cut to 200 characters with
    `redact.Secrets`. At most 10 items per session are copied, newest first;
    the rest are counted in `coverage`.
 5. **Task** for a dispatched agent: `NoteID` → `{id, title, status}`.
@@ -646,7 +646,7 @@ your chief: its lanes were full") and the rest of the page is unchanged.
 
 ### The page
 
-**`/checkins`**: a standalone document, like `/attention`. A sidebar link sits
+**`/checkins`**: a standalone document, like `/asks`. A sidebar link sits
 in **More** under Asks (`components.go:1000-1014`), drawn when the feature is
 on and the owner has a preferences row. A `Features.CheckIns` flag follows the
 `attentionLink` precedent.
@@ -669,7 +669,7 @@ on and the owner has a preferences row. A `Features.CheckIns` flag follows the
 **`/checkins/{id}`**, top to bottom:
 
 1. **Needs you**: each item with its session, what it is waiting on and since
-   when, and a link to answer (`/attention/open/<key>`). Owner-level drafts
+   when, and a link to answer (`/asks/open/<key>`). Owner-level drafts
    count.
 2. **Summary** (the narrative): *Moved*, *Stuck*, each item linked to its
    session row below and to the session itself.

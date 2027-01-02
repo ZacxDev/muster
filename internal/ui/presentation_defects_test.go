@@ -75,20 +75,21 @@ func TestTheSidebarOffsetAndTheWidthCapAreNeverOnOneElement(t *testing.T) {
 }
 
 // TestTheAgentDetailPageSizesItselfWithTheSharedMeasure pins the other half: the
-// page uses contentWidth(), the app's ONE horizontal measure, for BOTH its header
-// row and its chat column. A page that re-spells a ladder of its own is a page
-// that drifts away from the shell again — which is how this defect happened.
+// page uses chatColumnWidth(), the shell's ladder from lg up (chatColumnMaxW),
+// for BOTH its header row and its chat column. A page that re-spells a ladder of
+// its own is a page that drifts away from the shell again — which is how this
+// defect happened.
 func TestTheAgentDetailPageSizesItselfWithTheSharedMeasure(t *testing.T) {
 	forEachFeatureShape(t, func(t *testing.T, shape string, feat Features) {
 		doc := renderString(t, AgentDetailPage(AgentDetailView{Name: "demo", ID: 1}, feat))
 		n := 0
 		for _, cls := range classAttrs(doc) {
-			if strings.HasPrefix(cls, contentWidth()) {
+			if strings.HasPrefix(cls, chatColumnWidth()) {
 				n++
 			}
 		}
 		if n < 2 {
-			t.Errorf("%s: the agent detail document uses contentWidth() on %d elements, want at "+
+			t.Errorf("%s: the agent detail document uses chatColumnWidth() on %d elements, want at "+
 				"least 2 (the sticky header row and the chat column). The two must come from the "+
 				"SAME helper or the brand and the transcript sit at different left edges.", shape, n)
 		}

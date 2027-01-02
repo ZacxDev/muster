@@ -73,17 +73,6 @@ func sampleTaskDetailView() TaskCardView {
 	return v
 }
 
-func sampleAgentCards() []AgentCardView {
-	noteID := int64(101)
-	return []AgentCardView{
-		{ID: 41, Name: "worker-gamma", DisplayName: "worker-gamma", Repo: "ZacxDev/muster", Status: "running",
-			KickedOff: true, Model: "sonnet",
-			NoteID: &noteID, CreatedAt: fixedNow.Add(-3 * time.Hour), UpdatedAt: fixedNow.Add(-4 * time.Minute)},
-		{ID: 42, Name: "worker-delta", DisplayName: "worker-delta", Repo: "ZacxDev/vetr", Status: "error",
-			CreatedAt: fixedNow.Add(-9 * time.Hour), UpdatedAt: fixedNow.Add(-70 * time.Minute)},
-	}
-}
-
 func sampleNoteEditView() NoteEditView {
 	return NoteEditView{
 		Note:        sampleTasksView().Cards[0].Note,

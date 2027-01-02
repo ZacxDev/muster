@@ -451,11 +451,13 @@ func TestARequestRouteNobodyAnsweredGoesBackToTheOwnersChat(t *testing.T) {
 		RouteID string `json:"route_id"`
 	}
 	_ = json.Unmarshal([]byte(text), &res)
-	if _, err := f.pool.Exec(authz.System(context.Background()), `UPDATE session_routes SET timeout_at = now() - interval '1 second'
+	if _, err := f.pool.Exec(authz.System(context.Background()), `UPDATE session_routes SET created_at = now() - interval '25 hours', timeout_at = now() - interval '1 second'
 		WHERE route_id = $1`, res.RouteID); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || n != 1 {
+	// A pass takes every route that is due, on a slow machine another test's too: this one is
+	// checked by its id below.
+	if n, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || n < 1 {
 		t.Fatalf("the sweep timed out %d route(s): %v", n, err)
 	}
 	if r := f.routeState(t, res.RouteID); r.State != plugins.RouteTimedOut || r.Error != plugins.RouteNeverDeliveredError {

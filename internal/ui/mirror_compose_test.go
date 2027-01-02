@@ -17,7 +17,9 @@ func scriptWith(t *testing.T, page, marker string) string {
 	if i < 0 {
 		t.Fatalf("no script contains %q", marker)
 	}
-	start := strings.LastIndex(page[:i], "<script>")
+	// "<script" and not "<script>": a page-scoped script's tag carries an
+	// attribute (nav_inplace.go).
+	start := strings.LastIndex(page[:i], "<script")
 	return page[start : i+strings.Index(page[i:], "</script>")]
 }
 
@@ -131,7 +133,7 @@ func TestTheComposerIsPhoneShaped(t *testing.T) {
 // screen, not merely greyed out.
 func TestADisabledComposerSaysWhy(t *testing.T) {
 	view := renderString(t, MirrorViewPage(MirrorViewView{Host: "host-a", Session: "main", Interactive: false}))
-	if !strings.Contains(view, `<p id="mv-readonly"`) || !strings.Contains(view, MirrorReadOnlyNote("host-a")) {
+	if !strings.Contains(view, `<p id="mv-readonly" class="min-w-0 text-[11px] text-muted">View only. You can&#39;t type here.</p>`) {
 		t.Fatal("a read-only host's rendered view does not say why nothing can be sent")
 	}
 	if strings.Contains(view, `<dialog id="term-confirm"`) || strings.Contains(view, "window.musterStepUp = (function") {

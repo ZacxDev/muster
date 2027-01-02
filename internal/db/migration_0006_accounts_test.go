@@ -121,7 +121,6 @@ func applyThroughFrom(ctx context.Context, t *testing.T, pool *pgxpool.Pool, max
 //   - fleet_owner_marks (0147, the fleet digest's marks).
 //   - officer_seen (0156, when each person last looked at each officer's page).
 //   - officer_cap_raises (0157, an owner's raise of an officer's daily budget for one UTC day).
-//   - fleet_actions (0158, the fleet's action log).
 //   - officer_chat_cards (0160, the confirm cards an officer asked for in a person's chat with it).
 //   - morning_reports (0161, one morning report per user per day).
 //   - page_assets, page_version_assets (0164, a page's author assets and the versions using them).
@@ -129,7 +128,19 @@ func applyThroughFrom(ctx context.Context, t *testing.T, pool *pgxpool.Pool, max
 //   - officer_pr_queue (0169, a draft officer's creates the open cap held back).
 //   - officer_auto_restarts (0170, the wake loop's auto-restart record per officer, day and instance).
 //   - plugin_server_users, plugin_server_tasks (0172, a server app's grants and the tasks it filed, per person).
+//   - managed_sessions and managed_rounds (0272, the sessions an owner asked their chief to keep going).
+//   - agent_wake_queue (0274, what waits for a sleeping agent to be up, or for a slot).
 //   - session_wakes (0177, the lines owed to a mirrored session for its owner's decisions).
+//   - officer_task_handoffs (0208, a builtin officer's tasks handed to its owner's chief).
+//   - plugin_readbacks (0210, an officer's read-back requests to its bound plugin).
+//   - session_shares (0211, a mirrored session's share links).
+//   - asks_wait_done (0243, a waiting window's Done on the Asks page).
+//   - plugin_content_policies (0246, an owner's auto-approval policies for content sets).
+//   - plugin_post_metrics (0248, engagement snapshots of sent posts, read by their plugin).
+//   - officer_kpi_baselines (0252, an officer's frozen KPI baselines).
+//   - push_log (0255, one row per push sent to a person),
+//   - codex_llm_requests (0269, what a container's Codex spends).
+//   - lander_state, lander_batches, lander_changes, lander_records, lander_matches, lander_reviews, lander_events (0273, the Lander's merge queue).
 //   - officer_host_spawns (0125, a host officer's spawned sessions).
 //   - plugin_pair_requests (0122, a plugin's request for a token).
 //   - agent_secrets (0128, an agent's credentials, apart from its row).
@@ -151,6 +162,8 @@ func applyThroughFrom(ctx context.Context, t *testing.T, pool *pgxpool.Pool, max
 //     people and their engagement).
 //   - plugin_content_sets, plugin_content_entries (0199, an owner's approved
 //     content sets and their scheduled posts).
+//   - plugin_content_templates, plugin_content_template_uses (0214, a content
+//     set's approved message templates and the drafts they approved).
 var ownedAfter0006 = []string{"agent_focus", "asks", "ask_attempts", "host_dispatches", "agent_focus_history", "attention_asks", "cc_account_failovers", "cc_account_marks", "cc_account_usage", "chief_nudges", "chief_preferences", "connector_standing_grants", "device_challenges", "device_pairing_codes", "devices", "flow_jobs", "flow_requests", "flow_runner_tokens",
 	"jobs", "mail_resumes", "mirror_tokens", "notify_preferences", "officer_judgement_sessions", "officer_llm_usage", "officer_pr_loops", "officer_public_branches", "officer_host_spawns", "plugin_pair_requests", "agent_secrets", "pins", "plugin_chief_instructions", "plugin_handoffs", "plugin_messages", "plugin_reply_drafts", "plugin_threads", "plugins", "push_preferences",
 	"push_subscriptions", "recents", "send_queue", "session_episodes", "session_prs", "session_routes", "chief_proposals", "session_tags", "suggest_preferences", "suggest_usage", "task_ref_writes", "uploads", "user_credentials",
@@ -159,19 +172,33 @@ var ownedAfter0006 = []string{"agent_focus", "asks", "ask_attempts", "host_dispa
 	"officer_types", "officer_defs", "officer_items", "officer_schedules",
 	"officer_contacts", "officer_contact_events",
 	"plugin_content_sets", "plugin_content_entries",
+	"plugin_content_templates", "plugin_content_template_uses",
 	"chief_session_llm_usage", "chief_session_llm_reservations",
 	"fleet_owner_marks",
 	"officer_connector_blocks",
 	"officer_seen",
-	"officer_cap_raises", "fleet_actions",
+	"officer_cap_raises",
 	"officer_chat_cards",
 	"morning_reports",
 	"page_assets", "page_version_assets",
 	"host_jobs", "host_job_runs",
+	"lander_batches", "lander_changes", "lander_events", "lander_reviews", "lander_records", "lander_matches", "lander_state",
 	"officer_pr_queue",
 	"officer_auto_restarts",
 	"plugin_server_users", "plugin_server_tasks",
-	"session_wakes"}
+	"session_wakes",
+	"managed_sessions", "managed_rounds",
+	"agent_wake_queue",
+	"officer_task_handoffs",
+	"plugin_readbacks",
+	"session_shares",
+	"preview_chat_tokens", "preview_chat_closed", "preview_chats", "preview_chat_messages",
+	"preview_chat_llm_usage",
+	"asks_wait_done",
+	"plugin_content_policies",
+	"plugin_post_metrics",
+	"officer_kpi_baselines",
+	"push_log", "codex_llm_requests"}
 
 // droppedAfter0006 are tables in ownedTables a LATER migration dropped. They
 // stay in ownedTables because the backfill fixture stops at version 6, where
@@ -220,6 +247,9 @@ var wantForeignKeys = []string{
 	"cc_account_failovers|cc_account_failovers_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"cc_account_marks|cc_account_marks_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"api_tokens|api_tokens_user_id_fkey|FOREIGN KEY (user_id) REFERENCES users(id)",
+	// 0219: the mirror token that requested a phone-approved key (revoking it
+	// revokes the key; a deleted token leaves the key, already revoked, unlinked).
+	"api_tokens|api_tokens_approved_mirror_token_id_fkey|FOREIGN KEY (approved_mirror_token_id) REFERENCES mirror_tokens(id) ON DELETE SET NULL",
 	"audit_log|audit_log_user_id_fkey|FOREIGN KEY (user_id) REFERENCES users(id)",
 	"chat_messages|chat_messages_agent_owner_fkey|FOREIGN KEY (agent_id, owner_id) REFERENCES agents(id, owner_id) ON DELETE CASCADE",
 	"chat_messages|chat_messages_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
@@ -253,12 +283,65 @@ var wantForeignKeys = []string{
 	"host_jobs|host_jobs_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
 	"host_job_runs|host_job_runs_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
 	"host_job_runs|host_job_runs_job_fkey|FOREIGN KEY (owner_id, job_id) REFERENCES host_jobs(owner_id, id) ON DELETE CASCADE",
+	// 0273: an owner's Lander goes with them.
+	"lander_state|lander_state_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
+	"lander_batches|lander_batches_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
+	"lander_changes|lander_changes_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
+	"lander_changes|lander_changes_batch_fkey|FOREIGN KEY (owner_id, batch_id) REFERENCES lander_batches(owner_id, id)",
+	"lander_records|lander_records_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
+	"lander_matches|lander_matches_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
+	"lander_matches|lander_matches_record_fkey|FOREIGN KEY (owner_id, record_id) REFERENCES lander_records(owner_id, id) ON DELETE CASCADE",
+	"lander_reviews|lander_reviews_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
+	"lander_reviews|lander_reviews_change_fkey|FOREIGN KEY (owner_id, change_id) REFERENCES lander_changes(owner_id, id) ON DELETE CASCADE",
+	"lander_events|lander_events_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
 	// 0170: an owner's auto-restart record goes with them.
 	"officer_auto_restarts|officer_auto_restarts_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
 	"chief_session_llm_usage|chief_session_llm_usage_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"chief_session_llm_reservations|chief_session_llm_reservations_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
-	"fleet_actions|fleet_actions_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
+	"agent_wake_queue|agent_wake_queue_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
+	"agent_wake_queue|agent_wake_queue_agent_id_fkey|FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE",
+	"agent_wake_queue|agent_wake_queue_message_id_fkey|FOREIGN KEY (message_id) REFERENCES chat_messages(id) ON DELETE CASCADE",
+	"managed_sessions|managed_sessions_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
+	"managed_rounds|managed_rounds_managed_fkey|FOREIGN KEY (owner_id, managed_id) REFERENCES managed_sessions(owner_id, id) ON DELETE CASCADE",
+	"managed_rounds|managed_rounds_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"session_wakes|session_wakes_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
+	"officer_task_handoffs|officer_task_handoffs_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
+	// 0208: a hand-off goes with its task (plugin_server_tasks' shape; the
+	// store checks the task is the owner's, filed by the officer).
+	"officer_task_handoffs|officer_task_handoffs_task_id_fkey|FOREIGN KEY (task_id) REFERENCES notes(id) ON DELETE CASCADE",
+	// 0210: a read-back goes with its owner and with its plugin.
+	"plugin_readbacks|plugin_readbacks_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
+	"plugin_readbacks|plugin_readbacks_plugin_id_fkey|FOREIGN KEY (plugin_id) REFERENCES plugins(id) ON DELETE CASCADE",
+	// 0246: an auto-approval policy goes with its owner and with its plugin.
+	"plugin_content_policies|plugin_content_policies_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
+	"plugin_content_policies|plugin_content_policies_plugin_id_fkey|FOREIGN KEY (plugin_id) REFERENCES plugins(id) ON DELETE CASCADE",
+	// 0248: a post-metric read goes with its owner, its plugin and its draft.
+	"plugin_post_metrics|plugin_post_metrics_draft_id_fkey|FOREIGN KEY (draft_id) REFERENCES plugin_reply_drafts(id) ON DELETE CASCADE",
+	"plugin_post_metrics|plugin_post_metrics_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
+	"plugin_post_metrics|plugin_post_metrics_plugin_id_fkey|FOREIGN KEY (plugin_id) REFERENCES plugins(id) ON DELETE CASCADE",
+	// 0252: a frozen KPI baseline goes with its owner.
+	"officer_kpi_baselines|officer_kpi_baselines_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
+	// 0255: a push's record goes with the person it was sent to.
+	"codex_llm_requests|codex_llm_requests_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
+	"push_log|push_log_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
+	// 0211: a share link goes with its owner and its maker; the account a
+	// full link bound to may go without it.
+	"session_shares|session_shares_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
+	"session_shares|session_shares_created_by_fkey|FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE CASCADE",
+	"session_shares|session_shares_redeemed_by_fkey|FOREIGN KEY (redeemed_by) REFERENCES users(id) ON DELETE SET NULL",
+	// 0228: chat inside a preview. A token names its owner's plugin (and goes
+	// with it); a message is its chat's (and goes with it).
+	"preview_chat_tokens|preview_chat_tokens_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
+	"preview_chat_tokens|preview_chat_tokens_plugin_owner_fkey|FOREIGN KEY (plugin_id, owner_id) REFERENCES plugins(id, owner_id) ON DELETE CASCADE",
+	"preview_chat_closed|preview_chat_closed_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
+	"preview_chats|preview_chats_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
+	"preview_chat_messages|preview_chat_messages_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
+	"preview_chat_messages|preview_chat_messages_chat_owner_fkey|FOREIGN KEY (chat_id, owner_id) REFERENCES preview_chats(id, owner_id) ON DELETE CASCADE",
+	"preview_chat_llm_usage|preview_chat_llm_usage_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
+	// 0243: a waiting window's Done goes with its owner.
+	"asks_wait_done|asks_wait_done_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
+	// 0213: a share's preview hand-off goes with its share.
+	"plugin_handoffs|plugin_handoffs_share_id_fkey|FOREIGN KEY (share_id) REFERENCES session_shares(id) ON DELETE CASCADE",
 	"fleet_owner_marks|fleet_owner_marks_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"fleet_owner_marks|fleet_owner_marks_fleet_chat_id_fkey|FOREIGN KEY (fleet_chat_id) REFERENCES chat_sessions(id) ON DELETE SET NULL",
 	"morning_reports|morning_reports_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
@@ -284,6 +367,8 @@ var wantForeignKeys = []string{
 	// owner's; each child names its page (and a response its link) by the
 	// composite key, so it cannot name another owner's.
 	"pages|pages_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
+	// 0226: the owner-asks key that made the page (same rule).
+	"pages|pages_api_token_id_fkey|FOREIGN KEY (api_token_id) REFERENCES api_tokens(id) ON DELETE CASCADE",
 	"page_versions|page_versions_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"page_versions|page_versions_page_fkey|FOREIGN KEY (page_id, owner_id) REFERENCES pages(id, owner_id) ON DELETE CASCADE",
 	"page_links|page_links_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
@@ -308,6 +393,9 @@ var wantForeignKeys = []string{
 	"officer_defs|officer_defs_type_fkey|FOREIGN KEY (owner_id, type_key) REFERENCES officer_types(owner_id, key)",
 	"officer_items|officer_items_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"officer_items|officer_items_def_fkey|FOREIGN KEY (owner_id, officer) REFERENCES officer_defs(owner_id, officer)",
+	// 0232: the officer-relay key that queued the item (set only from the
+	// authenticated key, so always the item owner's own key).
+	"officer_items|officer_items_api_token_id_fkey|FOREIGN KEY (api_token_id) REFERENCES api_tokens(id) ON DELETE SET NULL",
 	"officer_schedules|officer_schedules_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"officer_schedules|officer_schedules_def_fkey|FOREIGN KEY (owner_id, officer) REFERENCES officer_defs(owner_id, officer)",
 	// 0132: a contact names its officer, and an event its contact, by the
@@ -323,6 +411,13 @@ var wantForeignKeys = []string{
 	"plugin_content_entries|plugin_content_entries_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"plugin_content_entries|plugin_content_entries_set_fkey|FOREIGN KEY (set_id, owner_id) REFERENCES plugin_content_sets(id, owner_id) ON DELETE CASCADE",
 	"plugin_reply_drafts|plugin_reply_drafts_content_entry_fkey|FOREIGN KEY (content_entry_id, owner_id) REFERENCES plugin_content_entries(id, owner_id) ON DELETE CASCADE",
+	// 0214: a template names its set, a use its template, and a draft its
+	// template, by the composite key.
+	"plugin_content_templates|plugin_content_templates_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
+	"plugin_content_templates|plugin_content_templates_set_fkey|FOREIGN KEY (set_id, owner_id) REFERENCES plugin_content_sets(id, owner_id) ON DELETE CASCADE",
+	"plugin_content_template_uses|plugin_content_template_uses_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
+	"plugin_content_template_uses|plugin_content_template_uses_template_fkey|FOREIGN KEY (template_id, owner_id) REFERENCES plugin_content_templates(id, owner_id) ON DELETE CASCADE",
+	"plugin_reply_drafts|plugin_reply_drafts_content_template_fkey|FOREIGN KEY (content_template_id, owner_id) REFERENCES plugin_content_templates(id, owner_id) ON DELETE CASCADE",
 	// 0094: one notification-preferences row per user.
 	"notify_preferences|notify_preferences_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	// 0100: a proposal is its owner's; its successor is a host dispatch.
@@ -380,6 +475,13 @@ var wantForeignKeys = []string{
 	"attention_asks|attention_asks_origin_agent_id_fkey|FOREIGN KEY (origin_agent_id) REFERENCES agents(id) ON DELETE SET NULL",
 	"attention_asks|attention_asks_origin_session_id_fkey|FOREIGN KEY (origin_session_id) REFERENCES chat_sessions(id) ON DELETE SET NULL",
 	"attention_asks|attention_asks_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
+	// 0226: the owner-asks key that raised the ask (set only from the
+	// authenticated key, so always the ask owner's own key).
+	"attention_asks|attention_asks_api_token_id_fkey|FOREIGN KEY (api_token_id) REFERENCES api_tokens(id) ON DELETE CASCADE",
+	// 0244: the owner's typed message a chief's question was filed under
+	// (internal/api chief_say_so.go): written by muster's own check, and the
+	// message re-read as the chief's own, in the asking chat, when it is used.
+	"attention_asks|attention_asks_say_so_message_id_fkey|FOREIGN KEY (say_so_message_id) REFERENCES chat_messages(id) ON DELETE SET NULL",
 	"pins|pins_agent_id_fkey|FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE",
 	"pins|pins_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"uploads|uploads_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",

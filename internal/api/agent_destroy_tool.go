@@ -224,7 +224,7 @@ func (s *Server) reopenTaskAfterDestroy(ctx context.Context, a agents.Agent) {
 		return
 	}
 	for _, x := range on {
-		if x.ID != a.ID && agentLive(x.Status) {
+		if x.ID != a.ID && agentOnIt(x) {
 			return
 		}
 	}

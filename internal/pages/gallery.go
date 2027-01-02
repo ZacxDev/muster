@@ -58,7 +58,9 @@ func HasGallery(blocks []Block) bool {
 // and a version with a review or a chat that has variants adds
 // ReviewVariantKey, the variant shown (one key for the page, not per
 // version; chat.go's language switch keeps it too). A chat keeps nothing of
-// its own: each of its decisions is sent at once.
+// its own: each of its decisions is sent at once. A display block (callout,
+// stats, sections) keeps nothing: it sends nothing, and a section's open
+// state is the browser's own.
 func KeepKeys(v Version) []string {
 	out := []string{}
 	variants := false

@@ -184,6 +184,11 @@ func (s *Server) handleMirrorAskMessage(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	if _, err := s.enqueueSend(r.Context(), q, text); err != nil {
+		if errors.Is(err, errSendQueueStampStale) {
+			att.end("step-up")
+			refuseStale(w)
+			return
+		}
 		att.end("queue-refused")
 		msg := "could not queue the message"
 		if errors.Is(err, sendqueue.ErrFull) {

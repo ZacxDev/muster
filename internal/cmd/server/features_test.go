@@ -22,6 +22,7 @@ import (
 	"github.com/ZacxDev/muster/internal/agentgateway"
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/api"
+	"github.com/ZacxDev/muster/internal/chiefpref"
 	"github.com/ZacxDev/muster/internal/dbtest"
 	"github.com/ZacxDev/muster/internal/features"
 	"github.com/ZacxDev/muster/internal/focus"
@@ -36,10 +37,10 @@ import (
 var featureIDs = []string{
 	"mirror", "password-sign-in", "push", "dictation", "attachments",
 	"suggested-replies", "focus", "accounts", "connectors", "github-app", "dispatch", "agent-gateway",
-	"claude-code-agents", "chief", "chief-session-runtimes", "chief-nudges", "session-state", "fleet-digest", "fleet-orchestration", "morning-report", "ask-log", "pages", "plugins",
-	"plugin-viewers", "plugin-tasks", "session-routing", "task-routing", "pr-mail-routing", "fleet-reports", "mail-resume",
+	"claude-code-agents", "chief", "chief-session-runtimes", "codex-containers", "chief-nudges", "session-state", "managed-sessions", "fleet-digest", "fleet-cairn", "morning-report", "ask-log", "pages", "plugins",
+	"plugin-viewers", "preview-chat", "plugin-tasks", "session-routing", "task-routing", "pr-mail-routing", "fleet-reports", "mail-resume",
 	"approval-router", "browser-flows", "agent-ask-tool", "service-token", "android",
-	"telemetry", "officers", "usage-ping",
+	"telemetry", "officers", "lander", "usage-ping", "update-check", "error-reports",
 }
 
 // TestTheFeatureRegistryPinsItsIDs: the catalog's ids, in order, are exactly
@@ -74,6 +75,7 @@ var featureLedgerExempt = map[string]string{
 	envTaskReapAfter:          "a housekeeping interval of the task board, which is always on",
 	envAgentReapStoppedAfter:  "a housekeeping interval; the dispatch entry is what makes agents exist at all",
 	envAgentsIdleAfter:        "a sidebar display threshold, on by default, announced on its own banner line",
+	envAgentSleepAfter:        "how long an agent is idle before it sleeps, on by default, announced on its own banner line",
 	envAgentStuckNoReply:      "an outcome-watchdog threshold, on whenever there is a database, announced on its own banner line",
 	envAgentStuckSilent:       "an outcome-watchdog threshold, on whenever there is a database, announced on its own banner line",
 	envAgentWatchdogInterval:  "the outcome watchdog's sweep interval, announced on its own banner line",
@@ -251,15 +253,6 @@ func bootLog(t *testing.T, cfg config) string {
 	return buf.String()
 }
 
-func logLineFor(out, prefix string) string {
-	for _, l := range strings.Split(out, "\n") {
-		if strings.HasPrefix(l, prefix) {
-			return l
-		}
-	}
-	return ""
-}
-
 // TestAKeylessInstallReportsSuggestAndFocusOffNotMisconfigured is the
 // regression for the ON-lie, as the operator settled it (#441 round 0, Q1):
 // with suggested replies on (the default) and no OpenRouter key, the boot log
@@ -398,9 +391,9 @@ func TestTheBootLogHasOneRegistrySummaryLine(t *testing.T) {
 		}
 	}
 	want := "features: 0 on; off: mirror, push, dictation, attachments, suggested-replies, focus, accounts, connectors, github-app, " +
-		"dispatch, agent-gateway, claude-code-agents, chief, chief-session-runtimes, chief-nudges, session-state, fleet-digest, fleet-orchestration, morning-report, ask-log, pages, plugins, plugin-viewers, plugin-tasks, " +
+		"dispatch, agent-gateway, claude-code-agents, chief, chief-session-runtimes, codex-containers, chief-nudges, session-state, managed-sessions, fleet-digest, fleet-cairn, morning-report, ask-log, pages, plugins, plugin-viewers, preview-chat, plugin-tasks, " +
 		"session-routing, task-routing, pr-mail-routing, fleet-reports, mail-resume, approval-router, browser-flows, " +
-		"agent-ask-tool, service-token, android, telemetry, officers, usage-ping; misconfigured: password-sign-in — see /account/features"
+		"agent-ask-tool, service-token, android, telemetry, officers, lander, usage-ping, update-check, error-reports; misconfigured: password-sign-in — see /account/features"
 	if len(lines) != 1 || lines[0] != want {
 		t.Fatalf("registry lines:\n%s\nwant exactly\n%s", strings.Join(lines, "\n"), want)
 	}
@@ -427,6 +420,7 @@ func leakyConfig() config {
 		AgentCairnToken: "leak-cairn-token-0123", AgentAPIURL: "https://leak-agent-api.example.invalid",
 		AgentRuntimeConfig: "leak-runtime-config-0123", AgentRuntimeInstall: "leak-runtime-install-0123",
 		AgentCCTokens: map[string]string{"main": "leak-claude-token-0123"}, Plugins: true, SessionRouting: true,
+		CodexContainers: codexContainersConfig{On: true, Key: "leak-codex-openai-key-0123"},
 	}
 }
 
@@ -438,7 +432,7 @@ func leakedValues(body string) []string {
 		c.STTToken, c.S3Endpoint, c.S3Bucket, c.S3AccessKey, c.S3SecretKey, c.UploadSigningKey, c.PublicURL,
 		c.RouterURL, c.RouterToken, c.ApprovalGateURL, c.ApprovalGateToken, c.VAPIDPublicKey, c.VAPIDPrivateKey,
 		c.VAPIDSubject, c.AgentOpenRouterKey, c.AgentCairnURL, c.AgentCairnToken, c.AgentAPIURL,
-		c.AgentRuntimeConfig, c.AgentRuntimeInstall, c.AgentCCTokens["main"], "leak-"}
+		c.AgentRuntimeConfig, c.AgentRuntimeInstall, c.AgentCCTokens["main"], c.CodexContainers.Key, "leak-"}
 	var out []string
 	for _, v := range vals {
 		if strings.Contains(body, v) {
@@ -539,10 +533,14 @@ func TestTheDictationHintIsTheComposeOne(t *testing.T) {
 	for _, c := range []struct{ id, want string }{
 		{features.Dictation, "set COMPOSE_PROFILES=stt and " + envSTTToken + " in .env and restart (docs/features.md#dictation)"},
 		{features.Attachments, "set COMPOSE_PROFILES=s3, S3_STORE_SECRET_KEY and " + envUploadSigningKey + " in .env and restart (docs/features.md#attachments)"},
-		{features.Chief, "set COMPOSE_PROFILES=chief, " + envChiefRuntime + "=compose and " + envConnectorEncKey + " in .env and restart; " +
-			"then give it a credential: " + envChiefClaudeToken + " (a Claude subscription token, `claude setup-token`) or the " +
-			"OpenRouter key " + envAgentOpenRouterKey + ". On OpenRouter muster adds no budget: set a credit limit on the key " +
-			"itself (https://openrouter.ai/settings/keys) (docs/features.md#chief)"},
+		// Three components PR 5c: on by default on a machine, nothing to set;
+		// the container is the chief-container add-on's COMPOSE_FILE line.
+		{features.Chief, "on by default with no agent provisioner: each user chooses one of their machines under Account → Chief (" +
+			envChiefRuntime + "=none turns it off). For the chief in a Compose container instead, add the chief-container add-on " +
+			"(COMPOSE_FILE=docker-compose.yml:addons/chief-container.yml, which sets " + envChiefRuntime + "=compose) and " +
+			envConnectorEncKey + " in .env, and give it a credential: " + envChiefClaudeToken + " (a Claude subscription token, " +
+			"`claude setup-token`) or the OpenRouter key " + envAgentOpenRouterKey + ". On OpenRouter muster adds no budget: set a " +
+			"credit limit on the key itself (https://openrouter.ai/settings/keys) (docs/features.md#chief)"},
 	} {
 		if got := get(c.id).EnableHint(); got != c.want {
 			t.Errorf("%s hint\n got %q\nwant %q", c.id, got, c.want)
@@ -819,6 +817,13 @@ func TestThePluginsFeatureIsOnOnlyWhenSomethingDelivers(t *testing.T) {
 			t.Errorf("the nothing-delivers reason %q does not say %q", pluginsNothingDelivers, want)
 		}
 	}
+	// The chief on a host (three components PR 5b) takes each message in its
+	// window: on with no gateway and no plugin bound, saying so.
+	withHost := ext
+	withHost.ChiefHost = chiefpref.NewMemHost()
+	if f := get(withHost, false); f.State != features.On || !strings.Contains(f.Reason, envChiefRuntime+"="+chiefRuntimeHost) {
+		t.Errorf("the chief on a host, no gateway: %s %q, want on, naming %s=%s", f.State, f.Reason, envChiefRuntime, chiefRuntimeHost)
+	}
 	// No database: no store is wired, the request is misconfigured for that.
 	if g, _ := featureSet(t, config{Plugins: true}, api.Extensions{}, false).Get(features.Plugins); g.State != features.Misconfigured || !strings.Contains(g.Reason, envPlugins+"=1 but") {
 		t.Errorf("plugins asked for with no database: %s %q", g.State, g.Reason)
@@ -853,9 +858,12 @@ func TestABootedServerReadsWhetherAPluginIsBound(t *testing.T) {
 	}
 	state := func() (string, string) {
 		t.Helper()
+		// No chief runtime (none): the case is whether a plugin BOUND TO AN
+		// OFFICER delivers; the chief on a host, the default since three
+		// components PR 5c, would deliver every message itself.
 		env := map[string]string{
 			envDatabase: dsn, envUIPassword: "a-synthetic-operator-password", envHookToken: "a-synthetic-hook-token-0123456789",
-			envStandalone: "1", envPlugins: "1",
+			envStandalone: "1", envPlugins: "1", envChiefRuntime: chiefRuntimeNone,
 		}
 		cfg, err := loadConfig(func(k string) string { return env[k] })
 		if err != nil {

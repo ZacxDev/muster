@@ -194,8 +194,11 @@ drew your message at once; they are unchanged.
 An opencode window started with `muster-mirror opencode`, on a host that runs
 with `-opencode-send`, has the same Send and Queue: its messages go through
 opencode's API instead of being pasted, and wait for opencode's own idle
-status ([sending to opencode](mirroring.md#sending-to-opencode)). What
-follows says Claude Code; for such a window read opencode.
+status ([sending to opencode](mirroring.md#sending-to-opencode)). So has a Codex
+window on a host that runs with `-codex-send`: its messages go through Codex's own
+queue command once Codex is idle ([sending to
+Codex](mirroring.md#sending-to-codex)). What follows says Claude Code; for such a
+window read opencode or Codex.
 
 Beside **Send**, a mirrored Claude Code window's **Rendered view** has
 **Queue**. A queued message is kept by the server (`send_queue`, migration
@@ -392,6 +395,10 @@ any real reply at all. With that:
   another provider, is held too, until the reset, unless you tap **Send now**.
   If the newer of a window's own limit and its host's is the host's, that one
   holds.
+- **opencode's and Codex's limits hold their own windows** the same way, and only
+  those that share the account: [Codex](mirroring.md#codex-windows) by its home
+  directory and which limit it was, [opencode](mirroring.md#sending-to-opencode) by the
+  provider and model.
 - **Other immediate failures trip a breaker that backs off.** When the last 2
   turns each ended within 10 seconds of their prompt in another error Claude
   Code wrote itself ("Not logged in", an API error), the queue holds, saying
@@ -599,6 +606,9 @@ otherwise turn into something that outlives it, or into a shell:
 - **approving a connector request** (its card's Approve, and the approval a
   connector created from a request carries: without a fresh sign-in the
   connector is saved and the request stays pending);
+- **keeping a session going** ([managed sessions](managed-sessions.md)): turning
+  it on, changing its prompt, gap or limit, and Resume, because each lets muster
+  type into the session later. Pause and Turn off need none;
 - **starting an agent**: an agent page's Start, and the chief starting a
   worker on a message you typed, which it does only when you typed it with a
   fresh sign-in. Otherwise it puts an approval card in front of you, and
@@ -606,10 +616,19 @@ otherwise turn into something that outlives it, or into a shell:
   needs a fresh sign-in;
 - **connecting a browser for browser tasks** (`POST /flows/runner-tokens`), and,
   for an admin, **making an invite or a reset link**: each is a way in that
-  outlives the session that made it.
+  outlives the session that made it;
+- **choosing the machine your chief runs on** (`POST /account/chief/host`,
+  with `MUSTER_CHIEF_RUNTIME=host`): it gives that machine the chief's tools,
+  the same gate as approving a machine's join
+  ([chief.md](chief.md#on-one-of-your-machines));
+- for an admin, **starting an update of muster** (`POST /account/update`):
+  it starts Claude Code on one of their machines, or asks their chief, to
+  update the server ([upgrading.md](upgrading.md#updating-from-muster)).
 
 An interactive terminal (a mirrored host's or an agent's) that was opened
-inside the window **loses its live keys when the window ends**: muster closes
+inside the window **loses its live keys when the window ends** (opening or
+re-opening a terminal does not slide the window, and neither do keys typed
+into it): muster closes
 it, the page attaches again to watch, and the next key you press asks "Confirm
 it's you". Sign out everywhere, a password reset and a disable end every open
 terminal at once.
@@ -617,10 +636,17 @@ terminal at once.
 Messages to an existing agent's chat are not step-up gated (an operator
 decision). Watching read-only never is.
 
-- **The window** is `MUSTER_STEPUP_WINDOW`, a Go duration. The default is `30m`
-  (it was `12h`: inside the window a stolen session can do all of the above, so
-  a deployment that sets nothing gets the short one). The server refuses to
-  start with a value outside `1m`–`24h`.
+- **The window** is `MUSTER_STEPUP_WINDOW`, a Go duration. The default is `1h`
+  (it was a fixed `30m`, and `12h` before that). The server refuses to start
+  with a value outside `1m`–`24h`.
+- **It slides, under a hard cap.** Each of the actions above that this browser
+  session performs and that succeeds restarts the window: a full hour from
+  that action. Reading a page, a page's live updates, a refused or failed
+  action, a request merely shown to you and anything an agent or the queue
+  does on its own move nothing. However busy the session, it must sign in or
+  confirm again `MUSTER_STEPUP_MAX_AGE` (default `12h`) after its last sign-in
+  or confirm. Adding a passkey keeps its fixed 5 minutes. Details:
+  [auth.md](auth.md#the-step-up-window-slides-under-a-hard-cap).
 - **What "signed in" means.** A credential presented by this browser: a
   password or a passkey.
   - In gotrue mode it is the time of the sign-in itself: the access token's `amr`
@@ -674,9 +700,19 @@ an owner-authority tool reached through that machine's MCP door is confirmed
 on the owner's paired phone, one decision per signed action, or on its card in
 muster with a passkey ceremony made for that one decision
 ([mirroring.md](mirroring.md#confirming-a-card-in-the-browser-with-a-passkey)) —
-never by this window: a fresh sign-in alone decides no card. One tool is the exception on every machine: `chief_restart` runs at
+never by this window: a fresh sign-in alone decides no card. An opencode or Codex session is asked like this on **every** machine, for a wider set of
+tools ([what needs your tap](attention.md#what-needs-your-tap)); what follows is about
+Claude Code sessions. One tool is the exception on every machine: `chief_restart` runs at
 once, `force` included, and asks no phone, like the browser's Stop and Start
-([mirroring.md](mirroring.md#chief_restart-is-not-gated)).
+([mirroring.md](mirroring.md#chief_restart-is-not-gated)). And one answer is
+the exception by your own switch: with **Let sessions answer routed requests
+without confirming** on (Account → Sessions; on by default, never for a
+team), a session's `route_reply` to a request or task your chief routed to
+it, from that session on that host, asks no phone when the answer stays inside
+muster — your chief's chat, or a comment on a task that is not synced from a
+tracker. Each one is recorded in the audit log. A reply to someone outside
+muster, a comment on a synced task, and a session mirrored to another muster
+are still confirmed ([mirroring.md](mirroring.md#a-machine-that-starts-agents-is-step-up-gated)).
 
 The Interactive choice is remembered per host for the browser session. Adding a
 passkey has its own fixed window of five minutes, separate from the step-up

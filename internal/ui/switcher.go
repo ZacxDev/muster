@@ -13,6 +13,7 @@ import (
 	. "maragu.dev/gomponents/html"
 
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/mirror"
 )
 
@@ -228,7 +229,8 @@ type SwitcherItem struct {
 	// is called beyond that (its display name, its focus), "" for nothing more.
 	Code, Title string
 	// Words are what the search finds the entry by AFTER its codename and
-	// title, as plain words: its repository, its kind, — a window's — its
+	// title, as plain words: its repository (its checkout folder or an agent's,
+	// and the chip's when that differs: chipRepoWord), its kind, — a window's — its
 	// raw tmux session name and host, and the viewer's own tags on it
 	// (sessionTagWords); "" for none. Space-separated, lower-cased.
 	Words string
@@ -244,6 +246,9 @@ type SwitcherItem struct {
 	// the palette draw it beside the title (data-switcher-focus-age,
 	// data-switcher-focus-stale).
 	FocusAge FocusAge
+	// Repository is the entry's repository: the rule is focus.RepoOf's. The
+	// dock and the palette draw it as a chip (entryRepoAttrs).
+	Repository string
 	// Named: the entry is called by a HUMAN name (internal/sessionname), so
 	// its technical ids — the host the dock writes beside the name — are
 	// left off the main surfaces (they stay in Tip and in Words).
@@ -479,7 +484,8 @@ func switcherItems(es []listEntry, cur SwitcherCurrent, now time.Time) []Switche
 			it.Title = switcherSearchTitle(a.Name, sessionTitle(a.SessionName, a.DisplayName, ""), plainOr(a.DisplayName, ""), focusTitle(a.Focus))
 			// The host is a word too (the retired Agents list's host tabs): a
 			// dispatched agent's is the cluster.
-			it.Words = switcherSearchWords(a.Repo, agents.KindLabel(a.Kind), podHost, team, sessionTagWords(a.Tags))
+			it.Repository = focus.RepoOf("", a.Repo, nil)
+			it.Words = switcherSearchWords(a.Repo, chipRepoWord(it.Repository, a.Repo), agents.KindLabel(a.Kind), podHost, team, sessionTagWords(a.Tags))
 			it.Prev = switcherPrevTitles(a.PrevFocus)
 			it.Focus = focusTitle(a.Focus)
 			it.FocusAge = focusAgeOf(a.Focus, now)
@@ -493,7 +499,8 @@ func switcherItems(es []listEntry, cur SwitcherCurrent, now time.Time) []Switche
 			// called (its human name is the Title, after it).
 			it.Code = mirrorCodeName(*m)
 			it.Title = switcherSearchTitle(it.Code, nameIfHuman(m.SessionName), focusTitle(m.Focus))
-			it.Words = switcherSearchWords(m.Repo, mirrorKind(*m), m.Session, m.Host, team, sessionTagWords(m.Tags))
+			it.Repository = focus.RepoOf(m.GitHubRepo, m.Repo, m.PRRepos)
+			it.Words = switcherSearchWords(m.Repo, chipRepoWord(it.Repository, m.Repo), mirrorKind(*m), m.Session, m.Host, team, sessionTagWords(m.Tags))
 			it.Prev = switcherPrevTitles(m.PrevFocus)
 			it.Focus = focusTitle(m.Focus)
 			it.FocusAge = focusAgeOf(m.Focus, now)
@@ -515,6 +522,47 @@ func focusAgeAttrs(it SwitcherItem) g.Node {
 		g.Attr("data-switcher-focus-age", it.FocusAge.Text),
 		g.If(it.FocusAge.Stale, g.Attr("data-switcher-focus-stale", "")),
 	}
+}
+
+// entryRepoAttrs is it's repository as the attributes the dock's row and the
+// palette's result draw their repo chip from (the server decided both
+// strings; the scripts only draw them): data-switcher-repo, what the chip
+// says (RepoShortName), and data-switcher-repo-full, the whole label for its
+// tooltip and accessible name. None when the entry has no repository: no
+// placeholder is drawn. The repository rule: focus.RepoOf.
+func entryRepoAttrs(it SwitcherItem) g.Node {
+	short := RepoShortName(it.Repository)
+	if short == "" {
+		return nil
+	}
+	return g.Group{
+		g.Attr("data-switcher-repo", short),
+		g.Attr("data-switcher-repo-full", it.Repository),
+	}
+}
+
+// RepoShortName is what a repo chip says for a focus.RepoOf label (always an
+// <owner>/<name>, or ""): its name alone ("acme/widget" → "widget"); "" for
+// anything else. The owner is left off to keep the chip narrow — it
+// shares one line with the focus title and its age — and is rarely what tells
+// two of the viewer's sessions apart; the whole label stays in the chip's
+// tooltip and accessible name.
+func RepoShortName(label string) string {
+	_, name, _ := strings.Cut(strings.TrimSpace(label), "/")
+	return name
+}
+
+// chipRepoWord is the entry's chip repository (SwitcherItem.Repository) as a
+// search word, so typing what the chip says finds the entry — "" when it is
+// the repository word already there (repo: a window's checkout folder, an
+// agent's repository), so the words do not repeat it. The folder is not
+// always the chip's: a worktree folder, a GitHub origin named otherwise, or a
+// session whose pull requests land elsewhere.
+func chipRepoWord(chip, repo string) string {
+	if strings.EqualFold(strings.TrimSpace(chip), strings.TrimSpace(repo)) {
+		return ""
+	}
+	return chip
 }
 
 // focusTitle is f's title, plained; "" for none.
@@ -784,11 +832,14 @@ func switcherRoom(pinned bool) string {
 // view's — is hidden and its room given back:
 //
 //   - while a soft keyboard is up: <html data-keyboard>, set by
-//     switcherKeyboardJS when a text field has focus AND the visual viewport
-//     is at least switcherKeyboardDrop px shorter than the tallest it has been
-//     at this width. The bar comes back when the keyboard goes (or the field
-//     loses focus). Hiding it answers the reader's own input — focusing the
-//     box — never a page load;
+//     switcherKeyboardJS on a touch screen (DockTouchQuery) when a text field
+//     has focus AND the visual viewport is at least switcherKeyboardDrop px
+//     shorter than the tallest it has been at this width. The bar comes back
+//     when the keyboard goes (or the field loses focus). Hiding it answers the
+//     reader's own input — focusing the box — never a page load. 🔴 NOT FOR A
+//     FIELD INSIDE THE BAR (its Tags… editor, its Rename dialog): hiding the
+//     bar would take that field's box away, blur it, clear the mark, show the
+//     bar, and go round again — so a focused field in the bar never sets it;
 //   - on a screen at most switcherShortMax tall (a landscape phone): by a CSS
 //     media query (web/css/input.css), so it is decided before the first
 //     paint and moves nothing. Only an IN-FLOW room ("flow": a Terminal
@@ -803,10 +854,15 @@ func switcherRoom(pinned bool) string {
 // smallest portrait phone's page (≈550px on a 667px-tall phone, its browser
 // chrome taken), so no phone held upright loses the bar without a keyboard.
 //
-// The agent chat page's bar (pinned false, inside its pane) is not affected:
-// it carries no room mark.
+// The agent chat page's bar (pinned false, inside its pane — the chief's page
+// and every side chat's too) steps aside for the KEYBOARD only: its pane's
+// room is marked "pane" (switcherRoomMarkPane), whose padding collapses to
+// nothing rather than to the safe-area inset — the pane is already inside the
+// page's inset column. Not by the short-screen query: the pane's room is not
+// "flow".
 const (
 	switcherRoomAttr     = "data-switcher-room"
+	switcherRoomPane     = "pane"
 	switcherKeyboardDrop = 150
 	switcherShortMax     = "30rem"
 )
@@ -820,6 +876,10 @@ func switcherRoomMark(pinned bool) g.Node {
 	}
 	return g.Attr(switcherRoomAttr, "flow")
 }
+
+// switcherRoomMarkPane marks the agent chat pane whose bottom padding is its
+// bar's room (switcherRoom(false)).
+func switcherRoomMarkPane() g.Node { return g.Attr(switcherRoomAttr, switcherRoomPane) }
 
 // classIf is s when ok, "" otherwise: an optional class suffix.
 func classIf(ok bool, s string) string {
@@ -935,8 +995,11 @@ const (
 // SwitcherTmuxLineClass is switcherTmuxLineClass, for internal/api's tests.
 const SwitcherTmuxLineClass = switcherTmuxLineClass
 
-// switcherEntry is one entry: a real-load link (hx-boost="false", like a
-// sidebar row's), or — the page's own session — the same chip, not a link.
+// switcherEntry is one entry: a link (hx-boost="false", like a sidebar row's)
+// that the router opens in place where it can (navInPlaceRowAttrs: an agent's
+// page or a Rendered view, on an in-place-capable page) and is otherwise the
+// real load it always was, or — the page's own session — the same chip, not a
+// link.
 func switcherEntry(it SwitcherItem) g.Node {
 	// 🔴 A 44px TAP TARGET AROUND A 32px PILL: the entry fills the bar's h-11
 	// row (every control in the app is a 44px target; e2e/tests/layout.spec.ts
@@ -970,6 +1033,8 @@ func switcherEntry(it SwitcherItem) g.Node {
 		g.If(it.Host != "" && !it.Named, g.Attr("data-switcher-host", it.Host)),
 		g.If(it.Focus != "", g.Attr("data-switcher-focus", it.Focus)),
 		focusAgeAttrs(it),
+		// The repo chip the dock's row and the palette draw (entryRepoAttrs).
+		entryRepoAttrs(it),
 		// The dock row's and the palette's codename line ("Show tmux sessions").
 		entryTmuxAttr(it),
 	}
@@ -998,6 +1063,10 @@ func switcherEntry(it SwitcherItem) g.Node {
 		search,
 		Class("press group "+box),
 		g.Attr("data-switcher-name", it.Label),
+		// Opened in place, as a sidebar row is (nav_inplace.go): an agent's
+		// page or a window's Rendered view. A terminal stays the real load.
+		// The dock's rows copy this wiring from the pill (switcher_dock.go).
+		navInPlaceRowAttrs(it.Href),
 		Span(Class(pill+"bg-s1/70 text-fg ring-line transition group-hover:bg-s2"), inner),
 		// The entry's waiting mark, for the command palette's row (palette.go),
 		// which draws a copy of it: the SIDEBAR's mark, the same call
@@ -1180,7 +1249,9 @@ var switcherOOBJS = `if (!window.__musterSwitcherOOB || window.__musterSwitcherO
   }`
 
 // switcherKeyboardJS sets <html data-keyboard> while a soft keyboard is up
-// (see switcherRoomMark): a text field has focus and the visual viewport is
+// (see switcherRoomMark): on a touch screen (DockTouchQuery — a fine pointer
+// has no soft keyboard, and its height drops are window splits and docked
+// developer tools), a text field has focus and the visual viewport is
 // switcherKeyboardDrop px or more shorter than the tallest it has been at this
 // width (a new width — a rotation — starts afresh). Bound once per window. In
 // the view switch's frame (view_swap.go) the viewport measured is the TOP
@@ -1192,9 +1263,18 @@ var switcherKeyboardJS = `if (!window.__musterSwitcherKb) {
 ` + keyboardViewportJS + `
     var root = document.documentElement, vw = kbWin();
     var kbWidth = -1, tallest = 0;
+    // A SOFT KEYBOARD NEEDS A TOUCH SCREEN: the touch layout's own query
+    // (DockTouchQuery), read live. With a fine pointer a same-width height
+    // drop is a window split or docked developer tools, never a keyboard.
+    var touch = window.matchMedia ? window.matchMedia('` + DockTouchQuery + `') : null;
     function typing() {
       var a = document.activeElement;
       if (!a || a.disabled || a.readOnly) return false;
+      // A field INSIDE the bar (its Tags… editor, its Rename dialog: popovers
+      // and a dialog drawn in the bar) is not a reason to hide the bar: that
+      // would take the field's own box away, blur it, clear the mark, show the
+      // bar, and go round again.
+      if (a.closest && a.closest('#` + SwitcherID + `')) return false;
       if (a.isContentEditable || a.tagName === 'TEXTAREA') return true;
       return a.tagName === 'INPUT' && /^(text|search|email|url|tel|password|number)$/.test(a.type);
     }
@@ -1204,7 +1284,7 @@ var switcherKeyboardJS = `if (!window.__musterSwitcherKb) {
       var w = vw.innerWidth, h = m.h;
       if (w !== kbWidth) { kbWidth = w; tallest = h; }
       if (h > tallest) tallest = h;
-      var up = typing() && tallest - h >= ` + strconv.Itoa(switcherKeyboardDrop) + `;
+      var up = !!touch && touch.matches && typing() && tallest - h >= ` + strconv.Itoa(switcherKeyboardDrop) + `;
       if (up !== root.hasAttribute('data-keyboard')) root.toggleAttribute('data-keyboard', up);
     }
     kbCheck();
@@ -1231,6 +1311,7 @@ var switcherJS = func() string {
 	}
 	return `
 (function () {
+` + pageLeaveJS + `
   var bar = document.getElementById('` + SwitcherID + `');
   if (bar) bar.removeAttribute('data-switcher-pending'); // whole now (see switcherBar)
   // A property, not an attribute: htmx's history snapshot carries attributes,
@@ -1336,9 +1417,11 @@ var switcherJS = func() string {
     btn.setAttribute('aria-controls', dock ? '` + DockID + `' : '` + switcherMenuID + `');
   }
   syncHandle();
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', syncHandle);
-  window.addEventListener('pageshow', syncHandle);
-  try { window.matchMedia('` + DockTouchQuery + `').addEventListener('change', syncHandle); } catch (e) {}
+  // The bar's own, released with its page (nav_inplace.go): a hop in place
+  // brings a new bar, which binds its own.
+  if (document.readyState === 'loading') pageOn(document, 'DOMContentLoaded', syncHandle);
+  pageOn(window, 'pageshow', syncHandle);
+  try { pageOn(window.matchMedia('` + DockTouchQuery + `'), 'change', syncHandle); } catch (e) {}
   // Opened by a click, a key or a tap, it puts focus on the shown view, so
   // the arrows work at once (a pointer user never sees the ring: focus-visible).
   btn.addEventListener('click', function (e) {
@@ -1425,7 +1508,7 @@ var switcherJS = func() string {
     });
   }
 
-  window.addEventListener('resize', function () {
+  pageOn(window, 'resize', function () {
     if (isOpen(menu)) placeMenu();
     if (more && moreBtn && isOpen(more)) place(more, moreBtn, true);
   });

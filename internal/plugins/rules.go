@@ -444,6 +444,28 @@ func (s *PGStore) RuleByAsk(ctx context.Context, askID int64) (Rule, error) {
 		ORDER BY id DESC LIMIT 1`, owner, askID))
 }
 
+// RulesByAsks is RuleByAsk for each of askIDs, in one read, by ask id; a
+// card that is no rule's is absent.
+func (s *PGStore) RulesByAsks(ctx context.Context, askIDs []int64) (map[int64]Rule, error) {
+	owner, err := hostDispatchOwner(ctx, "a routing rule")
+	if err != nil {
+		return nil, err
+	}
+	out := map[int64]Rule{}
+	if len(askIDs) == 0 {
+		return out, nil
+	}
+	list, err := s.rules(ctx, `SELECT DISTINCT ON (ask_id) `+ruleCols+` FROM routing_rules WHERE owner_id = $1 AND ask_id = ANY($2)
+		ORDER BY ask_id, id DESC`, owner, askIDs)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range list {
+		out[r.AskID] = r
+	}
+	return out, nil
+}
+
 // Rules is every rule of the principal's, newest first — a proposal whose
 // card is no longer open declined first (declineStaleProposalsTx), so the
 // page never shows one waiting for a tap nobody can make.

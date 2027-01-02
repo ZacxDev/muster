@@ -46,9 +46,10 @@ func assertUploadPack(t *testing.T, fetches [][]string, want string, n int) {
 // TestEveryWorktreeScriptFetchFromAMirrorCarriesItsUploadPack runs the script
 // itself with an upload-pack ($7) on the fixture's origin as the "mirror" and
 // a config_ref the checkout's origin/HEAD does not reach — a combination no
-// deploy-key pool sends (they never overlay), chosen so ALL THREE fetch lines
-// run: the pull request's head, the base, and the default branch. (The last one
-// then refuses the config_ref, after its fetch; that is not what is checked.)
+// deploy-key pool sends (they never overlay), chosen so ALL FOUR fetch lines
+// run: the default branch's kept tip, the pull request's head, the base, and
+// the default branch for the config_ref. (The last one then refuses the
+// config_ref, after its fetch; that is not what is checked.)
 func TestEveryWorktreeScriptFetchFromAMirrorCarriesItsUploadPack(t *testing.T) {
 	root := t.TempDir()
 	r := worktreetest.New(t, filepath.Join(root, "widgets"), filepath.Join(root, "markers"))
@@ -58,17 +59,17 @@ func TestEveryWorktreeScriptFetchFromAMirrorCarriesItsUploadPack(t *testing.T) {
 	}
 	log := worktreetest.GitShim(t, os.Getenv("PATH"))
 	args := append([]string{"-c", jobOverlayScript, "muster-job-worktree", r.Checkout, filepath.Join(root, ".muster-jobs", "41"),
-		r.Commit, r.Origin, "7", r.Stray, up, "1", r.Default, "60"}, JobOverlayRootFiles...)
+		r.Commit, r.Origin, "7", r.Stray, up, "1", r.Default, "60", "", ""}, JobOverlayRootFiles...)
 	out, _ := exec.Command("sh", args...).CombinedOutput()
 	if !strings.Contains(string(out), ConfigRefNotOnDefaultBranchMessage) {
 		t.Fatalf("instrument: the script did not reach the default branch's fetch and its refusal: %s", out)
 	}
-	assertUploadPack(t, mirrorFetches(t, log, r.Origin), up, 3)
+	assertUploadPack(t, mirrorFetches(t, log, r.Origin), up, 4)
 }
 
 // TestADeployKeyJobsFetchesFromTheMirrorCarryItsUploadPack: through the
-// adapter, on a deploy-key pool, the pull request's and the base's fetches from
-// the mirror carry podagent.MirrorUploadPack(the mirror) — the string the
+// adapter, on a deploy-key pool, the default branch's kept tip's, the pull
+// request's and the base's fetches from the mirror carry podagent.MirrorUploadPack(the mirror) — the string the
 // image's cc-deploykey-smoke pins.
 func TestADeployKeyJobsFetchesFromTheMirrorCarryItsUploadPack(t *testing.T) {
 	a, d := newDeployKeyAdapter(t, worktreetest.RepoName)
@@ -84,5 +85,5 @@ func TestADeployKeyJobsFetchesFromTheMirrorCarryItsUploadPack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertUploadPack(t, mirrorFetches(t, log, mirror), up, 2)
+	assertUploadPack(t, mirrorFetches(t, log, mirror), up, 3)
 }

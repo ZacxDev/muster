@@ -57,6 +57,10 @@ type DoctorReport struct {
 	// runtime from starting an instance (doctor_officers.go). Empty, not
 	// null, with none; absent from a server that predates it.
 	Officers []DoctorOfficer `json:"officers"`
+	// ErrorReports is whether this server sends its error log to an intake,
+	// and how that last went (error_reports.go). Absent from a server that
+	// predates it.
+	ErrorReports DoctorErrorReports `json:"error_reports"`
 }
 
 // DoctorMirror is the mirror plugin as the viewing principal sees it.
@@ -181,6 +185,7 @@ func (s *Server) handleDoctor(w http.ResponseWriter, r *http.Request) {
 		rep.Mirror.Hosts, rep.Mirror.HostsError = s.doctorHosts(ctx)
 	}
 	rep.Officers = s.doctorOfficers(ctx, adminOwner(r))
+	rep.ErrorReports = s.doctorErrorReports()
 	s.writeJSON(w, http.StatusOK, rep)
 }
 

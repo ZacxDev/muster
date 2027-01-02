@@ -8,6 +8,8 @@ start and the install options. This page is the index of everything else.
   Remote Control, and the limits.
 - [comparison.md](comparison.md) sets muster beside other ways to reach coding
   agents from a phone.
+- In pictures: [how-it-works.md](how-it-works.md), one drawing each for asks, the
+  chief, officers, tasks and pages.
 - The words muster uses (hub, mirrored session, Rendered view, step-up, chief,
   officer, …): [glossary.md](glossary.md).
 
@@ -46,6 +48,7 @@ it off. The full list of features, with every `.env` line, is
 **Start here**
 
 - [overview.md](overview.md) — the long version of the README: what you get, notifications, core vs optional, muster vs Remote Control, the limits, the name
+- [how-it-works.md](how-it-works.md) — how muster works in six pictures, for a new user: the whole picture, asks, the chief, officers, tasks, pages
 
 **Using it**
 
@@ -53,20 +56,23 @@ it off. The full list of features, with every `.env` line, is
 - [glossary.md](glossary.md) — the words these documents use, each linked to its page
 - [tasks.md](tasks.md) — the task board, statuses, tags, the reaper, GitHub
 - [mirroring.md](mirroring.md) — mirrored tmux and Claude Code sessions
+- [lander.md](lander.md) — the Lander: a merge queue that alone changes your main branch, with two independent reviewers and a weekly scoreboard (`muster lander`, `land_request`)
 - [host-jobs.md](host-jobs.md) — scheduled host jobs: a fixed command a mirrored machine runs on a cron, its output a version of a page, its runs listed and its failures in Attention (`muster job`)
 - [focus.md](focus.md) — what each session is working on, and how the chief finds one
 - [suggested-replies.md](suggested-replies.md) — AI-suggested replies for a mirrored session's composer: when they appear, what is sent, and how they stay grounded
 - [asks.md](asks.md) — the ask log: every question an agent puts to you, its answer and how long it took, recorded for review and read back on the Asks page's Log tab, the API and `muster asks` (phase 1 of ask auto-approval)
-- [attention.md](attention.md) — the attention queue: everything waiting on you, the agents' ask-and-wait tools, and answering an ask (`attention_answer`) destroying an agent (`agent_destroy`) or listing your agents (`agents_list`), restarting your chief (`chief_restart`) or starting an agent (`dispatch_request` + `dispatch_approve`) from your own mirrored session
+- [attention.md](attention.md) — the attention queue: everything waiting on you, the agents' ask-and-wait tools, and answering an ask (`attention_answer`) destroying an agent (`agent_destroy`) or listing your agents (`agents_list`), restarting your chief (`chief_restart`), starting an agent (`dispatch_request` + `dispatch_approve`), routing a request to your other sessions (`session_route` + `session_route_answers`) or reading your fleet (`fleet_view`, `fleet_search`, `fleet_focus_history`) from your own mirrored session
 - [sending-and-step-up.md](sending-and-step-up.md) — the message box, and the step-up check that guards it
 - [dictation.md](dictation.md) — the microphone on every message box
 - [uploads.md](uploads.md) — attaching files in the composer; the signed link an agent downloads them through
-- [pages.md](pages.md) — shareable pages: agents publish pages (showcases, questions, forms, uploads, their own script in a sandbox), you approve the share links, viewers' responses come back as data; the `page_*` tools, blocks, the SDK, the Pages screen
+- [pages.md](pages.md) — shareable pages: agents publish pages (showcases, questions, forms, uploads, their own script in a sandbox), you or your agents share them by link (an agent's share waits for your approval only if you choose that, with a few cases that always ask), viewers' responses come back as data; the `page_*` tools, blocks, the SDK, the Pages screen
 - [push.md](push.md) — Web Push and the installable app, and the server switcher (several muster servers in one browser)
 - [branding.md](branding.md) — the server's own logo and name: set by an admin on the Account page, drawn in the header, on the sign-in page, as the app and notification icon, and published at `GET /api/instance` for the apps
 - [provisioner.md](provisioner.md) — dispatching agents, agent kinds, the chief, the provisioner seam
 - [chief.md](chief.md) — the chief on each agent kind, and replacing it (runbook)
+- [codex-containers.md](codex-containers.md) — Codex in muster's own containers, for a chat with the chief, an officer or an agent: billed by use to an OpenAI key, its limits, and how it differs from Claude Code there
 - [chief-cookbook.md](chief-cookbook.md) — what to ask the chief: fleet summaries, who is on what, what needs you, routing a request or a task to a session, with real example replies
+- [managed-sessions.md](managed-sessions.md) — keep a session going: a prompt you save for it, sent word for word when it goes idle, with a gap, a daily limit and a stop when it needs you
 - [chief-nudges.md](chief-nudges.md) — the chief's stall nudges: finding stalled sessions (Claude Code and opencode), nudging them with your own words or pointing you at them with a notice, shadow mode first
 - [browser-flows.md](browser-flows.md) — the browser-job queue and its runner protocol
 - [connectors.md](connectors.md) — credentials agents use without seeing them, and deciding an agent's request from your own mirrored session (`connector_request_decide`)
@@ -90,7 +96,10 @@ it off. The full list of features, with every `.env` line, is
 - [features.md](features.md) — every optional feature: what it needs, the `.env` lines that turn it on, and how to check it is on
 - [configuration.md](configuration.md) — every environment variable, checked by a test
 - [usage-ping.md](usage-ping.md) — the anonymous daily usage ping: exactly what is sent, how often, where, what the collector keeps, and how to turn it off
+- [upgrading.md](upgrading.md) — the version shown in the menu, the update check (what it asks GitHub, how to turn it off), and updating muster: by an agent from the Update page, or by hand per install
+- [demo.md](demo.md) — a public demo with invented content (`muster server demo-seed`): the guard, reset/ensure/ask, a CronJob, and the settings a demo keeps off
 - [telemetry.md](telemetry.md) — tracing an open from the browser to the host: the hops, the spans, the metrics, the log line, and what to set
+- [errors.md](errors.md) — the error log every server keeps: what is recorded and from where, what never is, how it is grouped and kept, the Errors page, and `muster errors`
 - [auth.md](auth.md) — password or GoTrue sign-in, passkeys, invites, API tokens
 - [cli.md](cli.md) — the `muster` CLI and the other binaries
 - [schema.md](schema.md) — tables, migrations, row-level security, restore and rollback
@@ -128,6 +137,7 @@ it off. The full list of features, with every `.env` line, is
 - [design/meetings.md](design/meetings.md) — proposed: a meetings plugin (voice, video, screen share, live per-track transcript and action items, guest lobby by link) on a new core `app` capability that adds a sidebar tab with a camera- and microphone-capable frame
 - [design/qr-sign-in.md](design/qr-sign-in.md) — built ([auth.md](auth.md#sign-in-with-the-muster-app)): sign in with the muster app — a QR code a signed-in phone approves; the research (RFC 8628, Discord/WhatsApp/Telegram/Steam, QRLjacking, FIDO hybrid) and the threat model
 - [design/three-components.md](design/three-components.md) — in progress (PRs 1 to 3 built: the self-initialising server, the one binary, releases and the host install on it): an inventory and audit of everything it takes to run muster, and the plan to get a deployment down to three components (one `muster` binary as server, host and client; Postgres auto-managed; the chief as a host session; extras as add-ons)
+- [design/lander.md](design/lander.md) — built: the Lander — a merge queue that alone changes `main`, two blinded reviewers, and a weekly scoreboard: the states, the crash points and the threat model
 - [design/fleet-metrics.md](design/fleet-metrics.md) — saved queries: the baseline metrics for the chief's fleet work (owner wait on a stop, stops resolved without the owner, CI waits, done sessions left idle, the chief's tokens per day), each parameterised on owner and window
 
 **The project**

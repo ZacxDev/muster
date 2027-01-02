@@ -35,6 +35,10 @@ type chiefTurnUsage struct {
 	trigger chiefusage.Trigger
 	usage   *agents.TurnUsage
 	start   time.Time
+	// began is when the turn began on the server's clock (Server.now), the
+	// clock an outcome's outcome_at is written on: what a recovery compares
+	// (outcomeChiefRecovered).
+	began time.Time
 	// session and model: the turn's chat session (0: none stored) and the
 	// model it runs on (beginChiefTurnUsage).
 	session int64
@@ -56,7 +60,7 @@ func (s *Server) beginChiefTurnUsage(ctx context.Context, a agents.Agent, sessio
 	if s.ext.ChiefUsage == nil || !s.isChiefAgent(ctx, a) {
 		return ctx, nil
 	}
-	u := &chiefTurnUsage{s: s, chief: a, trigger: chiefusage.TriggerFrom(ctx), start: time.Now(), model: chiefTurnModel(a, agents.ChatSession{})}
+	u := &chiefTurnUsage{s: s, chief: a, trigger: chiefusage.TriggerFrom(ctx), start: time.Now(), began: s.now(), model: chiefTurnModel(a, agents.ChatSession{})}
 	if st, ok := s.sessionRuntimeStore(); ok && sessionKey != "" {
 		if sess, err := st.SessionByKey(ctx, a.ID, sessionKey); err == nil {
 			u.session, u.model = sess.ID, chiefTurnModel(a, sess)
@@ -71,9 +75,12 @@ func (s *Server) beginChiefTurnUsage(ctx context.Context, a agents.Agent, sessio
 // agent's; "" unknown.
 //
 // 🔴 A claude-code chief with neither runs on its CLI's DEFAULT, which muster
-// does not know — and which may be a 1M-window model — so it is "" (unknown):
-// the chip then shows the count alone, with no window and no tint, rather than
-// a guessed 200k that would tint a half-empty 1M context red (PR #609 F3).
+// does not know — and which may be a 1M-window model — so it is "" (unknown),
+// never a guessed 200k that would tint a half-empty 1M context red (PR #609
+// F3). Its chip gets a share from the window the CLI itself reported for the
+// turn instead (chiefusage.Turn.ContextWindow; contextWindow), and shows the
+// count alone when there is none; and its model from the one the CLI reported
+// (turnModel).
 func chiefTurnModel(a agents.Agent, sess agents.ChatSession) string {
 	switch {
 	case sess.Model != "":
@@ -82,6 +89,19 @@ func chiefTurnModel(a agents.Agent, sess agents.ChatSession) string {
 		return a.Model
 	}
 	return ""
+}
+
+// turnModel is the model a chief turn is recorded on (chief_turn_usage.model,
+// what the chat's context chip and ⓘ name): the model the runtime REPORTED
+// the turn ran on (agents.TurnUsage.Model: a Claude Code CLI's status line),
+// else the one muster started the session on (chiefTurnModel). A reading wins
+// over the configuration: a session on the CLI's default has no configured
+// model at all, and an alias ("opus") is not the id it resolved to.
+func turnModel(reported, configured string) string {
+	if reported != "" {
+		return reported
+	}
+	return configured
 }
 
 // observe is emit, noting every tool the turn calls.
@@ -101,9 +121,24 @@ func (u *chiefTurnUsage) observe(emit agents.StreamEmit) agents.StreamEmit {
 // finish records the turn, which ended with err (nil for an answer). A turn
 // the runtime refused as busy (another holds the session) ran nothing and is
 // not recorded: the wait sends it again, and that send is the turn.
-func (u *chiefTurnUsage) finish(ctx context.Context, err error) {
+//
+// 🔴 AN ANSWER IS ALSO THE CHIEF'S RECOVERY (chiefTurnAnswered, the one
+// recovery point): this is the recorder every door's chief turn passes — the
+// chat doors, the machine door and the stall check — so the failed-turn notice
+// and the usage-limit notice are settled here, whichever door answered.
+func (u *chiefTurnUsage) finish(ctx context.Context, reply string, err error) {
 	if _, busy := agentgateway.TurnInFlight(err); busy {
 		return
+	}
+	// A turn to an OpenRouter primary the door refused before admitting any
+	// request, re-queued for the Claude primary (chief_primary_model.go): no
+	// model ran it, so it is no turn of the chief's — not recorded, as a busy
+	// one is not.
+	if isPrimaryRequeued(err) {
+		return
+	}
+	if err == nil {
+		u.s.chiefTurnAnswered(ctx, u.chief, u.began, reply)
 	}
 	in, out, read, create, known := u.usage.Snapshot()
 	fill, _ := u.usage.Context()
@@ -113,7 +148,8 @@ func (u *chiefTurnUsage) finish(ctx context.Context, err error) {
 	outcome, proposed := chiefusage.OutcomeOf(tools, err != nil)
 	t := chiefusage.Turn{Chief: u.chief.ID, Trigger: u.trigger, Outcome: outcome, RuleProposed: proposed, Known: known,
 		Tokens:   chiefusage.Tokens{Input: in, Output: out, CacheRead: read, CacheCreation: create},
-		Duration: time.Since(u.start), SessionID: u.session, Model: u.model, ContextTokens: fill}
+		Duration: time.Since(u.start), SessionID: u.session, Model: turnModel(u.usage.Model(), u.model), ContextTokens: fill,
+		ContextWindow: u.usage.Window()}
 	bctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if rerr := u.s.ext.ChiefUsage.RecordTurn(bctx, t); rerr != nil {

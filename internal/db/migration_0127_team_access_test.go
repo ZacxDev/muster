@@ -23,16 +23,30 @@ var ownedAfter0127 = []string{
 	"officer_connector_blocks",           // 0148
 	"officer_seen",                       // 0156
 	"officer_cap_raises",                 // 0157
-	"fleet_actions",                      // 0158
 	"officer_chat_cards",                 // 0160
 	"morning_reports",                    // 0161
 	"page_assets", "page_version_assets", // 0164
 	"host_jobs", "host_job_runs", // 0166
+	"lander_batches", "lander_changes", "lander_events", "lander_reviews", "lander_records", "lander_matches", "lander_state", // 0273
 	"officer_pr_queue",                           // 0169
 	"officer_auto_restarts",                      // 0170
 	"plugin_server_users", "plugin_server_tasks", // 0172
-	"session_wakes",                                 // 0177
+	"session_wakes",                      // 0177
+	"managed_sessions", "managed_rounds", // 0272
+	"agent_wake_queue",                              // 0274
 	"plugin_content_sets", "plugin_content_entries", // 0199
+	"officer_task_handoffs",                                    // 0208
+	"plugin_readbacks",                                         // 0210
+	"session_shares",                                           // 0211
+	"plugin_content_templates", "plugin_content_template_uses", // 0214
+	"preview_chat_tokens", "preview_chat_closed", "preview_chats", "preview_chat_messages", // 0228
+	"preview_chat_llm_usage",  // 0228
+	"asks_wait_done",          // 0243
+	"plugin_content_policies", // 0246
+	"plugin_post_metrics",     // 0248
+	"officer_kpi_baselines",   // 0252
+	"push_log",                // 0255
+	"codex_llm_requests",      // 0269
 }
 
 // sharedAfter0127 is every share-class table a migration AFTER 0127 shares
@@ -44,6 +58,7 @@ var sharedAfter0127 = []string{
 	"officer_connector_blocks",                      // 0148
 	"officer_pr_queue",                              // 0169
 	"plugin_content_sets", "plugin_content_entries", // 0199
+	"plugin_content_templates", "plugin_content_template_uses", // 0214
 }
 
 func TestMigration0127TeamAccess(t *testing.T) {

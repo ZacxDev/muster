@@ -67,10 +67,14 @@ const (
 	// package (18 other uses in components.go).
 	chiefPanelActionsID = "chief-panel-actions"
 
-	// chiefQuickActionAttr carries a quick action's prompt text. The attribute IS
-	// the payload: the delegated handler reads it off the element it was clicked
+	// QuickActionAttr carries a quick action's prompt text — the chief panel's
+	// and an officer's starter prompts (QuickActions). The attribute IS the
+	// payload: the delegated handler reads it off the element it was clicked
 	// on, so a button rebuilt by a swap needs no rebind (constraint 3).
-	chiefQuickActionAttr = "data-chief-quick-action"
+	QuickActionAttr = "data-quick-action"
+	// QuickActionTargetAttr names the message box a quick action fills (its
+	// id); absent, the chief's own #chat-input.
+	QuickActionTargetAttr = "data-quick-action-target"
 	// chiefIntroAttr marks the zero-message intro block.
 	chiefIntroAttr = "data-chief-intro"
 	// chiefActiveSessionAttr carries the session id the SERVER just answered with
@@ -98,6 +102,10 @@ const (
 	// a fresh element (no mark, must load) from a refreshed one (marked, must not
 	// reload), and a server-rendered mark would make every body look already-loaded.
 	chiefPanelBodyLoadedAttr = "data-chief-panel-loaded"
+	// chiefPanelBodyRequestedAttr marks a body element whose fetch has STARTED
+	// (and not failed). Client-set, like the loaded mark: restore() asks for the
+	// body only while neither mark is on it.
+	chiefPanelBodyRequestedAttr = "data-chief-panel-requested"
 
 	// chiefPanelOpenEvent is dispatched on `document` when the panel opens. The
 	// body's hx-trigger listens for it, which is what makes the chat LAZY: a
@@ -125,7 +133,7 @@ const (
 // half-typed message — on the one surface where the intro renders, an EMPTY thread,
 // with the three buttons sitting directly above the box at 390px. A non-empty draft
 // is therefore kept and the prompt appended to it; see the click handler in
-// chiefPanelScript.
+// quickActionsScript (quick_actions.go).
 //
 // The prefill goes into the EXISTING #chat-input and rides #chat-form's
 // existing WebSocket submit: the optimistic bubble, the mid-stream refresh guard
@@ -156,22 +164,27 @@ type ChiefPanelView struct {
 	// about this", fleet_digest.go): the panel script puts it in the box once
 	// the body lands, after any draft already there, and sends nothing.
 	Prefill string
+	// MorningLink is today's morning report's page when it exists ("" for
+	// none): drawn as "This morning" above the chat, the way into a report
+	// that is not pushed by default (internal/api morning_report.go).
+	MorningLink string
 }
 
-// ChiefPanelToggle is the launcher, rendered by the tmux panel body.
-//
-// ⚠ IT IS RENDERED INSIDE A SWAP TARGET AND THAT IS FINE. It is a plain
-// <button> carrying a data attribute; the handler is delegated on `document`, so
-// a button destroyed and rebuilt on every panel refresh keeps working without a
-// rebind. That is the whole reason constraint 3 is worth obeying.
-func ChiefPanelToggle() g.Node {
-	return Button(
-		Type("button"),
-		g.Attr(chiefPanelToggleAttr, ""),
-		g.Attr("aria-controls", chiefPanelID),
-		g.Attr("aria-expanded", "false"),
-		Class("press min-h-[44px] inline-flex items-center gap-1 rounded-md border border-edge bg-s1 px-2 py-1 text-[11px] font-medium text-fg2 transition hover:bg-s2 hover:text-fg"),
-		g.Text("Ask chief"),
+// chiefMorningAttr marks the panel's "This morning" link.
+const chiefMorningAttr = "data-chief-morning"
+
+// ChiefMorningLinkText is the panel's link to today's morning report.
+const ChiefMorningLinkText = "This morning"
+
+// chiefMorningLink is the panel's way into today's morning report: one line,
+// in plain words, above the chat.
+func chiefMorningLink(href string) g.Node {
+	return A(
+		Href(href),
+		g.Attr(chiefMorningAttr, ""),
+		Class("press mb-2 inline-flex min-h-[44px] flex-none items-center gap-1.5 self-start text-sm"),
+		Span(Class("font-medium text-accent underline"), g.Text(ChiefMorningLinkText)),
+		Span(Class("text-xs text-muted"), g.Text("what happened while you were away")),
 	)
 }
 
@@ -191,10 +204,7 @@ const ChiefPanelSubtitle = "keeps an eye on all your agents"
 //
 // fleet draws the fleet digest card's slot (Features.FleetDigest,
 // MUSTER_FLEET_DIGEST); off, the panel is exactly as it was before the digest.
-// propose (Features.FleetPropose, MUSTER_FLEET_ORCHESTRATION=propose) draws
-// the card's Proposed group in its skeleton too, and the slot the step-up
-// dialog is loaded into when an approval needs a fresh sign-in.
-func ChiefPanel(fleet, propose bool) g.Node {
+func ChiefPanel(fleet bool) g.Node {
 	return Aside(
 		ID(chiefPanelID),
 		g.Attr(chiefPanelAttr, ""),
@@ -206,7 +216,7 @@ func ChiefPanel(fleet, propose bool) g.Node {
 		// reader's radar, which `translate-x-full` alone does not do.
 		g.Attr("inert", "inert"),
 		g.Attr("aria-label", "Chief"),
-		Class("fixed inset-y-0 right-0 z-40 flex w-full max-w-full translate-x-full flex-col border-l border-line bg-bg shadow-2xl transition-transform duration-200 sm:w-[28rem]"),
+		Class("fixed inset-y-0 right-0 z-40 flex w-full max-w-full translate-x-full flex-col border-l border-line bg-bg shadow-2xl transition-transform duration-200 motion-reduce:transition-none sm:w-[28rem]"),
 		// The resize grip: a thin strip down the left edge.
 		//
 		// ⚠ `role=separator` + `aria-orientation=vertical` + tabindex is the
@@ -253,8 +263,7 @@ func ChiefPanel(fleet, propose bool) g.Node {
 		// The fleet digest (fleet_digest.go): pinned above whichever chat the
 		// body below shows, in a slot of its own, so a thread switch swaps the
 		// chat and leaves the card.
-		g.If(fleet, fleetDigestSlot(propose)),
-		g.If(fleet && propose, Div(ID(fleetStepUpSlotID))),
+		g.If(fleet, fleetDigestSlot()),
 		// The body: an hx-swap target, fetched the first time the panel opens and
 		// on every open after that.
 		//
@@ -283,6 +292,15 @@ func ChiefPanel(fleet, propose bool) g.Node {
 	)
 }
 
+// ChiefPanelSetup is what the panel says to do when there is no chief: turn it
+// on under Account → Chief (docs/chief.md), the switch that starts one. It
+// used to say to dispatch an agent and set its display name to "chief" — the
+// setup from before that switch.
+const ChiefPanelSetup = "Turn your chief on under Account → Chief, then reopen this panel."
+
+// chiefPanelSetupAttr marks that line.
+const chiefPanelSetupAttr = "data-chief-panel-setup"
+
 // RenderChiefPanelBody writes the panel body partial.
 func RenderChiefPanelBody(w io.Writer, v ChiefPanelView) error {
 	return chiefPanelBody(v).Render(w)
@@ -293,7 +311,7 @@ func chiefPanelBody(v ChiefPanelView) g.Node {
 	if !v.Configured {
 		reason := v.Reason
 		if reason == "" {
-			reason = "No agent carries the chief display name."
+			reason = "You have no chief yet."
 		}
 		return g.Group{
 			// 🔴 THE SLOT IS CLEARED, NOT SKIPPED. hx-swap-oob replaces the element it
@@ -308,15 +326,17 @@ func chiefPanelBody(v ChiefPanelView) g.Node {
 				P(g.Text(reason)),
 				// 🔴 IT SAYS WHAT IS MISSING AND WHERE TO FIX IT. "Chief is
 				// unavailable" with no further text is the shape that gets reported as
-				// a broken feature; naming the DISPLAY NAME is what makes it a
-				// configuration statement a reader can act on.
-				P(g.Text("Dispatch an agent and set its display name to “chief”, then reopen this panel. "+
-					"The agent's own slug name is generated and does not have to be “chief”.")),
+				// a broken feature; naming the place to turn it on is what makes it
+				// a statement a reader can act on (ChiefPanelSetup).
+				P(g.Attr(chiefPanelSetupAttr, ""), g.Text(ChiefPanelSetup)),
 			),
 		}
 	}
 	return g.Group{
 		chiefPanelActions(v),
+		// Today's morning report, when there is one: above the chat, outside
+		// its column (the column's sheet covers that column whole).
+		g.If(v.MorningLink != "", chiefMorningLink(v.MorningLink)),
 		Div(
 			// 🔴 `relative` IS LOAD-BEARING, NOT COSMETIC. It makes THIS element the
 			// containing block for the chief's sheet's `absolute inset-0`
@@ -331,9 +351,10 @@ func chiefPanelBody(v ChiefPanelView) g.Node {
 			Class("relative flex min-h-0 flex-1 flex-col overflow-hidden"),
 			// The session the SERVER resolved. See chiefActiveSessionAttr.
 			g.Attr(chiefActiveSessionAttr, strconv.FormatInt(v.Chat.ActiveSessionID, 10)),
-			// The chat on screen, named over the transcript, where the page names
-			// it (chief_chats.go chiefCurrentChat).
-			chiefCurrentChat(v.Chat.ChiefChat, v.Chat.Sessions, ChatSurfaceChiefPanel),
+			// The chat on screen, named over the transcript where the page names
+			// it — the trigger of the sessions dropdown, whose open list overlays
+			// the transcript inside this column (chief_chats.go chiefCurrentChat).
+			chiefCurrentChat(v.Chat),
 			// The EXISTING chat pane, unmodified: #chat-log fed by
 			// /ui/agents/{name}/chat-log on sse:chat.reply, plus #chat-form's WebSocket.
 			agentChatPane(v.Chat),
@@ -357,11 +378,13 @@ func chiefPanelBody(v ChiefPanelView) g.Node {
 			// end. Re-executable like it: a second open only rescans, and its
 			// observers (bound once, on <body>) clamp every #chat-log refresh.
 			bubbleClampScript(),
+			// The messages' time labels, kept current (chat_time.go).
+			chatTimeScript(),
 			agentChatScript(v.Chat.Name),
 			DispatchCardGuard(),
 			chiefPrefill(v.Prefill),
-			// 🔴 THE PANEL'S OWN SHEET, IN THIS COLUMN (chiefIndexSheet): Sessions,
-			// Your messages and What it worked on, opened by the list icon in the
+			// 🔴 THE PANEL'S OWN SHEET, IN THIS COLUMN (chiefIndexSheet): Your
+			// messages and What it worked on, opened by the list icon in the
 			// title bar (chiefPanelActions). `absolute` here, never `fixed` — the
 			// panel's transform would place a fixed one by the panel — so this
 			// relative, overflow-hidden column is its containing block; and its ids
@@ -373,7 +396,7 @@ func chiefPanelBody(v ChiefPanelView) g.Node {
 
 // chiefPanelActions renders the TITLE-BAR launcher, out of band: the chief's
 // list icon (chiefIndexButton, the page header's own control, opening the
-// panel's sheet), or — a panel with no chief chat bar — the new-thread control,
+// panel's sheet of Your messages and What it worked on), or — a panel with no chief chat bar — the new-thread control,
 // which reuses POST /agents/{id}/sessions, the route the page surfaces already
 // post to, so its empty-session reuse comes along rather than being re-derived.
 func chiefPanelActions(v ChiefPanelView) g.Node {
@@ -383,12 +406,12 @@ func chiefPanelActions(v ChiefPanelView) g.Node {
 		Class("ml-auto flex min-w-0 items-center gap-0.5"),
 		// No context chip (removed in #871: the page says it in its ⋯ menu,
 		// and only when it is high). The chief's chats — switching, New session,
-		// Continue, the search through their messages — are the Sessions tab of
-		// the sheet the list icon here opens (chiefIndexButton, with the dot when
-		// another chat has an unread reply): the ONE list of them, on the page and
-		// here (it replaced the panel's own thread list, an operator decision).
+		// Continue, the search through their messages — are the sessions
+		// dropdown on the bar over the transcript (chiefCurrentChat, which counts
+		// the other chats with an unread reply): the ONE list of them, on the page
+		// and here (it replaced the panel's own thread list, an operator decision).
 		g.If(v.Configured && v.Chat.ChiefChat == nil, chiefNewThreadButton(v.Chat.ID)),
-		g.If(v.Configured && v.Chat.ChiefChat != nil, chiefIndexButton(chiefPanelIndexID, chiefUnreadElsewhere(v.Chat.Sessions) > 0)),
+		g.If(v.Configured && v.Chat.ChiefChat != nil, chiefIndexButton(chiefPanelIndexID)),
 	)
 }
 
@@ -432,21 +455,38 @@ func chiefNewThreadButton(agentID int64) g.Node {
 // such a claim, and nothing binds the prose to the ledger — which is how the same
 // sentence has already rotted elsewhere. Do not re-add it.
 func chiefIntro() g.Node {
-	actions := make([]g.Node, 0, len(chiefQuickActions))
-	for _, a := range chiefQuickActions {
+	return Div(
+		g.Attr(chiefIntroAttr, ""),
+		QuickActions(chiefQuickActions, ""),
+	)
+}
+
+// QuickActions is THE quick-action block: one button per prompt, plus the one
+// line saying what tapping one does — the chief panel's opener (chiefIntro)
+// and an officer's empty chat (its starter prompts: AgentDetailView.Starters).
+// target is the id of the message box a tap fills ("" for the chief's
+// #chat-input); quickActionsScript's delegated handler (quick_actions.go,
+// in appScripts, so on every document that can draw this block) does the
+// filling, for both: it fills and focuses, it NEVER sends, and it never
+// destroys a draft (see chiefQuickActions).
+func QuickActions(prompts []string, target string) g.Node {
+	actions := make([]g.Node, 0, len(prompts))
+	for _, a := range prompts {
 		actions = append(actions, Button(
-			// 🔴 type="button", NOT submit. The quick actions sit inside #chat-log,
-			// which is a sibling of #chat-form rather than a descendant — so a submit
-			// here would not post today either. Spelling it is what keeps that true if
-			// the two are ever nested: the operator must always press Send themselves.
+			// 🔴 type="button", NOT submit. The quick actions sit inside a chat
+			// log, which is a sibling of its form rather than a descendant — so a
+			// submit here would not post today either. Spelling it is what keeps
+			// that true if the two are ever nested: the person must always press
+			// Send themselves.
 			Type("button"),
-			g.Attr(chiefQuickActionAttr, a),
+			g.Attr(QuickActionAttr, a),
+			g.If(target != "", g.Attr(QuickActionTargetAttr, target)),
 			Class("press inline-flex min-h-[36px] items-center rounded-lg bg-s2/80 px-3 py-1.5 text-left text-xs text-fg ring-1 ring-inset ring-edge transition hover:bg-s3 hover:text-fg"),
 			g.Text(a),
 		))
 	}
 	return Div(
-		g.Attr(chiefIntroAttr, ""),
+		g.Attr("data-quick-actions", ""),
 		Class("flex flex-col gap-3 rounded-xl bg-s1/60 p-3 ring-1 ring-inset ring-line"),
 		Div(
 			Class("flex flex-wrap gap-2"),
@@ -454,10 +494,13 @@ func chiefIntro() g.Node {
 		),
 		P(
 			Class("text-[10px] text-muted"),
-			g.Text("Tapping one fills the box below — you send it."),
+			g.Text(QuickActionsNote),
 		),
 	)
 }
+
+// QuickActionsNote is the quick actions' one line: what a tap does.
+const QuickActionsNote = "Tapping one fills the box below — you send it."
 
 // chiefPanelScript owns the panel's open/closed state and its width.
 //
@@ -521,9 +564,9 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
   var OPEN_EVENT = '` + chiefPanelOpenEvent + `';
   var BODY_ID = '` + chiefPanelBodyID + `';
   var LOADED_ATTR = '` + chiefPanelBodyLoadedAttr + `';
+  var REQUESTED_ATTR = '` + chiefPanelBodyRequestedAttr + `';
   var FLEET_ID = '` + fleetDigestSlotID + `';
   var FLEET_PATH = '` + FleetDigestPath + `';
-  var FLEET_STEPUP_PATH = '` + FleetStepUpPath + `';
   var FLEET_OPEN_EVENT = '` + fleetOpenEvent + `';
   var FLEET_REQUESTED = '` + fleetRequestedAttr + `';
   // openFleet asks the digest card to load: look is true only for a real
@@ -533,30 +576,10 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
   }
   var PREFILL_ATTR = '` + ChiefPrefillAttr + `';
 
-  // fillInput puts text in #chat-input and focuses it — 🔴 NEVER SENDING, AND
-  // NEVER DESTROYING A DRAFT: a non-empty box is kept and text goes after it on
-  // a line of its own (a whitespace-only box counts as empty). The quick
-  // actions and the fleet digest's "Ask the chief about this" both fill the
-  // box through here; #chat-form's Send stays the only way a message leaves.
-  function fillInput(text) {
-    var input = document.getElementById('chat-input');
-    if (!input) return false;
-    var draft = input.value || '';
-    // The newline is safe in this control: #chat-input is a <textarea> whose
-    // Enter-to-send lives on a keydown handler, so text CONTAINING a newline
-    // sends nothing by itself.
-    input.value = draft.trim() === '' ? text : draft.replace(/\s+$/, '') + '\n' + text;
-    // An 'input' event so the box's listeners see the change — the composer's
-    // autosize fallback (composer_fit.go) and the draft keeper among them. A
-    // value assigned by script fires nothing on its own.
-    try { input.dispatchEvent(new Event('input', { bubbles: true })); } catch (err) {}
-    input.focus();
-    // Caret at the end, so a follow-on keystroke appends rather than replacing
-    // a fully-selected value.
-    try { input.setSelectionRange(input.value.length, input.value.length); } catch (err) {}
-    return true;
-  }
-
+  // The box is filled through THE quick-action fill (quick_actions.go,
+  // window.musterFillInput), which every document carries in appScripts:
+  // the quick actions' own click handler lives there too, not here, so a
+  // page without this panel (an officer's) still fills its box.
   // The fleet digest's phone sheets (fleet_digest.go fleetSheet).
   function fleetSlot() { return document.getElementById(FLEET_ID); }
   function closeSheets() {
@@ -638,6 +661,12 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
       var s = window.muIndex.current();
       if (s && p.contains(s)) window.muIndex.close({ focus: false });
     }
+    // Its sessions dropdown too (chief_chats.go): a shut panel shows nothing
+    // open when it is opened again.
+    if (!open) {
+      var ds = p.querySelectorAll('details[` + chiefSessionsPickerAttr + `][open]');
+      for (var di = 0; di < ds.length; di++) ds[di].open = false;
+    }
     if (open) { p.removeAttribute('inert'); } else { p.setAttribute('inert', 'inert'); }
     p.setAttribute('` + chiefPanelOpenAttr + `', open ? '1' : '0');
     // Every launcher on the page reports the state. There can be more than one
@@ -649,10 +678,8 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
     }
   }
 
-  // setOpen is the ONE writer of the open key. cardLoaded: the digest card was
-  // already fetched for this open (a fleet link's arrival, openFromURL), so it
-  // is not asked for again.
-  function setOpen(open, cardLoaded) {
+  // setOpen is the ONE writer of the open key.
+  function setOpen(open) {
     var p = panel();
     if (!p) return;
     applyOpen(p, open);
@@ -662,58 +689,7 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
       // 'from:document' trigger catches it wherever the panel sits.
       document.dispatchEvent(new CustomEvent(OPEN_EVENT, { bubbles: true }));
       // The digest card: a real open, so a look.
-      if (!cardLoaded) openFleet(true);
-    }
-  }
-
-  // --- a fleet link's arrival (FleetProposalsURL) ------------------------------
-  //
-  // ?fleet=proposed[&proposal=<id>]: the card is asked for WITH them
-  // (window.__musterFleetFocus; the server draws the Proposed group open — on a phone,
-  // its sheet — and the proposal highlighted, or the line saying it no longer
-  // waits), and the panel opens only once it has landed, then scrolls to it.
-  //
-  // 🔴 THE CARD LANDS WHILE THE PANEL IS SHUT, SO NOTHING SHIFTS. The shut
-  // panel is translated off the screen, so its card growing to an open group
-  // moves nothing in view; the panel then slides in (a transform, which is no
-  // layout shift) already drawn. Opened first, the desktop's open group would
-  // push the chat down under the reader's eyes (chief-fleet-proposals.spec.ts
-  // measures the arrival). window.__musterFleetFocus is set until that card lands: any
-  // request for the card meanwhile carries it too (htmx:configRequest), so a
-  // second fetch cannot land a closed group over it.
-  if (typeof window.__musterFleetFocus !== 'string') window.__musterFleetFocus = '';
-  function fleetFocusLanded() {
-    var f = fleetSlot();
-    if (!f) return;
-    var chip = f.querySelector('[` + fleetChipAttr + `="` + FleetGroupProposed + `"]');
-    if (chip) chip.setAttribute('aria-expanded', 'true');
-    var marks = f.querySelectorAll('[` + fleetHighlightAttr + `], [` + fleetGoneAttr + `]');
-    for (var i = 0; i < marks.length; i++) {
-      // The card is drawn twice (the desktop group, the phone sheet): the one
-      // on screen.
-      if (marks[i].getClientRects().length === 0) continue;
-      try { marks[i].scrollIntoView({ block: 'nearest' }); } catch (err) {}
-      break;
-    }
-  }
-
-  // fleetClocks draws each <time data-fleet-clock> in the slot (a card's
-  // "expires in 3h (22:07)", "That proposal expired at 22:07") in the
-  // reader's own clock; the server's UTC one stays if it cannot.
-  function fleetClocks() {
-    var f = fleetSlot();
-    if (!f) return;
-    var ts = f.querySelectorAll('time[` + fleetClockAttr + `]');
-    var today = new Date().toDateString();
-    for (var i = 0; i < ts.length; i++) {
-      try {
-        var ms = parseInt(ts[i].getAttribute('` + fleetClockAttr + `'), 10);
-        if (!ms) continue;
-        var d = new Date(ms);
-        ts[i].textContent = d.toDateString() === today
-          ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-          : d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-      } catch (err) {}
+      openFleet(true);
     }
   }
 
@@ -763,7 +739,16 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
     // setOpen still dispatches on every OPEN, which is that case; this path
     // fires only for a body that has never been filled — a fresh page, or the
     // fresh element a boosted navigation builds.
-    if (open && !bodyLoaded()) {
+    //
+    // 🔴 NOR WHILE ITS FETCH IS IN FLIGHT (the requested mark). The loaded mark
+    // lands only when the swap does, and every settle between the restore's
+    // dispatch and that swap (the nav badges, the task list: several on a
+    // fresh page) dispatched AGAIN, so a reload with the panel open fetched
+    // the body twice. Each body starts the chat script, so the second one
+    // closed the first one's socket and opened its own: a tap in that window
+    // (an ask card's Send) was lost, the card left waiting under "working…"
+    // (measured: the e2e chief-ux "Other" answer, CI on a phone).
+    if (open && !bodyLoaded() && !bodyRequested()) {
       document.dispatchEvent(new CustomEvent(OPEN_EVENT, { bubbles: true }));
     }
     // 🔴 THE CARD IS FETCHED ONCE PER SLOT ELEMENT, NOT ON EVERY SETTLE: the
@@ -792,6 +777,13 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
   function bodyLoaded() {
     var b = document.getElementById(BODY_ID);
     return !!(b && b.hasAttribute(LOADED_ATTR));
+  }
+
+  // bodyRequested reports whether the CURRENT body element's fetch has started
+  // and not failed (on the element, for bodyLoaded's reason).
+  function bodyRequested() {
+    var b = document.getElementById(BODY_ID);
+    return !!(b && b.hasAttribute(REQUESTED_ATTR));
   }
 
   // --- drag-to-resize ---------------------------------------------------------
@@ -829,36 +821,6 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
       var t = e.target;
       if (!t || !t.closest) return;
       if (t.closest('[` + chiefPanelCloseAttr + `]')) { setOpen(false); return; }
-      // 🔴 A QUICK ACTION PREFILLS AND FOCUSES. IT DOES NOT SEND, AND IT SUPPRESSES
-      // NO DEFAULT — the button is type=button, so there is nothing to suppress,
-      // and suppressing one here is exactly how this handler becomes the page-wide
-      // swallow its own header warns about. The text goes into the EXISTING
-      // #chat-input and the operator presses Send, so #chat-form's WebSocket path
-      // stays the only way a chat message leaves this panel.
-      // (TestTheChiefPanelObservesClicksWithoutSwallowingThem greps this handler's
-      // SOURCE for the suppressing call's name, comments included — so describe the
-      // property without spelling it.)
-      // 🔴 AND IT NEVER DESTROYS A HALF-TYPED DRAFT. The reason prefill was chosen
-      // over send-immediately is that a stray tap on a phone must not cost the
-      // operator something they cannot undo — and an unconditional write to the box
-      // costs them their draft, which is exactly that harm in a different currency.
-      // The three buttons sit DIRECTLY ABOVE the input at 390px, and the intro
-      // renders on an EMPTY thread, which is where the first message is being
-      // composed. So a non-empty draft is KEPT and the prompt is appended after it,
-      // on its own line: the tap still does something visible (no dead control), the
-      // words the operator typed are still there, and #chat-form's Send is still the
-      // only thing that puts either on the wire. Appending rather than inserting at
-      // the caret is deliberate — a caret parked at position 0 would jam the prompt
-      // in front of the draft, and selectionStart is not reliable across the focus
-      // this handler is about to take.
-      //
-      // ⚠ A WHITESPACE-ONLY BOX COUNTS AS EMPTY. It carries no words to lose, and
-      // treating it as a draft would leave a blank line above every prefill for ever.
-      var qa = t.closest('[` + chiefQuickActionAttr + `]');
-      if (qa) {
-        fillInput(qa.getAttribute('` + chiefQuickActionAttr + `') || '');
-        return;
-      }
       // The fleet digest's chips and sheets (phone): a chip opens its group's
       // sheet, the sheet's close button shuts it. Both are this card's buttons.
       var chip = t.closest('[` + fleetChipAttr + `]');
@@ -867,20 +829,6 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
         return;
       }
       if (t.closest('[` + fleetSheetCloseAttr + `]')) { closeSheets(); return; }
-      // A proposal's Edit opens (or shuts) its text box: the one in ITS card
-      // (each card is drawn in the desktop group and in the phone sheet).
-      var ed = t.closest('[data-fleet-edit]');
-      if (ed) {
-        var cardEl = ed.closest('[` + fleetProposalAttr + `]');
-        var form = cardEl && cardEl.querySelector('[data-fleet-edit-form]');
-        if (form) {
-          var show = form.hasAttribute('hidden');
-          if (show) form.removeAttribute('hidden'); else form.setAttribute('hidden', '');
-          ed.setAttribute('aria-expanded', show ? 'true' : 'false');
-          if (show) { var ta = form.querySelector('textarea'); if (ta) ta.focus(); }
-        }
-        return;
-      }
       var toggle = t.closest('[` + chiefPanelToggleAttr + `]');
       if (!toggle) return;               // not ours — observed, not swallowed
       var p = panel();
@@ -983,52 +931,31 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
       if (!el || el.id !== FLEET_ID || !evt.detail) return;
       var te = evt.detail.triggeringEvent;
       if (te && te.type === FLEET_OPEN_EVENT && te.detail && te.detail.look) evt.detail.path = FLEET_PATH + '?look=1';
-      // A fleet link's arrival not yet landed: every card request carries it.
-      if (window.__musterFleetFocus) evt.detail.path = FLEET_PATH + window.__musterFleetFocus;
-    });
-
-    // The card landed: its clocks in the reader's own; and a fleet link's
-    // arrival, once its card is in, opens the panel and scrolls to the
-    // proposal (see window.__musterFleetFocus).
-    document.addEventListener('htmx:afterSettle', function (evt) {
-      var t = evt && evt.target;
-      if (!t || t.id !== FLEET_ID) return;
-      fleetClocks();
-      if (!window.__musterFleetFocus) return;
-      window.__musterFleetFocus = '';
-      setOpen(true, true);
-      fleetFocusLanded();
-    });
-    document.addEventListener('htmx:responseError', function (evt) {
-      var el = evt && evt.detail && evt.detail.elt;
-      if (!window.__musterFleetFocus || !el || el.id !== FLEET_ID) return;
-      // The card did not come: the panel opens anyway, on whatever it has.
-      window.__musterFleetFocus = '';
-      setOpen(true);
-    });
-
-    // 🔴 A PROPOSAL'S APPROVAL (OR EDIT) ON A STALE SIGN-IN: the server
-    // answered 403 with X-Muster-Step-Up and sent nothing. "Confirm it's you"
-    // is asked — the page's own dialog, or, on a page with none, the one
-    // FLEET_STEPUP_PATH draws into the panel's slot — and the same tap is made
-    // again once confirmed. The server re-checks the sign-in whatever this
-    // does.
-    document.addEventListener('htmx:responseError', function (evt) {
-      var d = evt && evt.detail, x = d && d.xhr, el = d && d.elt;
-      if (!x || x.status !== 403 || !x.getResponseHeader('X-Muster-Step-Up') || !el || !el.closest || !el.closest('#' + FLEET_ID)) return;
-      var again = function () { if (el.tagName === 'FORM' && el.requestSubmit) el.requestSubmit(); else el.click(); };
-      var ask = function () { window.musterStepUp.stale(); window.musterStepUp.ask('', again); };
-      if (window.musterStepUp) { ask(); return; }
-      if (!window.htmx) return;
-      window.htmx.ajax('GET', FLEET_STEPUP_PATH, { target: '#` + fleetStepUpSlotID + `', swap: 'innerHTML' }).then(function () {
-        if (window.musterStepUp) ask();
-      });
     });
 
     // The card's request has started: restore() asks no more (see restore).
+    // The body's likewise, until it lands (the loaded mark) or fails: a
+    // failed fetch drops the mark, so the next restore asks again.
     document.addEventListener('htmx:beforeRequest', function (evt) {
       var el = evt && evt.target;
       if (el && el.id === FLEET_ID) el.setAttribute(FLEET_REQUESTED, '');
+      if (el && el.id === BODY_ID) el.setAttribute(REQUESTED_ATTR, '');
+    });
+    document.addEventListener('htmx:afterRequest', function (evt) {
+      var el = evt && evt.target;
+      if (el && el.id === BODY_ID && !(evt.detail && evt.detail.successful)) el.removeAttribute(REQUESTED_ATTR);
+    });
+    // 🔴 NEITHER MARK GOES INTO HISTORY. htmx snapshots <body> WITH its
+    // attributes when a boosted link leaves the page, so a body (or fleet
+    // slot) left while its fetch was in flight came back on Back still
+    // marked requested, on "Loading…", and nothing asked again. Dropped from
+    // the live elements just before the snapshot: the page Back restores
+    // asks once more (the fleet's ask is not a look).
+    document.addEventListener('htmx:beforeHistorySave', function () {
+      var b = document.getElementById(BODY_ID);
+      if (b) b.removeAttribute(REQUESTED_ATTR);
+      var fs = fleetSlot();
+      if (fs) fs.removeAttribute(FLEET_REQUESTED);
     });
 
     // A drill-in's name toggles it: open (the fetch), or shut when it is open —
@@ -1062,7 +989,7 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
       var text = mark.getAttribute(PREFILL_ATTR) || '';
       mark.removeAttribute(PREFILL_ATTR);
       closeSheets();
-      setTimeout(function () { fillInput(text); }, 0);
+      setTimeout(function () { if (window.musterFillInput) window.musterFillInput(text); }, 0);
     });
 
     // Re-apply after ANY htmx settle. The panel itself is body-level and is not
@@ -1071,39 +998,10 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
     document.addEventListener('htmx:afterSettle', restore);
   }
 
-  // ?` + ChiefOpenParam + `=open (the fleet's "N proposals waiting" push and
-  // its Attention notice open it, FleetProposalsURL): the panel opens — with
-  // ` + FleetFocusParam + `=` + FleetGroupProposed + `, on the digest's Proposed group (see window.__musterFleetFocus)
-  // — and the parameters leave the address bar so a reload does not reopen it.
-  function openFromURL() {
-    try {
-      var u = new URL(window.location.href);
-      if (u.searchParams.get('` + ChiefOpenParam + `') !== 'open') return;
-      var focus = u.searchParams.get('` + FleetFocusParam + `') === '` + FleetGroupProposed + `';
-      var id = parseInt(u.searchParams.get('` + FleetProposalParam + `') || '', 10);
-      u.searchParams.delete('` + ChiefOpenParam + `');
-      u.searchParams.delete('` + FleetFocusParam + `');
-      u.searchParams.delete('` + FleetProposalParam + `');
-      window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash);
-      var f = fleetSlot(), p = panel();
-      if (!focus || !f || !p || !window.htmx) { setOpen(true); return; }
-      window.__musterFleetFocus = '?look=1&` + FleetFocusParam + `=` + FleetGroupProposed + `' + (isFinite(id) && id > 0 ? '&` + FleetProposalParam + `=' + id : '');
-      // Shut until the card lands (a panel left open is shut for that moment).
-      set(KEY_OPEN, '0');
-      applyOpen(p, false);
-      window.htmx.ajax('GET', FLEET_PATH + window.__musterFleetFocus, { source: f, target: f, swap: 'innerHTML' });
-    } catch (e) {
-      window.__musterFleetFocus = '';
-      setOpen(true);
-    }
-  }
-
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', restore);
-    document.addEventListener('DOMContentLoaded', openFromURL);
   } else {
     restore();
-    openFromURL();
   }
 })();
 `)

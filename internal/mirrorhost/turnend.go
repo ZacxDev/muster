@@ -315,3 +315,26 @@ func hostLimitOf(windows []WindowInfo) *mirror.HostLimit {
 	}
 	return mirror.CleanHostLimit(l)
 }
+
+// liftOwnLimits marks each Claude window's own limit that a real answer in any Claude
+// window came after (mirror.TurnError.Lifted): the account's limit has lifted for that
+// window too, as hostLimitOf says it has for the others. A copy: how the turn ended, and
+// which prompt was refused, stand as they were read.
+func liftOwnLimits(windows []WindowInfo) {
+	var reply int64
+	for _, w := range windows {
+		if w.Claude != nil {
+			reply = max(reply, w.Claude.ReplyAt)
+		}
+	}
+	for i := range windows {
+		c := windows[i].Claude
+		if c == nil || c.TurnError == nil || c.TurnError.Kind != mirror.TurnErrorLimit || reply <= c.TurnError.At {
+			continue
+		}
+		cp, e := *c, *c.TurnError
+		e.Lifted = true
+		cp.TurnError = &e
+		windows[i].Claude = &cp
+	}
+}

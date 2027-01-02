@@ -64,6 +64,16 @@ func Tabs(id, key, label string, tabs ...Tab) TabSet {
 // URL (the Asks page's ?tab=) draws that tab without a script: a stored choice
 // (key) still wins on load, so such a page passes key "".
 func TabsSelected(id, key, label, selected string, tabs ...Tab) TabSet {
+	return TabsChosen(id, key, label, selected, false, tabs...)
+}
+
+// TabsChosen is TabsSelected that keeps a stored choice (key) AND a choice
+// the page's URL made: pinned marks the list data-tabs-pinned, so the stored
+// choice is NOT restored over the tab drawn selected (the URL named it: a
+// deep link, or a redirect back after a form). A click, an arrow key or a
+// swipe still stores the new choice, which the next unpinned load restores.
+// An officer's page draws its tabs so.
+func TabsChosen(id, key, label, selected string, pinned bool, tabs ...Tab) TabSet {
 	sel := 0
 	for i, t := range tabs {
 		if t.ID == selected {
@@ -73,6 +83,7 @@ func TabsSelected(id, key, label, selected string, tabs ...Tab) TabSet {
 	list := []g.Node{
 		ID(id), g.Attr("role", "tablist"), g.Attr("aria-label", label), g.Attr("data-tabs", ""),
 		g.If(key != "", g.Attr("data-tabs-key", key)),
+		g.If(pinned, g.Attr("data-tabs-pinned", "")),
 		Class("flex min-w-0 flex-1 items-end gap-1"),
 	}
 	var panels []g.Node
@@ -108,6 +119,25 @@ func TabsSelected(id, key, label, selected string, tabs ...Tab) TabSet {
 	return TabSet{List: Div(list...), Panels: g.Group(panels)}
 }
 
+// TabShownEvent is dispatched on a tabpanel each time the tabs' script shows
+// it (a click, an arrow key, a swipe, a restored choice) — never for the panel
+// the server drew shown, nor bubbling. A panel's content that loads only once
+// it can be seen listens for it (nav_tabs.go's Asks list).
+const TabShownEvent = "muster:tab-shown"
+
+// TabsInFlowAttr marks the element whose direct children are a tab set's
+// panels (TabSet.Panels) when those panels sit in DOCUMENT FLOW: the document
+// scrolls them, not a fixed-height box. A panel is drawn as its own scroller
+// (overflow-y:auto, overscroll-behavior:contain: the layout for tabs in a
+// fixed-height box, the session panel's), and on a page in flow it never
+// overflows — yet Chromium still treats it as a scroll container whose
+// overscroll is contained, so a vertical touch drag that begins on it scrolls
+// NOTHING. web/css/input.css undoes both for [TabsInFlowAttr] >
+// [role=tabpanel]. Carried by the Asks page's and an officer's page's swipe
+// areas (internal/api asks_drafts.go, officer_page_tabs.go); NOT by the session
+// panel's (plugin_chip.go), whose panels must scroll inside the panel.
+const TabsInFlowAttr = "data-tabs-in-flow"
+
 // TabsScript is tabsScript for a page drawn outside this package's shell (the
 // Asks page, internal/api): the same once-per-document script.
 func TabsScript() g.Node { return tabsScript() }
@@ -116,8 +146,18 @@ func TabsScript() g.Node { return tabsScript() }
 // arrow keys, Home and End on a focused tab. Each switch is stored (when the
 // list has a data-tabs-key), and the stored choice is restored on load and
 // after every htmx swap.
-func tabsScript() g.Node {
-	return Script(g.Raw(`
+//
+// 🔴 A STATIC FILE (static_script.go), NOT INLINE: the sidebar's tabs
+// (nav_tabs.go) put it on every document with a sidebar, and inline it was
+// over the shell's inline-script budget on every one of them
+// (TestTheShellCarriesNoInlineScriptOverTheBudget). Its text is tabsJS.
+func tabsScript() g.Node { return staticScript(tabsScriptSrc) }
+
+// tabsScriptSrc is tabsJS's static file.
+var tabsScriptSrc = staticJS("tabs", tabsJS)
+
+// tabsJS is tabsScript's text, bound once per window (window.muTabs).
+var tabsJS = `
 (function () {
   if (window.muTabs) return;
   var PREFIX = 'muster:tabs:';
@@ -131,14 +171,19 @@ func tabsScript() g.Node {
       t.setAttribute('aria-selected', on ? 'true' : 'false');
       t.setAttribute('tabindex', on ? '0' : '-1');
       var p = document.getElementById(t.getAttribute('aria-controls'));
-      if (p) p.hidden = !on;
+      if (!p) return;
+      var was = p.hidden;
+      p.hidden = !on;
+      // A panel just shown says so (TabShownEvent), on itself: what loads
+      // only once it can be seen listens for it (the sidebar's Asks list).
+      if (on && was) { try { p.dispatchEvent(new CustomEvent('` + TabShownEvent + `')); } catch (e) {} }
     });
     if (opts.focus) tab.focus();
     var key = list.getAttribute('data-tabs-key');
     if (key && opts.persist) save(key, tab.getAttribute('data-tab'));
   }
   function restore(root) {
-    var lists = (root || document).querySelectorAll('[data-tabs][data-tabs-key]');
+    var lists = (root || document).querySelectorAll('[data-tabs][data-tabs-key]:not([data-tabs-pinned])');
     for (var i = 0; i < lists.length; i++) {
       var list = lists[i], v = load(list.getAttribute('data-tabs-key'));
       if (!v) continue;
@@ -170,5 +215,4 @@ func tabsScript() g.Node {
   document.addEventListener('htmx:load', function (e) { restore(e.target); });
   window.muTabs = { select: select, restore: restore };
 })();
-`))
-}
+`

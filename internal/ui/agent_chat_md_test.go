@@ -133,7 +133,8 @@ func TestAgentChatScriptBuildsNoMarkdown(t *testing.T) {
 		got = append(got, k)
 	}
 	sort.Strings(got)
-	want := []string{`'details'`, `'div'`, `'form'`, `'input'`, `'p'`, `'pre'`, `'span'`, `'summary'`, `'template'`}
+	// 'button': a failed turn's Retry (ChatRetryLabel), a control, never markup.
+	want := []string{`'button'`, `'details'`, `'div'`, `'form'`, `'input'`, `'p'`, `'pre'`, `'span'`, `'summary'`, `'template'`}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("agentChatScript creates elements %v, want exactly %v", got, want)
 	}
@@ -223,12 +224,20 @@ func TestAgentChatHTMLComesOnlyFromTheServer(t *testing.T) {
 		".innerHTML = html.trim()",
 		// A sent message's echo.
 		".innerHTML = msg.html",
+		// A sent message's attachments, in its pending bubble: the server's
+		// own chip markup for each (POST /uploads answers it as "chip",
+		// ui.AttachmentChipHTML), never the file's name or link.
+		".innerHTML = chips.join('')",
+		// An in-chat ask card's re-read before it sends (ask_card.go InChat):
+		// the server's own card row (GET AskCardsPath, handleAskCards), parsed
+		// as an inert document — askCardJS's live read, the same route.
+		"DOMParser",
 	}
 	if strings.Join(gotSinks, "\n") != strings.Join(wantSinks, "\n") {
 		t.Errorf("agentChatScript's HTML sinks changed:\n got:\n  %s\nwant:\n  %s",
 			strings.Join(gotSinks, "\n  "), strings.Join(wantSinks, "\n  "))
 	}
-	if n := strings.Count(js, "innerHTML"); n != len(wantSinks) {
+	if n := strings.Count(js, "innerHTML") + strings.Count(js, "DOMParser"); n != len(wantSinks) {
 		t.Errorf("agentChatScript touches innerHTML %d times; the ledger above lists %d", n, len(wantSinks))
 	}
 	var calls []string
@@ -242,11 +251,21 @@ func TestAgentChatHTMLComesOnlyFromTheServer(t *testing.T) {
 	// 3. The server.
 	// ChatStreamHTML is ChatMessageHTML for a reply still streaming, with a
 	// mentions index (mentions.go): it links what the stored reply will.
-	got := goCallers(t, []string{".", "../api"}, "ChatMessageHTML", "ChatStreamHTML", "chatMessageBody")
+	// ChatStreamEndHTML is the same for a streamed bubble that has ended: its
+	// last line is drawn as closed (a session card on it is a block card).
+	got := goCallers(t, []string{".", "../api"}, "ChatMessageHTML", "ChatStreamHTML", "ChatStreamEndHTML", "chatMessageBody")
 	want := []string{ // sorted
 		"ChatMessageHTML <- api.wsSentEcho",
+		// The preview chat's frame (preview_chat.go): the same client, so the
+		// same three renders, by the same renderer (its stored bubbles are
+		// chatBubble's).
+		"ChatMessageHTML <- ui.PreviewChatEchoHTML",
+		"ChatStreamEndHTML <- api.wsChatStream.endBubbleLocked",
+		"ChatStreamEndHTML <- ui.PreviewChatEndHTML",
 		"ChatStreamHTML <- api.wsChatStream.sendHTMLLocked",
+		"ChatStreamHTML <- ui.PreviewChatStreamHTML",
 		"chatMessageBody <- ui.ChatMessageHTML",
+		"chatMessageBody <- ui.ChatStreamEndHTML",
 		"chatMessageBody <- ui.ChatStreamHTML",
 		"chatMessageBody <- ui.chatBubbleUnfolded",
 	}

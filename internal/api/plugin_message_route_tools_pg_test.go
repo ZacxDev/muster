@@ -157,7 +157,7 @@ func TestPluginMessagesListIsTheOwnersRoutableMessages(t *testing.T) {
 		t.Fatal(text)
 	}
 	backRoute := f.route(t, back)
-	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET timeout_at = now() - interval '1 minute' WHERE route_id = '`+backRoute+`'`)
+	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET created_at = now() - interval '25 hours', timeout_at = now() - interval '1 minute' WHERE route_id = '`+backRoute+`'`)
 	if n, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || n < 1 {
 		t.Fatalf("the sweep timed out %d (%v)", n, err)
 	}
@@ -181,7 +181,7 @@ func TestPluginMessagesListIsTheOwnersRoutableMessages(t *testing.T) {
 		t.Errorf("the pending route: %v", r)
 	}
 	if got := byMessageID(ms, plain.ID); got["sender"] != "Ada <ada@example.invalid> "+plugins.UnverifiedSenderMark || got["sender_verified"] != false ||
-		got["subject"] != "hello" || got["body_preview"] != "please do a thing" || got["plugin"] != "Example example-inbox" {
+		got["subject"] != "hello about "+routeFixtureRef || got["body_preview"] != "please do a thing" || got["plugin"] != "Example example-inbox" {
 		t.Errorf("the unverified message: %v", got)
 	}
 	if got := byMessageID(ms, pending.ID); got["sender"] != "Bob <bob@example.invalid>" || got["sender_verified"] != true {
@@ -378,7 +378,7 @@ func TestPluginMessageRouteRefusesAMessageWithAWaitingRoute(t *testing.T) {
 	if n := f.routeRows(t, f.owner); n != 1 {
 		t.Fatalf("a refused second route left %d route rows, want 1", n)
 	}
-	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET timeout_at = now() - interval '1 minute' WHERE route_id = '`+first+`'`)
+	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET created_at = now() - interval '25 hours', timeout_at = now() - interval '1 minute' WHERE route_id = '`+first+`'`)
 	if n, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || n < 1 {
 		t.Fatalf("the sweep timed out %d (%v)", n, err)
 	}

@@ -46,6 +46,7 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/askq"
+	"github.com/ZacxDev/muster/internal/attention"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
@@ -60,10 +61,12 @@ import (
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/push"
+	"github.com/ZacxDev/muster/internal/repeatlog"
 	"github.com/ZacxDev/muster/internal/sendqueue"
 	"github.com/ZacxDev/muster/internal/sse"
-	"github.com/ZacxDev/muster/internal/textplain"
+	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/ui"
+	"github.com/ZacxDev/muster/internal/updatelock"
 	"github.com/ZacxDev/muster/web"
 )
 
@@ -104,6 +107,8 @@ type Server struct {
 	// muster-mirror ask hook registered, shown in the rendered view while the
 	// terminal shows its own picker, until the CLI's record resolves them.
 	asks *askq.Store
+	// mcpStarts is which CLI starts have been given their tools (mcp_ready.go).
+	mcpStarts mcpStarts
 	// askWatch is the running question watches (mirror_ask.go).
 	askWatch askWatchers
 	// askAttemptPrune is when the answer-attempt log was last pruned
@@ -112,6 +117,16 @@ type Server struct {
 		sync.Mutex
 		last time.Time
 	}
+	// errorLogPrune is when the error log was last pruned (errors.go).
+	errorLogPrune struct {
+		sync.Mutex
+		last time.Time
+	}
+	// browserErrors is POST /telemetry/errors' rate windows (errors.go).
+	browserErrors browserErrors
+	// errorReportLimits is POST /api/error-reports' per-install windows
+	// (error_reports.go).
+	errorReportLimits errorReportLimits
 	// askAttemptWrites is the answer-attempt rows being written after their
 	// door answered (ask_attempts.go).
 	askAttemptWrites askAttemptWriters
@@ -127,13 +142,14 @@ type Server struct {
 	// (fleet_read.go): its own, two minutes long, beside the closed-review
 	// settle's (pr_closed.go).
 	fleetPRs prStateCache
-	// fleetWrapClosing holds the wraps whose close runs in the background now
-	// (fleetWrapClose): one close per wrap in flight.
-	fleetWrapClosing sync.Map
 	// fleetOwners is fleet_list's cache of each stopped session's owner facts
 	// (last_owner_message_at, chief_texts_since_owner), per episode and streak
 	// (fleet_read.go).
 	fleetOwners fleetOwnerCache
+	// sessionRepos is the repo chip's cache of each mirrored session's
+	// newest pull requests' repositories (session_repo_cache.go): what
+	// fleet_list weighs, kept so a page render reads none.
+	sessionRepos sessionRepoCache
 	// ledgers is the rendered views' tool-context ledger checkpoints, which a
 	// resuming socket starts from (mirror_ledger.go).
 	ledgers ledgerCheckpoints
@@ -147,13 +163,13 @@ type Server struct {
 	// chiefSwitch is each owner's chief-switch lock (chief_toggle.go
 	// chiefSwitchLock): owner id → *sync.Mutex.
 	chiefSwitch sync.Map
+	// hostChief is the chief-on-a-host reconciler's per-owner state and paste
+	// locks (chief_host_turns.go).
+	hostChief hostChiefState
 
 	// fleetChatOpen is each owner's Fleet-chat lock (fleet_digest.go
 	// fleetChat): owner id → *sync.Mutex.
 	fleetChatOpen sync.Map
-	// fleetCI is the fleet's cache of GitHub's CI answers (fleet_answers.go
-	// fleetCIRead).
-	fleetCI fleetCICache
 
 	// streams ends every open SSE stream when shutdown begins. See EndStreams.
 	streams streamEnd
@@ -163,6 +179,8 @@ type Server struct {
 	inviteLimits inviteLimits
 	// appSignIn throttles "Sign in with the muster app" (signin_app.go).
 	appSignIn appSignInLimits
+	// hostJoin is `muster host join`'s attempts and throttles (host_join.go).
+	hostJoin hostJoinState
 	// appSignInAfterMint, when set, runs between the GoTrue mint of an app
 	// sign-in's session and its re-check. TEST-ONLY: nothing in production
 	// sets it; it lets a test land a revocation in that gap.
@@ -216,9 +234,20 @@ type Server struct {
 	// nudgeReadHook, when set (a test), replaces the chief nudge sweep's
 	// transcript read (chief_nudge.go nudgeTranscript).
 	nudgeReadHook func(ctx context.Context, c chiefnudge.Session) (nudgeRead, error)
+	// handoffRecordedHook, when set (a test), runs right after an
+	// officer_task_handoff with a target recorded its row and before its card
+	// is filed (officer_task_handoff.go): where a concurrent sweep could land.
+	handoffRecordedHook func(ctx context.Context)
 	// nudgeKick wakes the chief nudge sweep (kickNudges), made once.
 	nudgeKick     chan struct{}
 	nudgeKickOnce sync.Once
+	// managedNote is why a managed session's last check, though due, did not run
+	// (a managed.Note), by id (managed_sessions.go): its page says so meanwhile.
+	managedNote sync.Map
+	// managedSaid is what an owner's last press on a managed session did, by
+	// owner, until their next page says it once (managedFlash): never read from a
+	// link, which could then claim something was saved.
+	managedSaid sync.Map
 	// nudgeRetry is the stall checks the chief refused, retried bounded
 	// (chief_nudge_retry.go).
 	nudgeRetry nudgeRetries
@@ -232,7 +261,9 @@ type Server struct {
 
 	// pushInFlight registers every outstanding notification fan-out so a
 	// graceful shutdown can wait for them. Add happens on the CALLER's
-	// goroutine; see goNotify.
+	// goroutine; see goNotify. An open task-push debounce window counts too,
+	// from the moment the handler opens it (ownerBuffer), because its push is
+	// sent later from the timer's goroutine.
 	pushInFlight sync.WaitGroup
 	// contentReviewPushed is each content set's last pushed review key
 	// (content_sets_ui.go notifyContentReview), by set id.
@@ -274,7 +305,15 @@ type Server struct {
 	// retrying now (plugin_drafts.go), so concurrent claims start one retry;
 	// draftWake wakes waiting claims when this process approves a draft.
 	pluginRetrying sync.Map
-	draftWake      draftSignal
+	// taskTurnMu files one unanswered task's card at a time (task_turn_ended.go).
+	taskTurnMu sync.Mutex
+	draftWake  draftSignal
+	// pluginPlacing holds the ids of the new plugin messages
+	// dispatchPluginMessage is placing now, which the retry of queued messages
+	// leaves alone; pluginPlacingMu closes the gap between a message's insert
+	// and its mark (storePluginMessage).
+	pluginPlacing   sync.Map
+	pluginPlacingMu sync.RWMutex
 	// pairLimit is POST /plugin/v1/pair's per-address allowance (plugin_pairing.go).
 	pairLimit pairLimiter
 	// refWriteWake wakes waiting task-write claims when this process queues a
@@ -316,6 +355,12 @@ type Server struct {
 	// jobRateLimitBackoff is the first wait before a job's turn is sent again
 	// after a transient 429 (zero: JobRateLimitBackoff; jobs.go runJobTurn).
 	jobRateLimitBackoff time.Duration
+	// jobNotReadyWait and jobNotReadyPoll are JobNotReadyWait and
+	// JobNotReadyPoll when set (tests).
+	jobNotReadyWait, jobNotReadyPoll time.Duration
+	// poolNoFailoverLog rate-limits a pool's "no worker failed over" line per
+	// (owner, pool) (jobs.go failoverBlockedWorker).
+	poolNoFailoverLog repeatlog.Limiter
 	// unroutedNow is the unrouted-message sweep's clock (nil: time.Now;
 	// unrouted.go).
 	unroutedNow func() time.Time
@@ -330,6 +375,9 @@ type Server struct {
 	stepUpCards stepUpCardWeb
 	// passkeyEnrol is the enrolment gate's tickets (passkey_enrol.go).
 	passkeyEnrol passkeyEnrolState
+	// tokenRequests are the machines' open requests for a narrow key, each
+	// waiting for its owner's card or its one collect (token_request.go).
+	tokenRequests tokenRequests
 	// passkeyMeta serialises each account's read-modify-write of its passkey
 	// records (passkeyMetaKey is ONE app_metadata value: two writers each
 	// reading the map and writing it back lose one's change). In process:
@@ -341,6 +389,18 @@ type Server struct {
 	// freshTurns: which owner turns were typed on a fresh sign-in
 	// (stepup_gate.go, dispatchTurnFor).
 	freshTurns freshOwnerTurns
+	// freshAnswers: which asks were answered on a fresh sign-in, and
+	// answerLanes the ccd lane each answer's delivery turn runs in
+	// (chief_say_so.go: an answer chained from the owner's typed message).
+	freshAnswers freshOwnerTurns
+	answerLanes  answerLaneRegistry
+	// stepUpActivity is the step-up window's sliding record: per browser
+	// session, its last step-up action that succeeded (stepup.Activity,
+	// stepup_slide.go). In memory, like freshTurns.
+	stepUpActivity stepup.Activity
+	// stepUpClock is the password-mode step-up clock (stepUpNow; nil:
+	// time.Now). A test sets it to walk a session through its window.
+	stepUpClock func() time.Time
 	// features is the evaluated feature registry (features.go; UseFeatures).
 	features features.Set
 
@@ -408,6 +468,14 @@ type Server struct {
 	// buildVersion is the build this server reports (Server.version); empty =
 	// BuildVersion. A test sets it instead of reassigning BuildVersion.
 	buildVersion string
+	// updates is the update check (updates.go, UseUpdates); nil when it is
+	// off. deployMode is how this server was deployed (UseDeployMode).
+	// updateLock is the server-wide one-update-at-a-time lock
+	// (UseUpdateLock); nil uses updateLockMem, this process's own.
+	updates       UpdateSource
+	deployMode    string
+	updateLock    updatelock.Store
+	updateLockMem updatelock.Mem
 	// turnRoleChecked, test-only (nil in production): called when a member's
 	// turn on a team agent has passed turnActingContext's first role read, so
 	// a test can change the membership between that read and the send.
@@ -421,9 +489,17 @@ type Server struct {
 	// freshPrimaries holds each chief (by id) a fresh primary is being made
 	// for, switch and handover (chief_chats.go handleChiefFreshPrimary).
 	freshPrimaries sync.Map
+	// replacedPrimaries holds each chat (by session id) a fresh primary
+	// archived in this process, with the primary that replaced it: an owner's
+	// line typed into it from a page still showing it is refused
+	// (refuseReplacedPrimary), never run in the archived conversation.
+	replacedPrimaries sync.Map
 	// continuing holds each SOURCE chat (by session id) being continued in a
 	// new session, handover included (chief_continue.go handleChiefContinue).
 	continuing sync.Map
+	// chiefLimit is each owner's open "every Claude account at its limit"
+	// notice (chief_limit.go).
+	chiefLimit chiefLimitState
 	// turnSessions is the chat session of each agent's running turn
 	// (turn_session.go): where an owner card it raises is answered.
 	turnSessions turnSessionRegistry
@@ -441,6 +517,9 @@ type Server struct {
 	sendQueue   *sendqueue.Dispatcher
 	// sendQueueClock is the queue's clock; nil is time.Now (a test sets it).
 	sendQueueClock func() time.Time
+	// callInviteWaits is each call-invite paste's back-off while HQ cannot be
+	// reached (call_invite.go), on sendQueueClock.
+	callInviteWaits callInviteBackoff
 	// focusRefresher runs session focus refreshes (focus.go); built once, on
 	// first use, from the extensions.
 	focusOnce      sync.Once
@@ -461,6 +540,11 @@ type Server struct {
 	// appPushLimit is the owner's own budget for the `app` event
 	// (appOwnerBurst, push_routes.go): knocks never spend pushLimit.
 	appPushLimit ownerRateLimit
+	// phoneSummaries keeps each owner's last computed phone summary
+	// (phone_summary.go); phoneSignals says when their phones are told that it
+	// changed (phone_signal.go).
+	phoneSummaries phoneSummaries
+	phoneSignals   phoneSignals
 	// notifySenders is the per-SENDER cap on the notifications an agent or a
 	// session sends its owner itself — notify_owner and page_update's push
 	// (notify_owner.go), each its own bucket per sender.
@@ -480,6 +564,10 @@ type Server struct {
 	// (logPushOff). On a server with no push at all every notification is
 	// dropped, so it is said once rather than once per notification.
 	pushOffLogged atomic.Bool
+	// charterNoKeyLogged is the owners (int64 → true) whose missing model key
+	// the charter summary pass has logged since boot (logCharterSummaryPass):
+	// a configuration, said once per owner, not once per type per pass.
+	charterNoKeyLogged sync.Map
 	// personOwners remembers the owner ids known to be persons (never
 	// teams; users.kind never changes), so the push fan-out
 	// (teamPushRecipients) reads nothing for them after the first time.
@@ -501,6 +589,11 @@ type Server struct {
 	// sweep's interval (tests; 0 = DisableSweepInterval).
 	teamLive      teamLiveSet
 	teamLiveEvery time.Duration
+	// shareLive is every open view a session share link holds, and the
+	// link lookups' failure counts (session_share.go). shareLiveEvery
+	// overrides its sweep's interval (tests).
+	shareLive      shareLiveSet
+	shareLiveEvery time.Duration
 	// deviceLimits throttle the pairing route and the device tier
 	// (devices.go).
 	deviceLimits deviceLimits
@@ -532,6 +625,26 @@ type Server struct {
 	// agentReapStoppedAfter is how long an agent may stay stopped before the
 	// stopped-agent reaper destroys it (agent_reap.go); <= 0 is off.
 	agentReapStoppedAfter time.Duration
+	// wakeNudge asks RunAgentSleep to look at what waits now (agent_wake.go);
+	// wakeDeliveries is the agents this process is handing waiting messages to.
+	wakeNudge      chan struct{}
+	wakeDeliveries agentSet
+	// wokenTurns counts the turns that are a message that waited (keepOverMove).
+	wokenTurns turnCount
+	// wakeWork and sleepWork bound what the two sweeps run at once; sleepAsked
+	// is when an agent that stayed awake may be asked again (agent_sleep.go).
+	wakeWork, sleepWork keyedWork
+	sleepAsked          askAgain
+	// sleepStays logs why an agent stays awake, once per reason.
+	sleepStays repeatlog.Limiter
+	// roomBeing is the room being made, by owner (makeRoom); roomGroup is all
+	// of that work.
+	roomMu    sync.Mutex
+	roomBeing map[int64]*roomWork
+	roomGroup sync.WaitGroup
+	// sleepMarked, when set (tests only), runs between a sleep's mark and its
+	// look at what the agent is doing: where a message races it.
+	sleepMarked func(agents.Agent)
 	// reapInstancesWithin bounds the stopped-agent reaper's read of the
 	// provisioner's instances (agent_reap.go).
 	reapInstancesWithin time.Duration
@@ -542,10 +655,17 @@ type Server struct {
 	// officerStore is the built-in officer backend's store (EnableOfficerStore);
 	// nil while it is off.
 	officerStore *builtin.Store
+	// officerLapseNext is when the officer sweep next reads the items due to
+	// lapse (officerLapseDue: a day-scale bound, read every
+	// officerLapseEvery, not every sweep).
+	officerLapseMu   sync.Mutex
+	officerLapseNext time.Time
 	// charterKick wakes RunCharterSummaries (charter_summary.go), made once
 	// by charterSummaryKicks.
 	charterKick     chan struct{}
 	charterKickOnce sync.Once
+	// lander is the merge queue (EnableLander, lander.go); nil while off.
+	lander *landerRuntime
 	// hostJobs is scheduled host jobs' store (EnableHostJobs, hostjobs.go);
 	// nil while they are off. hostJobsNow is its clock (nil: time.Now; a test
 	// sets it).
@@ -569,6 +689,13 @@ type Server struct {
 	// (chief_session_llm.go). nil unless EnableChiefSessionsLLM was called;
 	// while nil, every request carrying X-Muster-Chief-Session is refused 400.
 	chiefSessions *chiefSessionsRuntime
+	// codex is Codex in containers (codex_containers.go); nil unless
+	// EnableCodexContainers was called: then no chat is offered on it, and both
+	// its doors refuse.
+	codex *codexContainers
+	// previewChat is chat inside a preview (preview_chat.go); nil when no
+	// management key is configured: its doors then say it is not set up.
+	previewChat *previewChatRuntime
 
 	// taskLeader is the cross-process singleton gate for the background loops.
 	taskLeader LeaderGate
@@ -672,9 +799,15 @@ type RouterNotification struct {
 	Update bool
 	// AskActions: payload v2 offers Ask's signed actions (device_actions.go).
 	AskActions bool
+	// AskOptionsOnly: of those, only an answer per option (push.Payload's;
+	// an officer's task's dispatch card, officer_card.go).
+	AskOptionsOnly bool
 	// Actions: signed actions that are not an ask's (a connector request's
 	// Approve and Deny, push.ConnectorActions), for payload v2 only.
 	Actions []push.V2Action
+	// Draft: an officer draft's phone decision card for a draft_media phone
+	// (push.V2Draft, phone_decisions.go), for payload v2 only, with Ask.
+	Draft *push.V2Draft
 	// TitleKeep is a part of Title the title rule keeps verbatim
 	// (textplain.TitleKeeping): a mirrored window's tmux target. "" for none.
 	TitleKeep string
@@ -701,6 +834,19 @@ type RouterNotification struct {
 	// recipient's devices (or refused): the disable sweep waits on it before
 	// the disable deletes the person's phones (team_withdraw.go).
 	wait *sync.WaitGroup
+	// unmuted: a withdrawal no toggle can silence (withdrawSettled). Read
+	// only for push.EventResolved.
+	unmuted bool
+	// pushKind is the notification's kind (push.Kinds) when its event's
+	// default (push.EventKinds) is not it: set by the attention sends, whose
+	// one event carries asks, confirmations, waiting sessions and officers'
+	// notices. "" for the event's default.
+	pushKind push.Kind
+	// inlineAsk is the ask this notification is about when it may draw
+	// option buttons (an attention ask, not a confirmation): goNotify asks
+	// askAnswersByTap — the chat ask cards' own rule, for one tap — for EACH
+	// recipient, so a team's ask or one not plain draws Open alone.
+	inlineAsk *attention.Ask
 	// outcome, when set, is told what became of this notification for each
 	// recipient — delivered to n devices, or the drop's reason
 	// (pushDrop*) — by goNotify, the one place that decides it. Set with
@@ -851,6 +997,7 @@ func New(bus *sse.Broadcaster, authCfg AuthConfig, logger *log.Logger) *Server {
 		taskDoneNotified:        make(map[int64]bool),
 		taskReapAfter:           defaultTaskReapAfter,
 		agentReapStoppedAfter:   DefaultAgentReapStoppedAfter,
+		wakeNudge:               make(chan struct{}, 1),
 		reapInstancesWithin:     defaultAgentReapInstancesWithin,
 		passkeyChallenges:       boundedWindow{cap: passkeyChallengeCap},
 	}
@@ -965,13 +1112,21 @@ func (s *Server) registerAll(mux Mux) {
 	s.registerTeamConnectorPages(mux)
 	// A team's host tokens (team sharing 2b.2, team_hosts_page.go).
 	s.registerTeamHostPages(mux)
+	// Joining a machine from the browser (host_join.go): `muster host join`'s
+	// doors and Account → Hosts.
+	s.registerHostJoinRoutes(mux)
 	s.registerTeamPluginPages(mux)
 	// Instance branding (branding.go): the public instance document and
 	// logo images, and the admin's writes (requireAdminRole).
 	s.registerBrandingRoutes(mux)
 	s.registerThemeRoutes(mux)
+	s.registerAppearanceRoutes(mux)
+	s.registerUpdateRoutes(mux)
 	// Personal API tokens (accounts PR 6): /api/whoami, /api/tokens, /account/tokens.
 	s.registerAPITokenRoutes(mux)
+	// A narrow key a machine requests and its owner approves on their phone
+	// (token_request.go): a mirror host token's own door.
+	s.registerTokenRequestRoutes(mux)
 	// The machine job API (jobs.go): the service tier only.
 	s.registerJobRoutes(mux)
 	// Claude account utilization (cc_usage.go): the service tier or an
@@ -1003,6 +1158,13 @@ func (s *Server) registerAll(mux Mux) {
 	// The sidebar's agent list (nav_agents.go): a partial every nav document loads.
 	mux.HandleFunc("GET "+ui.NavAgentsPath, s.requireSession(s.handleNavAgents))
 	mux.HandleFunc("GET "+ui.NavWaitingPath, s.requireSession(s.handleNavWaiting))
+	// The sidebar as a document of its own, which a page's own view opens in a
+	// frame (nav_agents.go).
+	mux.HandleFunc("GET "+ui.NavFramePath, s.requireSession(s.handleNavFrame))
+	// The sidebar's Asks tab (nav_asks.go): read once the tab is shown.
+	mux.HandleFunc("GET "+ui.NavAsksPath, s.requireSession(s.handleNavAsks))
+	// Its Pages tab (nav_pages.go): the same.
+	mux.HandleFunc("GET "+ui.NavPagesTabPath, s.requireSession(s.handleNavPages))
 	// A session view's Preview button (plugin_chip.go), which its slot polls.
 	mux.HandleFunc("GET "+ui.PreviewButtonPath, s.requireSession(s.handlePreviewButton))
 	// Its panel's Pages tab: the window's session's pages.
@@ -1033,9 +1195,16 @@ func (s *Server) registerAll(mux Mux) {
 	mux.HandleFunc("POST /api/chief/replace", s.requireArmedHookToken(s.requireLifecycleProvisioner(s.handleChiefReplace)))
 	// The chief's per-user on/off switch on the Account page (chief_toggle.go).
 	mux.HandleFunc("POST "+accountChiefPath, s.requireOperatorWrite(s.handleAccountChief))
+	// Account → Chief → Runs on (chief_host.go): the chief on one of the
+	// caller's machines. Refused unless MUSTER_CHIEF_RUNTIME=host.
+	// It takes a FRESH sign-in, the join approval's gate (chiefHostGate).
+	mux.HandleFunc(chiefHostGate.route, s.requireOperatorWrite(s.requireFreshSignIn(s.handleAccountChiefHost, chiefHostGate)))
 	// "Show tmux sessions" on the Account page (notify_prefs.go).
 	mux.HandleFunc("POST "+accountNotifyTmuxPath, s.requireOperatorWrite(s.handleAccountNotifySwitch))
 	mux.HandleFunc("POST "+accountNotifyCodenamePath, s.requireOperatorWrite(s.handleAccountNotifySwitch))
+	// "Let sessions answer routed requests without confirming" on the Account
+	// page (route_reply_pref.go).
+	mux.HandleFunc("POST "+accountRouteReplyNoConfirmPath, s.requireOperatorWrite(s.handleAccountRouteReplyNoConfirm))
 
 	s.registerNotesRoutes(mux)
 	s.registerAgentRoutes(mux)
@@ -1062,6 +1231,8 @@ func (s *Server) registerAll(mux Mux) {
 	s.registerDeclaredOfficerRoutes(mux) // officer_declared.go
 	// Scheduled host jobs (hostjobs.go): 404 while they are off.
 	s.registerHostJobRoutes(mux)
+	// The Lander (lander.go, lander_page.go): 404 while it is off.
+	s.registerLanderRoutes(mux)
 	s.registerMirrorRoutes(mux)
 	// Suggested replies (suggest.go): the composer's set, its counts and the
 	// per-user toggle.
@@ -1070,16 +1241,21 @@ func (s *Server) registerAll(mux Mux) {
 	s.registerFlowRoutes(mux)
 	// Plugins (internal/plugins): /plugins and /plugin/v1/*, 404 while off.
 	s.registerPluginRoutes(mux)
+	s.registerPreviewChatRoutes(mux)
 	// Routing rules (routing_rules.go): /rules, 404 with plugins off; and the
 	// chief's usage page (usage.go): /usage, 404 without a database.
 	s.registerRoutingRuleRoutes(mux)
 	s.registerUsageRoutes(mux)
 	// The answer-attempt log's page (answers_page.go): /answers, 404 without a database.
 	s.registerAnswersRoutes(mux)
-	// The attention queue (attention.go): /attention, its list and its badge; 404 without a store.
+	s.registerErrorRoutes(mux)
+	// The attention queue (attention.go): /asks, its list and its badge; 404 without a store.
 	s.registerAttentionRoutes(mux)
 	// Reading the ask log (ask_log_read.go): /api/asks/log, /api/asks/summary and the Asks page's Log tab.
 	s.registerAskLogReadRoutes(mux)
+	// The fleet report with no chief turn (fleet_report_read.go): the owner's
+	// token's /api/fleet-report and the /fleet-report page.
+	s.registerFleetReportReadRoutes(mux)
 	// The mirrored sessions' MCP door (mirror_mcp.go): a host's token, its own sessions; 404 without the mirror plugin.
 	s.registerMirrorMCPRoutes(mux)
 	// muster-native Web Push (push_routes.go): the subscribe flow and the
@@ -1093,6 +1269,20 @@ func (s *Server) registerAll(mux Mux) {
 	// Shareable pages (pages.go): the share links a viewer opens, and the
 	// owner's Pages screen.
 	s.registerPageRoutes(mux)
+	// An owner-asks key's asks and pages (token_asks.go).
+	s.registerTokenAskRoutes(mux)
+	// An officer-relay key's reads and queue (token_relay.go).
+	s.registerTokenRelayRoutes(mux)
+	// An officer-items-read key's one read (token_officer_items.go).
+	s.registerTokenOfficerItemsRoutes(mux)
+	// A mirrored session's share links (session_share.go): the owner's Share
+	// page, and the page a link's holder opens.
+	s.registerSessionShareRoutes(mux)
+	s.registerManagedRoutes(mux)
+	// Full-access links and guest accounts (session_guest.go).
+	s.registerSessionGuestRoutes(mux)
+	// A shared session's previews (session_preview.go).
+	s.registerSessionPreviewRoutes(mux)
 	// `muster doctor`'s server half (doctor.go): the armed hook token's read.
 	s.registerDoctorRoutes(mux)
 	// The feature registry (features.go): the Features page.
@@ -1203,15 +1393,47 @@ func (s *Server) shellFeatures(ctx context.Context) ui.Features {
 	// ONE predicate for "an admin" (authz.IsAdmin): the Admin link adds the
 	// admin pages' store to it; setup details (Features.Setup) take it alone.
 	setup := authz.IsAdmin(ctx)
+	officers := s.navOfficersVisible(ctx)
 	// Connectors and Push also read the feature registry: it can
 	// only take a control away (featureOff), never draw one over nothing.
-	return ui.Features{Connectors: s.ext.Connectors != nil && !s.featureOff(features.Connectors),
+	f := ui.Features{Connectors: s.ext.Connectors != nil && !s.featureOff(features.Connectors),
 		Admin: setup && s.adminPagesServed(), Setup: setup, Push: s.pushServed() && !s.featureOff(features.Push),
 		Attention: s.ext.Attention != nil, Pages: s.pagesOn(), Officers: s.officersOn(),
-		SnapUser: p.UserID, SnapBuild: s.version(), Brand: s.uiBrand(ctx), FleetDigest: s.ext.FleetDigest, FleetPropose: s.fleetProposeOn(),
+		// The sidebar's Officers section (internal/ui nav_officers.go): drawn
+		// only when the viewer can see an officer — in memory, no read.
+		OfficerRows: officers > 0, OfficerCount: officers,
+		SnapUser: p.UserID, SnapBuild: s.version(), Brand: s.uiBrand(ctx), FleetDigest: s.ext.FleetDigest,
+		// The Work report link (fleet_report_read.go): its history is focus's.
+		FleetReport: s.ext.Focus != nil,
 		// The app tabs (plugin_app.go): read only while plugins are on and
 		// MUSTER_PLUGIN_ORIGINS is set.
-		Apps: s.appTabs(ctx)}
+		Apps: s.appTabs(ctx),
+		// The settings registry's facts (internal/ui settings.go): which
+		// settings pages exist here, all from memory. A session-share guest
+		// has no account page, so no settings at all.
+		Settings: s.settingsAccess(p)}
+	// The version at More's foot, and a newer release (updates.go).
+	s.updateFeatures(ctx, &f)
+	return f
+}
+
+// settingsAccess is the settings registry's facts for principal p (internal/ui
+// settings.go): which settings pages exist here, all from memory. A
+// session-share guest has no account page, so no settings at all.
+func (s *Server) settingsAccess(p authz.Principal) ui.SettingsAccess {
+	return ui.SettingsAccess{Guest: p.Guest, GoTrue: s.auth.goTrueMode() && s.gt != nil, Teams: s.accountTeams() != nil,
+		HostJoin: s.hostJoinServed(), Apps: s.adminAppsServed(), Appearance: s.appearanceServed(),
+		Routing: s.ext.NotifyPrefs != nil && routesOn(s.ext)}
+}
+
+// settingsFeatures is the part of shellFeatures the settings tiles read —
+// the role and the registry's facts — without the nav's reads (the app tabs).
+// The SAME predicates as shellFeatures (authz.IsAdmin, adminPagesServed,
+// settingsAccess), so a tile and a search result cannot disagree.
+func (s *Server) settingsFeatures(ctx context.Context) ui.Features {
+	p, _ := authz.From(ctx)
+	setup := authz.IsAdmin(ctx)
+	return ui.Features{Setup: setup, Admin: setup && s.adminPagesServed(), Settings: s.settingsAccess(p)}
 }
 
 // handleIndex serves the document shell. The active tab is derived from the
@@ -1311,10 +1533,7 @@ func (s *Server) tasksShellData(ctx context.Context) ui.ShellData {
 	if s.ext.Notes == nil {
 		return ui.ShellData{}
 	}
-	mark := ""
-	if s.bus != nil {
-		mark = s.bus.Mark(streamOwners(ctx)...)
-	}
+	mark := s.streamMark(ctx)
 	within := s.boardWithinOverride
 	if within <= 0 {
 		within = shellBoardWithin
@@ -1425,6 +1644,18 @@ func MetricsHandler() http.Handler {
 
 // --- PWA assets: see pwa.go (the manifest, sw.js, /share, the badge count) ---
 
+// streamMark is the event mark of ctx's /events stream as it stands now
+// (sse.Broadcaster.Mark over streamOwners), "" when the server has no bus. A
+// document reads it BEFORE it reads what it draws; the stream's hello carries
+// the mark read after it subscribed, and equal marks mean nothing in between
+// was missed (ui.StreamHelloEvent).
+func (s *Server) streamMark(ctx context.Context) string {
+	if s.bus == nil {
+		return ""
+	}
+	return s.bus.Mark(streamOwners(ctx)...)
+}
+
 // handleEvents is muster's own SSE stream.
 //
 // 🔴 muster SERVES ITS OWN /events RATHER THAN PROXYING THE ROUTER'S, AND THE
@@ -1474,7 +1705,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	// same mark skips its first-open resync (ui/tasks_list_ssr.go); see
 	// sse.Broadcaster.Mark for why the order of the two reads is the guarantee.
 	hello, _ := json.Marshal(map[string]string{"mark": s.bus.Mark(owners...)})
-	fmt.Fprintf(w, "event: muster.hello\ndata: %s\n\n", hello)
+	fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ui.StreamHelloEvent, hello)
 	flusher.Flush()
 
 	ctx, cancel := s.streamContext(r.Context())
@@ -1528,7 +1759,8 @@ func (s *Server) RunTaskRetention(ctx context.Context, interval time.Duration) {
 }
 
 // taskRetentionPass runs one retention sweep over muster's domains — connector
-// audit entries, agent chat messages — and then reaps idle tasks.
+// audit entries, agent chat messages, the push log — and then reaps idle
+// tasks.
 //
 // 🔴 THE SINGLE-SNAPSHOT PROPERTY IS PRESERVED WITHIN THIS PASS. It takes one
 // timestamp and keys every domain's cutoff on it. No cutoff here was ever
@@ -1554,6 +1786,7 @@ func (s *Server) taskRetentionPass(ctx context.Context) {
 			s.logger.Printf("retention: deleted %d chat message(s) older than %s", n, chatRetention)
 		}
 	}
+	s.prunePushLog(ctx, now)
 	s.reapIdleTasks(ctx, now)
 }
 
@@ -1726,6 +1959,13 @@ func (s *Server) publish(ev sse.Event) {
 	if s.bus != nil {
 		s.bus.Broadcast(ev)
 	}
+	// 🔴 AND THE ONE PLACE A PHONE'S SUMMARY LEARNS IT IS OLD (phone_signal.go):
+	// what redraws an open page's Asks list, agents or unread mark is what can
+	// change the summary, so a new writer that tells the pages tells the phones.
+	switch ev.Name {
+	case EventAttentionChanged, EventAgentChanged, EventChatReply:
+		s.phoneChanged(ev.OwnerID)
+	}
 	s.mirrorToRouter(ev.OwnerID, ev.Name, ev.Data)
 }
 
@@ -1851,24 +2091,31 @@ func (s *Server) goNotify(owner int64, event string, n RouterNotification, onDel
 			// Each recipient decides on its own copy (a declared
 			// RouterNotification, so the push-title ledgers see it).
 			var m RouterNotification = n
-			if m.CodenameTitle != "" && s.notifyCodenameFirstOn(s.attentionPrincipal(ctx, to), to) {
-				m.Title, m.TitleKeep = m.CodenameTitle, m.CodenameKeep
-			}
 			// The team's prefix goes on whichever title that member's switch
 			// picked (the same as prefixing both), and before the title rule.
-			// A withdrawal has no title, and gets none.
-			if m.Title != "" {
-				m.Title = prefix + m.Title
-			}
-			m.Title = textplain.TitleKeeping(m.Title, m.TitleKeep)
+			// A withdrawal has no title, and gets none. pushTitleFor is the
+			// one rule (ask_headline.go): an ask's sender line on the Asks
+			// card and its page is this same title.
+			m.Title = pushTitleFor(m, m.CodenameTitle != "" && s.notifyCodenameFirstOn(s.attentionPrincipal(ctx, to), to), prefix)
 			// drop is this recipient's reason for getting nothing from
 			// muster's own push ("" when it was delivered, or not ours to
 			// send); it is logged only if the router does not take it either.
 			drop := ""
 			if s.pushServed() {
-				if drop = s.pushAllowed(ctx, to, event); drop == "" {
-					rep := s.sendPush(ctx, to, push.Payload{Type: m.Type, ID: m.ID, Title: m.Title, Body: m.Body, Tag: m.Tag, Data: m.Data,
-						Ask: m.Ask, Update: m.Update, AskActions: m.AskActions, Actions: m.Actions, Silent: m.Silent})
+				if m.unmuted && event == push.EventResolved {
+					drop = ""
+				} else {
+					drop = s.pushAllowed(ctx, to, event)
+				}
+				if drop == "" {
+					p := push.Payload{Type: m.Type, ID: m.ID, Title: m.Title, Body: m.Body, Tag: m.Tag, Data: m.Data,
+						Ask: m.Ask, Update: m.Update, AskActions: m.AskActions, AskOptionsOnly: m.AskOptionsOnly, Actions: m.Actions, Draft: m.Draft, Silent: m.Silent}
+					if p.Type != push.TypeResolved {
+						// Its kind's badge and buttons (push_kinds.go); a
+						// withdrawal shows nothing, and carries neither.
+						p.Kind, p.Badge, p.WebActions = webPresentation(event, m, to)
+					}
+					rep := s.sendPush(ctx, to, event, p)
 					n.outcome.addDelivered(rep.Devices, rep.Delivered)
 					switch {
 					case event == push.EventResolved:
@@ -1976,6 +2223,9 @@ func (s *Server) BroadcastAgentsChangedFor(owner int64) {
 	// The same nudge is how the attention queue learns a mirrored session
 	// started (or stopped) waiting on the person.
 	s.attentionMirrorChanged(owner)
+	// And how a session share link learns its window closed, or its host came
+	// back under a new tmux server, whether anyone has it open or not.
+	s.sessionSharesHostsChanged(owner)
 }
 
 // agentChangedFor is BroadcastAgentChanged for an owner already known.
@@ -1989,7 +2239,15 @@ func (s *Server) agentChangedFor(owner int64, agentName string) {
 
 // WaitForPushes blocks until every in-flight notification fan-out has finished.
 // Call during graceful shutdown.
-func (s *Server) WaitForPushes() { s.pushInFlight.Wait() }
+//
+// It first sends the task pushes still in an open debounce window
+// (flushTaskPushWindows): each window holds a count on pushInFlight from the
+// moment it opens (ownerBuffer), so without the flush a wait would sit out the
+// rest of the window, and a shutdown bounded below it would drop the push.
+func (s *Server) WaitForPushes() {
+	s.flushTaskPushWindows()
+	s.pushInFlight.Wait()
+}
 
 // --- small helpers ----------------------------------------------------------
 
@@ -1999,14 +2257,6 @@ func (s *Server) writeJSON(w http.ResponseWriter, status int, v any) {
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		s.logger.Printf("error writing JSON response: %v", err)
 	}
-}
-
-func jsonQuote(s string) string {
-	b, err := json.Marshal(s)
-	if err != nil {
-		return `""`
-	}
-	return string(b)
 }
 
 func firstLine(s string) string {
@@ -2023,10 +2273,4 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return string(r[:n]) + "…"
-}
-
-// hasPrefix reports whether s begins with prefix, ignoring any parameters after
-// a ';' (e.g. "application/json; charset=utf-8").
-func hasPrefix(s, prefix string) bool {
-	return len(s) >= len(prefix) && s[:len(prefix)] == prefix
 }

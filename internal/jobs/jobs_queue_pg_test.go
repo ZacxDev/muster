@@ -33,11 +33,13 @@ func TestHeadsIsEachFreeAgentsOldestQueuedJob(t *testing.T) {
 		}
 		return j
 	}
-	start := func(uid int64, j Job) {
+	start := func(uid int64, j Job) time.Time {
 		t.Helper()
-		if ok, err := s.Start(as(uid), j.ID, "alpha", 0); !ok || err != nil {
+		held, ok, err := s.Start(as(uid), j.ID, "alpha", 0)
+		if !ok || err != nil {
 			t.Fatalf("start %d: %v %v", j.ID, ok, err)
 		}
+		return held
 	}
 	// idle: two queued (the newer one is made last of all, below), the older first in line.
 	idleOld := mk(1, idle.ID, idle.Name, 60)
@@ -50,7 +52,7 @@ func TestHeadsIsEachFreeAgentsOldestQueuedJob(t *testing.T) {
 	// gone: queued, then its agent deleted.
 	goneJob := mk(1, gone.ID, gone.Name, 60)
 	mk(1, idle.ID, idle.Name, 60)
-	start(2, busyRun)
+	busyHeld := start(2, busyRun)
 	start(1, movedJob)
 	if ok, err := s.Requeue(as(1), movedJob.ID, Failover{From: "alpha", To: "beta", Reason: "rate_limited"}); !ok || err != nil {
 		t.Fatalf("requeue: %v %v", ok, err)
@@ -97,7 +99,7 @@ func TestHeadsIsEachFreeAgentsOldestQueuedJob(t *testing.T) {
 	}
 	// Once the running job ends, the busy agent's next job is its head, as
 	// owner 2.
-	if ok, err := s.Finish(as(2), busyRun.ID, Outcome{Status: StatusSucceeded, Result: "r"}); !ok || err != nil {
+	if ok, err := s.Finish(as(2), busyRun.ID, busyHeld, Outcome{Status: StatusSucceeded, Result: "r"}); !ok || err != nil {
 		t.Fatalf("finish: %v %v", ok, err)
 	}
 	if got, want := heads(busy.ID, now), fmt.Sprintf("[%d agent %d owner 2]", busyNext.ID, busy.ID); got != want {
@@ -119,7 +121,7 @@ func TestFinishQueuedLeavesAStartedJobAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := s.Start(as(1), r.ID, "alpha", 0); !ok || err != nil {
+	if _, ok, err := s.Start(as(1), r.ID, "alpha", 0); !ok || err != nil {
 		t.Fatalf("start: %v %v", ok, err)
 	}
 	fail := Failed(ReasonInterrupted, ShutdownQueuedError)
@@ -149,7 +151,7 @@ func TestFinishQueuedLeavesARequeuedJobAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := s.Start(as(1), j.ID, "alpha", 0); !ok || err != nil {
+	if _, ok, err := s.Start(as(1), j.ID, "alpha", 0); !ok || err != nil {
 		t.Fatalf("start: %v %v", ok, err)
 	}
 	if ok, err := s.Requeue(as(1), j.ID, Failover{From: "alpha", To: "beta", Reason: "rate_limited"}); !ok || err != nil {

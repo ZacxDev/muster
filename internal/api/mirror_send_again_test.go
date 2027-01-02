@@ -141,12 +141,3 @@ func TestAnUnconfirmedSendIsHeldByItsTextUnderAnyNonce(t *testing.T) {
 		t.Fatalf("pasted %d, want 5 (first try, other text, other window, Send again, the last)", pasted())
 	}
 }
-
-// joinUnconfirmed is err marked ErrPasteUnconfirmed, as the hub returns a
-// host's unconfirmed answer.
-func joinUnconfirmed(err error) error { return unconfirmedErr{err} }
-
-type unconfirmedErr struct{ err error }
-
-func (u unconfirmedErr) Error() string   { return u.err.Error() }
-func (u unconfirmedErr) Unwrap() []error { return []error{u.err, mirror.ErrPasteUnconfirmed} }

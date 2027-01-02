@@ -58,7 +58,8 @@ type jobsFile struct {
 }
 
 // LoadJobs reads the jobs file at path — {"jobs": [{"name", "command",
-// "cron", "title"?, "output"?, "timeoutSeconds"?, "dir"?}]} — and
+// "cron", "title"?, "output"?, "timeoutSeconds"?, "expectFailure"?, "dir"?}]}
+// — and
 // validates it WHOLE: every entry as muster checks a declaration
 // (mirror.CheckHostJob), its cron by the grammar officer schedules use
 // (internal/cronspec), its program an ABSOLUTE path (the service's PATH is
@@ -75,7 +76,7 @@ func LoadJobs(path string) ([]JobSpec, error) {
 	dec.DisallowUnknownFields()
 	var f jobsFile
 	if err := dec.Decode(&f); err != nil {
-		return nil, fmt.Errorf("the jobs file %s is not {\"jobs\": [{name, command, cron, title?, output?, timeoutSeconds?, dir?}]}: %w", path, err)
+		return nil, fmt.Errorf("the jobs file %s is not {\"jobs\": [{name, command, cron, title?, output?, timeoutSeconds?, expectFailure?, dir?}]}: %w", path, err)
 	}
 	if dec.More() {
 		return nil, fmt.Errorf("the jobs file %s is followed by more JSON", path)
@@ -257,11 +258,13 @@ func (h *hostSide) jobRun(data []byte) {
 		return
 	}
 	go func() {
-		defer func() {
-			c.jobs.mu.Lock()
-			delete(c.jobs.running, spec.Name)
-			c.jobs.mu.Unlock()
-		}()
+		// 🔴 THE RUNNING MARK IS CLEARED BEFORE THE RESULT IS SENT, never in
+		// a defer after it: muster may trigger the job again the moment the
+		// result arrives, and a mark still set then refuses that run as "its
+		// previous run is still going". Clearing it first opens no second
+		// run: the command has exited by then, so no two of its processes
+		// ever overlap. (A panic here ends the process, mark and all.)
+		//
 		// A run is the host's, not the connection's: it outlives a reconnect.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(h.ctx), spec.Timeout())
 		defer cancel()
@@ -282,6 +285,9 @@ func (h *hostSide) jobRun(data []byte) {
 			r.Stdout, r.Error = nil, fmt.Sprintf("its stdout was larger than %d KiB", mirror.MaxJobStdout>>10)
 		}
 		c.log.Printf("muster-mirror: job %s (run %d) ended: exit %d, timed out %t, %d bytes of stdout, in %s", spec.Name, req.Run, r.ExitCode, r.TimedOut, len(o.Stdout), end.Sub(start).Round(time.Millisecond))
+		c.jobs.mu.Lock()
+		delete(c.jobs.running, spec.Name)
+		c.jobs.mu.Unlock()
 		c.sendJobResult(r)
 	}()
 }
@@ -294,6 +300,9 @@ func (h *hostSide) jobRun(data []byte) {
 // that saw no connection is in the list before that flush reads it, and is
 // never stranded until the next reconnect.
 func (c *Client) sendJobResult(r mirror.JobResult) {
+	if c.cfg.jobResultSending != nil {
+		c.cfg.jobResultSending(c, r)
+	}
 	c.jobs.mu.Lock()
 	c.curMu.Lock()
 	h := c.cur

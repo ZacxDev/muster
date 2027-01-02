@@ -167,3 +167,6 @@ token st-warning-bg
 token st-warning-fg
 token text
 token text2
+# 1.3
+js pdf
+js origin

@@ -26,6 +26,7 @@ const (
 	chatTaskEvent     = "a task event (a routed task, a merged or closed PR)"
 	chatAgentSent     = "an agent's or muster's own turn (a kickoff, a job, an officer, a route's note)"
 	chatE2ESeed       = "e2e fixture rows (the e2e seeders; never built into the server)"
+	chatDemoSeed      = "a public demo's invented transcript (muster server demo-seed): written by the seeder, typed by nobody"
 	chatTerminalTyped = "a turn typed into an opencode chat's Terminal (its TUI), read back from ccd: it never passed muster's signed-in chat doors, so it carries no typer"
 	// chatTyperView is NOT a writer: the one place a stored row's typer is
 	// copied onto the transcript's line (ui.ChatLine.TypedBy), from which a
@@ -63,7 +64,15 @@ func TestEveryChatWriterIsClassified(t *testing.T) {
 		// The one owner-typed writer, and its replies.
 		`internal/api/agents.go (*Server).runEnteredTurn → AddChatMessage(role "user", TypedBy typedBy)`: chatOwnerTyped,
 		`internal/api/agents.go (*Server).runEnteredTurn → literal TypedBy: typedBy`:                     chatOwnerTyped,
-		`internal/api/agents.go (*Server).persistTurn → AddChatMessage(role "assistant", TypedBy -)`:     chatReply,
+		// The same line, kept for an agent that sleeps (agent_wake.go): its turn,
+		// once the agent is up, stores no second row. typedBy is the chat doors'
+		// ownerTypedBy, notTyped from a forward and the machine route.
+		`internal/api/agent_wake.go (*Server).holdForWake → AddChatMessage(role "user", TypedBy typedBy)`: chatOwnerTyped,
+		`internal/api/agent_wake.go (*Server).holdForWake → literal TypedBy: typedBy`:                     chatOwnerTyped,
+		// A turn's parts (its replies and tool rows): persistTurn's, an officer
+		// chat lane's (officer_chat.go Turn) and a plugin message's delivery's
+		// (plugins Deliver), through one writer, in one transaction.
+		`internal/agents/turn_store.go StoreTurnParts → AddChatMessage(role "assistant", TypedBy -)`: chatReply,
 		// A turn typed in an opencode chat's Terminal, and its answer (terminal_turns.go).
 		`internal/api/terminal_turns.go (*Server).storeTerminalTurn → AddChatMessage(role "user", TypedBy -)`:      chatTerminalTyped,
 		`internal/api/terminal_turns.go (*Server).storeTerminalTurn → AddChatMessage(role "assistant", TypedBy -)`: chatReply,
@@ -72,10 +81,19 @@ func TestEveryChatWriterIsClassified(t *testing.T) {
 		`internal/api/machine_agents.go (*Server).handleAPIAgentSendMessage → AddChatMessage(role "assistant", TypedBy -)`: chatReply,
 		// An owner's answer relayed to the agent that asked.
 		`internal/api/attention_delivery.go (*Server).runDeliveredTurn → AddChatMessage(role "user", TypedBy -)`: chatRelayed,
+		// muster's own note in the chief's chat that it sent the route a card
+		// proposed (ask_answer_authority.go makeProposedRoute): the route's
+		// owner row, written by muster, typed by nobody — never quoted as the
+		// owner's words (the paste quotes the card's answer instead).
+		`internal/api/ask_answer_authority.go (*Server).makeProposedRoute → AddChatMessage(role "user", TypedBy -)`: chatAgentSent,
+		// muster's own note in the chief's chat that it sent a call invite
+		// (call_invite.go routeCallInvite): the call-invite route's owner row,
+		// written by muster, typed by nobody.
+		`internal/api/call_invite.go (*Server).routeCallInvite → AddChatMessage(role "user", TypedBy -)`: chatAgentSent,
 		// Plugin messages: delivered as a turn, or handed to the chief without one.
-		`internal/plugins/deliver.go (*Deliverer).Deliver → AddChatMessage(role "user", TypedBy -)`:      chatPluginMessage,
-		`internal/plugins/deliver.go (*Deliverer).Deliver → AddChatMessage(role "assistant", TypedBy -)`: chatReply,
-		`internal/plugins/deliver.go (*Deliverer).Handed → AddChatMessage(role "user", TypedBy -)`:       chatPluginMessage,
+		`internal/plugins/deliver.go (*Deliverer).Deliver → AddChatMessage(role "user", TypedBy -)`: chatPluginMessage,
+		`internal/plugins/deliver.go (*Deliverer).Handed → AddChatMessage(role "user", TypedBy -)`:  chatPluginMessage,
+		`internal/plugins/deliver.go (*Deliverer).Note → AddChatMessage(role "user", TypedBy -)`:    chatAgentSent,
 		// Task events.
 		`internal/api/task_routing.go (*Server).forwardToTaskAgent → AddChatMessage(role "user", TypedBy -)`: chatTaskEvent,
 		`internal/api/pr_closed.go (*Server).settleClosedPRMessage → AddChatMessage(role "user", TypedBy -)`: chatTaskEvent,
@@ -98,13 +116,17 @@ func TestEveryChatWriterIsClassified(t *testing.T) {
 		`internal/api/officers.go Reprompt → AddChatMessage(role "user", TypedBy -)`:                               chatAgentSent,
 		`internal/api/officers.go Reprompt → AddChatMessage(role "assistant", TypedBy -)`:                          chatReply,
 		`internal/api/officer_chat.go Turn → AddChatMessage(role "user", TypedBy -)`:                               chatAgentSent,
-		`internal/api/officer_chat.go Turn → AddChatMessage(role "assistant", TypedBy -)`:                          chatReply,
 		`internal/agentkickoff/agentkickoff.go (*Deliverer).deliver → AddChatMessage(role "user", TypedBy -)`:      chatAgentSent,
 		`internal/agentkickoff/agentkickoff.go (*Deliverer).deliver → AddChatMessage(role "assistant", TypedBy -)`: chatReply,
 		// The e2e seeders: fixture rows from JSON, never built into the server.
 		`e2e/mkchat/main.go appendMessages → AddChatMessage(role not a literal: m, TypedBy -)`: chatE2ESeed,
 		`e2e/mkchat/main.go createThreads → AddChatMessage(role not a literal: m, TypedBy -)`:  chatE2ESeed,
 		`e2e/seed/main.go run → AddChatMessage(role not a literal: m, TypedBy -)`:              chatE2ESeed,
+		// The chief-chat-asks spec's chief chat (its line, its calls).
+		`e2e/chiefaskfix/main.go seed → AddChatMessage(role not a literal: m, TypedBy -)`: chatE2ESeed,
+		// The public demo's seed (internal/demoseed): a seeded agent's
+		// invented transcript, its rows from the seeder's own content.
+		`internal/demoseed/demoseed.go (*Seeder).seedUser → AddChatMessage(role not a literal: m, TypedBy -)`: chatDemoSeed,
 		// The transcript's view of a row's typer: a copy, never a write.
 		chatTyperViewSite: chatTyperView,
 		// The SQL: the insert (NULL unless a user row has a typer) and the reads —
@@ -115,6 +137,10 @@ func TestEveryChatWriterIsClassified(t *testing.T) {
 		`internal/agents/pgstore.go (*PGStore).AddChatMessage → sql typed_by`:         chatOwnerTyped,
 		`internal/agents/pgstore.go (*PGStore).OwnerTypedChatMessages → sql typed_by`: chatOwnerTyped,
 		`internal/agents/pgstore.go chatMessageCols → sql typed_by`:                   chatOwnerTyped,
+		// The chief's primary rollover's "the owner is talking" read
+		// (TypedTurnReader.LastTypedAt): when a typed line was last written to
+		// a chat, a time only — no row, no content, never a write.
+		`internal/agents/pgstore.go (*PGStore).LastTypedAt → sql typed_by`: chatOwnerTyped,
 	}
 	got := chatWriterSites(t)
 	var wantSites []string
@@ -143,14 +169,14 @@ func TestEveryChatWriterIsClassified(t *testing.T) {
 		}
 	}
 	// Positive control on the scanner: it reached several packages and found
-	// the one setter.
+	// the two setters (a line sent, and one kept for a sleeping agent).
 	setters := 0
 	for _, g := range got {
 		if strings.Contains(g, "TypedBy typedBy") {
 			setters++
 		}
 	}
-	if len(got) < 15 || setters != 1 {
+	if len(got) < 15 || setters != 2 {
 		t.Fatalf("scanner found %d sites and %d setters; it is not reading the module", len(got), setters)
 	}
 }

@@ -142,6 +142,19 @@ const (
 	pendingHandOffUnknown = "your browser's send of it did not say it went."
 )
 
+// pendingFailedWordsJS is the one place a refused message's words are made,
+// for its bubble and for the line beside its buttons: "Not sent", then the
+// reason. Most reasons the server sends already begin with "Not sent" (the
+// mirror's refusals, the composer's notices), because the status line
+// (#mv-note), the asks feed and the phone app show them on their own; such a
+// reason is shown as it is, so it never reads "Not sent: Not sent: …". A
+// reason without it (this page's own, a bare server error) gets it in front.
+var pendingFailedWordsJS = `function (reason) {
+    if (!reason) return ` + strconv.Quote(PendingFailedText) + `;
+    if (reason.indexOf(` + strconv.Quote(PendingFailedText) + `) === 0) return reason;
+    return ` + strconv.Quote(PendingFailedText+": ") + ` + reason;
+  }`
+
 // Pending sends' times and bounds.
 const (
 	// pendingSentSettleMS: a send the host confirmed that no row has matched
@@ -165,6 +178,7 @@ const (
 
 var mirrorComposerJS = `
 (function () {
+` + pageLeaveJS + `
   var form = document.getElementById('mv-form');
   if (!form) return;
   var input = document.getElementById('mv-input');
@@ -179,8 +193,15 @@ var mirrorComposerJS = `
   // a message held behind a refusal or a sign-in, or posted by the browser,
   // can go out after the view moved on to another session.
   var shownEl = form.querySelector('input[name="` + AgentSessionField + `"]');
-  // The conversation (the Rendered view's).
-  var log = document.getElementById('mv-log');
+  // The conversation its pending bubbles are drawn in: the Rendered view's
+  // (#mv-log), or the one the form names (data-compose-log: an officer's
+  // chat, ComposerView.Log). 🔴 READ AGAIN AT EACH USE (relog): a log its
+  // page swaps whole (the officer's, by htmx) is a new element after each
+  // swap, and the page then calls musterPendingSends.redrawn.
+  var logID = form.getAttribute('data-compose-log') || 'mv-log';
+  var log = null;
+  function relog() { log = document.getElementById(logID); return log; }
+  relog();
   function say(msg) { note.textContent = msg || ''; note.hidden = !msg; note.removeAttribute('data-ok'); }
   function sayOK(msg) { say(msg); note.setAttribute('data-ok', ''); }
   // noteBy: the message the status line is about, when it is about one. The
@@ -236,7 +257,8 @@ var mirrorComposerJS = `
   // message NOW, which is the one thing the person asked not to happen.
   var clicked = null;
   if (queueBtn) queueBtn.addEventListener('click', function () { clicked = queueBtn; });
-  send.addEventListener('click', function () { clicked = null; });
+  // No Send on a composer that cannot send (composerCannotSend).
+  if (send) send.addEventListener('click', function () { clicked = null; });
 
   // ---- The box and its draft. ----
   // (Read when used: the draft script may run after this one.)
@@ -332,12 +354,20 @@ var mirrorComposerJS = `
     held: ` + strconv.Quote(PendingWaitingText) + `,
     unknown: ` + strconv.Quote(PendingUnknownText) + `
   };
-  function tail() { var t = document.getElementById('` + mirrorAsksID + `'); return t && log && t.parentNode === log ? t : null; }
+  var failedWords = ` + pendingFailedWordsJS + `;
+  // tail: what a pending bubble is drawn before — the Rendered view's asks,
+  // or the standard log's "working…" row (#chat-working, an officer's chat);
+  // none: the log's end.
+  function tail() {
+    var t = document.getElementById('` + mirrorAsksID + `');
+    if (!(t && log && t.parentNode === log)) t = document.getElementById('chat-working');
+    return t && log && t.parentNode === log ? t : null;
+  }
   // bubbled: p is drawn in the conversation (a Send on the Rendered view).
   // 🔴 A LINE TO THE CHIEF (view_chief.go) IS NEVER DRAWN IN THE SESSION'S
   // CONVERSATION: it is not the session's, and no row of it will ever come;
   // the chief strip shows it. It is settled like a Terminal view's send.
-  function bubbled(p) { return !p.queued && !p.chief && !!log; }
+  function bubbled(p) { relog(); return !p.queued && !p.chief && !!log; }
   function draw(p) {
     if (!bubbled(p)) { paint(p); return; }
     var el = document.createElement('div');
@@ -364,12 +394,20 @@ var mirrorComposerJS = `
     st.setAttribute('role', 'status');
     st.className = 'mt-1 text-right text-[11px] text-muted';
     el.appendChild(st);
-    var empty = log.querySelector('[data-mirror-empty]');
-    if (empty) empty.remove();
+    // The empty conversation's line goes with the first message: the
+    // Rendered view's, or the standard log's (an officer's chat: its words and
+    // its starter prompts).
+    log.querySelectorAll('[data-mirror-empty], :scope > [data-chat-empty], :scope > [data-officer-starters]').forEach(function (e) { e.remove(); });
     log.insertBefore(el, tail());
     // Its own message: brought into view, whatever was being read.
     log.scrollTop = log.scrollHeight;
     el.setAttribute('data-pending-id', p.id);
+    // 🔴 DRAWN HERE, NOT BY THE SERVER (the agent chat's own mark): while it is
+    // in the standard log (an officer's #chat-log) a re-read of the log asks
+    // for the whole log — never the 204 "unchanged" (chatClientJS's
+    // configRequest) — so the swap that settles it (redrawn) happens, and it
+    // counts as something new for the "New messages" button.
+    el.setAttribute('data-chat-local', '');
     p.el = el;
     paint(p);
   }
@@ -393,7 +431,7 @@ var mirrorComposerJS = `
     el.className = bad ? '` + pendingFailedClass + `' : '` + pendingBubbleClass + `';
     // The reason is the server's own words ("Pasted, not submitted: … Check
     // the terminal."), said once, here.
-    st.textContent = p.state === 'failed' ? ` + strconv.Quote(PendingFailedText) + ` + (p.reason ? ': ' + p.reason : '')
+    st.textContent = p.state === 'failed' ? failedWords(p.reason)
       : p.state === 'unknown' && p.reason ? ` + strconv.Quote(PendingUnknownPrefix) + ` + p.reason : (LABEL[p.state] || '');
     if (st.classList) st.classList.toggle('text-st-error-fg', bad);
     var acts = el.querySelector('[data-pending-actions]');
@@ -447,6 +485,7 @@ var mirrorComposerJS = `
     var row = p.aside;
     p.aside = null;
     if (used && row) used.delete(row);
+    relog();
     if (p.el && log && !p.el.parentNode) { log.insertBefore(p.el, tail()); log.scrollTop = log.scrollHeight; }
   }
 
@@ -472,7 +511,7 @@ var mirrorComposerJS = `
   }
   function refusalText(p) {
     return p.state === 'unknown' ? ` + strconv.Quote(PendingUnknownPrefix) + ` + (p.reason || '')
-      : ` + strconv.Quote(PendingFailedText) + ` + (p.reason ? ': ' + p.reason : '');
+      : failedWords(p.reason);
   }
   // noteHeld: the status line is a refused message's reason. A new press or
   // typing does not wipe it (a later message's own status replaces it, and
@@ -563,6 +602,7 @@ var mirrorComposerJS = `
   // settled by one of them.
   function seenRows() {
     var s = typeof WeakSet === 'function' ? new WeakSet() : null;
+    relog();
     if (!s || !log) return null;
     var rs = log.querySelectorAll('[data-bubble="user"]');
     for (var i = 0; i < rs.length; i++) s.add(rs[i]);
@@ -584,7 +624,7 @@ var mirrorComposerJS = `
   // conversation's end. mirrorViewScript calls it after each batch it draws —
   // in the SAME task, so the row and its bubble are never on screen together.
   function reconcile() {
-    if (!log) return;
+    if (!relog()) return;
     // 🔴 ONLY "SENT" IS SETTLED: the server already confirmed these, and their
     // drafts were let go at the OK. A message still waiting its turn, asking
     // for a step-up, refused or NOT CONFIRMED is never settled by a row (see
@@ -635,9 +675,13 @@ var mirrorComposerJS = `
         if (n > had + taken) { ccTaken[a] = taken + 1; settle(p); }
       });
     }
-    // What is still pending stays the newest thing in the conversation.
+    // What is still pending stays the newest thing in the conversation —
+    // drawn again in a log that was swapped whole while it was out
+    // (redrawn), never one standing aside for its row. 🔴 isConnected, NOT
+    // a null parent: a swap of the log's container takes the bubble off the
+    // page still inside the OLD log element, so its parentNode is not null.
     var t = tail();
-    live.forEach(function (p) { if (p.el && p.el.parentNode === log) log.insertBefore(p.el, t); });
+    live.forEach(function (p) { if (p.el && !p.aside && !p.done && (p.el.parentNode === log || !p.el.isConnected)) log.insertBefore(p.el, t); });
   }
   window.musterPendingSends = {
     reconcile: reconcile,
@@ -648,6 +692,15 @@ var mirrorComposerJS = `
       // One standing aside is not on the page, and a reset does not put it
       // back (its row is redrawn as a new one).
       return live.filter(function (p) { return p.el && !p.aside; }).map(function (p) { return p.el; });
+    },
+    // redrawn: the page swapped its log whole (an officer's chat, by htmx:
+    // officerLogRedrawnScript), in this task. Every row is new, so none is
+    // "seen" (as kept); the pending bubbles the swap took off are drawn
+    // again at its end, and each one the new rows show is settled — in the
+    // swap's own task, so a row and its bubble are never on screen together.
+    redrawn: function () {
+      live.forEach(function (p) { p.before = null; });
+      reconcile();
     }
   };
 
@@ -659,8 +712,8 @@ var mirrorComposerJS = `
   // itself: a request that failed meanwhile waits (whenHere) and is then a
   // failure, with its text kept and Retry, if the page is still here.
   var gone = false, unloadUntil = 0, onShow = [];
-  window.addEventListener('pagehide', function () { gone = true; });
-  window.addEventListener('beforeunload', function () { unloadUntil = Date.now() + ` + strconv.Itoa(pendingUnloadWaitMS) + `; });
+  pageOn(window, 'pagehide', function () { gone = true; });
+  pageOn(window, 'beforeunload', function () { unloadUntil = Date.now() + ` + strconv.Itoa(pendingUnloadWaitMS) + `; });
   // whenHere runs fn once the page is known to still be here: after the
   // beforeunload's wait, or — for a page that went into the back/forward
   // cache — when it is shown again. A page that left for good runs nothing.
@@ -670,7 +723,7 @@ var mirrorComposerJS = `
     if (w > 0) { setTimeout(function () { whenHere(fn); }, w + 50); return; }
     fn();
   }
-  window.addEventListener('pageshow', function (e) {
+  pageOn(window, 'pageshow', function (e) {
     gone = false;
     unloadUntil = 0;
     if (!e.persisted) return;
@@ -868,7 +921,7 @@ var mirrorComposerJS = `
     // From here on a failure of THIS handler leaves the event alone, and the
     // browser submits the form itself.
     if (input.disabled) { e.preventDefault(); return; }
-    var att = window.musterAttach;
+    var att = form.musterAttach;
     if (att && att.pending()) { e.preventDefault(); say(att.pendingMessage); return; }
     if (!input.value.trim() && !(att && att.count())) { e.preventDefault(); say(form.getAttribute('data-empty')); focusBox(); return; }
     if (typeof fetch !== 'function' || typeof URLSearchParams !== 'function' || typeof Promise !== 'function') return;

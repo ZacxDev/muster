@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/ZacxDev/muster/internal/openaiprice"
 )
 
 // A CHAT SESSION'S RUNTIME AND MODEL (migration 0030).
@@ -24,6 +26,11 @@ import (
 //	                                       model ("openrouter/<id>", always set),
 //	                                       reached through muster's LLM proxy:
 //	                                       no provider key enters the pod.
+//	SessionRuntimeCodex      "codex"       Codex, started by ccd for each turn
+//	                                       (migration 0269), on an OpenAI model
+//	                                       with a price (internal/openaiprice),
+//	                                       reached the same way
+//	                                       (docs/codex-containers.md).
 //
 // ⚠ THE COLUMN STILL ADMITS "gateway": a second runtime, run beside ccd in the
 // chief's pod, was offered here until it was removed with no session ever
@@ -32,10 +39,11 @@ const (
 	SessionRuntimeLegacy     = ""
 	SessionRuntimeClaudeCode = KindClaudeCode
 	SessionRuntimeOpencode   = "opencode"
+	SessionRuntimeCodex      = "codex"
 )
 
 // SessionRuntimes is every explicit runtime, in the order a picker shows them.
-var SessionRuntimes = []string{SessionRuntimeClaudeCode, SessionRuntimeOpencode}
+var SessionRuntimes = []string{SessionRuntimeClaudeCode, SessionRuntimeOpencode, SessionRuntimeCodex}
 
 // SessionRuntimeLabel is what the session list and the picker show.
 func SessionRuntimeLabel(runtime string) string {
@@ -44,8 +52,25 @@ func SessionRuntimeLabel(runtime string) string {
 		return "Claude Code"
 	case SessionRuntimeOpencode:
 		return "OpenRouter"
+	case SessionRuntimeCodex:
+		return "Codex"
 	}
 	return "Default"
+}
+
+// OnClaude reports whether a session on runtime runs in Claude Code, on a Claude
+// account: only its failures say anything about that account.
+func OnClaude(runtime string) bool {
+	return runtime != SessionRuntimeOpencode && runtime != SessionRuntimeCodex
+}
+
+// RunsCodex reports whether an agent of kind on model runs Codex in its container, and no
+// Claude Code: THE rule, for an agent's row. It is a claude-code agent (the same image and
+// supervisor) whose model is one muster has an OpenAI price for. An officer's instance
+// goes by its officer instead (officers.Officer.CodexModel).
+func RunsCodex(kind, model string) bool {
+	_, priced := openaiprice.Lookup(model)
+	return priced && ResolveKind(kind) == KindClaudeCode
 }
 
 // SessionModelLabel is how a session's stored model is shown on the session
@@ -70,14 +95,44 @@ var claudeModelPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,79}(\[1m\])?$
 // the pattern above is accepted from the API as well.
 var ClaudeCodeModels = []string{"opus", "sonnet", "haiku"}
 
+// ClaudePoolDispatchModel is the model the cluster dispatch card's Claude
+// choice pins on the agent it starts (ClaudePoolDispatchLabel): Claude Code
+// on the pool's accounts, its pod's primary session on this model
+// (podagent.EnvModel). A full id, not the "opus" alias, so the choice runs
+// the model it is labelled with.
+const ClaudePoolDispatchModel = "claude-opus-5-5"
+
+// ClaudePoolDispatchLabel is that choice as the owner reads it.
+const ClaudePoolDispatchLabel = "Claude Opus 5.5 (Claude pool)"
+
+// DispatchClaudeModel reports whether m may be pinned on a DISPATCHED
+// claude-code agent: one of ClaudeCodeModels or ClaudePoolDispatchModel, and
+// nothing else. A claude-code dispatch with no model keeps the account's
+// default, as it always did.
+func DispatchClaudeModel(m string) bool {
+	if m == ClaudePoolDispatchModel {
+		return true
+	}
+	for _, c := range ClaudeCodeModels {
+		if m == c {
+			return true
+		}
+	}
+	return false
+}
+
 // ClaudeContextWindow is the context window, in tokens, of a Claude model as
 // muster names one — an alias (opus, sonnet, haiku) or a claude-* id — and 0
 // for any other (a claude-code chief on its CLI's unknown default included)
 // model: 1,000,000 with the CLI's "[1m]" suffix, else 200,000, the window
 // every current Claude model has by default.
 //
-// ⚠ IT IS A TABLE OF MUSTER'S, NOT A READING: Claude Code reports no window.
-// A model released with a different default window needs this changed.
+// ⚠ IT IS A TABLE OF MUSTER'S, NOT A READING, AND IT IS THE FALLBACK: a turn
+// whose ccd reported the window its CLI ran on (the CLI's status line, cmd/ccd
+// statusline.go) is measured against that (internal/api contextWindow). This
+// is what a turn without one — an older ccd, a CLI whose status line never ran
+// — is measured against. A model released with a different default window
+// needs this changed.
 func ClaudeContextWindow(model string) int64 {
 	m := strings.ToLower(strings.TrimSpace(model))
 	if strings.HasPrefix(m, "anthropic/") {
@@ -95,6 +150,14 @@ func ClaudeContextWindow(model string) int64 {
 	}
 	return 200_000
 }
+
+// OpencodeContextWindow is the context window, in tokens, an opencode
+// session's one model is declared with in the config ccd generates for it
+// (cmd/ccd opencode.go): opencode compacts the conversation there, whatever
+// the model's own window. THE ONE HOME of the number: ccd declares it, and the
+// chief chat's context chip measures an opencode session against it
+// (internal/api contextWindow).
+const OpencodeContextWindow int64 = 128_000
 
 // ValidateSessionRuntime checks an explicit (runtime, model) pair a caller asks
 // a new session to carry, and returns the model as it will be stored.
@@ -114,6 +177,11 @@ func ValidateSessionRuntime(runtime, model string) (string, error) {
 		if !openRouterModelPattern.MatchString(model) {
 			return "", fmt.Errorf("%q is not an OpenRouter model as muster stores one (openrouter/<catalogue id>); "+
 				"an opencode session always names its model", model)
+		}
+	case SessionRuntimeCodex:
+		// 🔴 ONLY A MODEL WITH A PRICE: any other could not be kept to a limit.
+		if _, ok := openaiprice.Lookup(model); !ok {
+			return "", fmt.Errorf("%q is not a model Codex can use here: muster does not know what it costs", model)
 		}
 	default:
 		return "", fmt.Errorf("runtime %q is not one a session can be started on (want %s)", runtime, strings.Join(SessionRuntimes, " or "))

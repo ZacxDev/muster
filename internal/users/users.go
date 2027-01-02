@@ -59,6 +59,10 @@ type Account struct {
 	Role  authz.Role
 	Team  bool
 	Teams authz.Memberships
+	// Guest is a GUEST account (users.kind 'guest', migration 0212): a person
+	// who joined through one full-access session link, who reaches nothing
+	// but the sessions shared with them (internal/api guestRoutes).
+	Guest bool
 }
 
 // User is one muster account, as the session tier needs it. No Role: see the
@@ -177,6 +181,8 @@ func (s *PGStore) Account(ctx context.Context, id int64) (Account, error) {
 	case KindPerson:
 	case KindTeam:
 		a.Team = true
+	case KindGuest:
+		a.Guest = true
 	default:
 		return Account{}, fmt.Errorf("users: user %d has unknown kind %q", id, kind)
 	}
@@ -232,6 +238,8 @@ const EnabledPersonOrTeamIDs = EnabledPersonIDs + ` UNION ALL SELECT id FROM pub
 const (
 	KindPerson = "person"
 	KindTeam   = "team"
+	// KindGuest is a guest account (migration 0212; CreateGuest).
+	KindGuest = "guest"
 )
 
 // sys is the store's one authz.System call. See the package doc.
@@ -257,15 +265,21 @@ func (s *PGStore) BySub(ctx context.Context, sub string) (User, error) {
 		// which must read as "no such user", not as a 500.
 		return User{}, ErrNotFound
 	}
-	return scanUser(s.pool.QueryRow(sys(ctx), `SELECT `+userCols+` FROM users WHERE gotrue_sub = $1::uuid AND kind = 'person'`, sub))
+	return scanUser(s.pool.QueryRow(sys(ctx), `SELECT `+userCols+` FROM users WHERE gotrue_sub = $1::uuid AND `+signInKinds, sub))
 }
 
-// ByID returns user id, a PERSON: a team row (migration 0126) is ErrNotFound
-// here, as it is to BySub and IDByEmail, so no sign-in, session or admin
-// action can resolve to one. Teams are read through teams.go.
+// ByID returns user id, a PERSON or a GUEST (signInKinds): a team row
+// (migration 0126) is ErrNotFound here, as it is to BySub and IDByEmail, so no
+// sign-in, session or admin action can resolve to one. Teams are read through
+// teams.go.
 func (s *PGStore) ByID(ctx context.Context, id int64) (User, error) {
-	return scanUser(s.pool.QueryRow(sys(ctx), `SELECT `+userCols+` FROM users WHERE id = $1 AND kind = 'person'`, id))
+	return scanUser(s.pool.QueryRow(sys(ctx), `SELECT `+userCols+` FROM users WHERE id = $1 AND `+signInKinds, id))
 }
+
+// signInKinds is the users rows that sign in: a person, and a guest
+// (migration 0212), who signs in with their own password and then reaches
+// only what internal/api's guestRoutes let them. Never a team.
+const signInKinds = `kind IN ('person', 'guest')`
 
 // SetDisabled sets (or clears) disabled_at and returns the updated row.
 // Disabling an already-disabled user keeps its original timestamp.
@@ -616,7 +630,7 @@ func LockCredentialsTx(ctx context.Context, tx pgx.Tx, id int64) error {
 // its (account, address) backoff on this id (internal/api/signin_limiter.go).
 func (s *PGStore) IDByEmail(ctx context.Context, email string) (int64, bool, error) {
 	var id int64
-	err := s.pool.QueryRow(sys(ctx), `SELECT id FROM users WHERE lower(email) = lower($1) AND kind = 'person'`, strings.TrimSpace(email)).Scan(&id)
+	err := s.pool.QueryRow(sys(ctx), `SELECT id FROM users WHERE lower(email) = lower($1) AND `+signInKinds, strings.TrimSpace(email)).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, false, nil
 	}

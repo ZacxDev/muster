@@ -51,7 +51,13 @@ func entry(key, body string) contentEntryIn {
 // (user 1), the set as the API answers it.
 func (w *outboundWorld) createSet(t *testing.T, vetoHours, perDay int, entries ...contentEntryIn) plugins.ContentSet {
 	t.Helper()
-	body, _ := json.Marshal(map[string]any{"officer": builtinOfficerID, "title": "This month's posts", "veto_hours": vetoHours,
+	return w.createSetTitled(t, "This month's posts", vetoHours, perDay, entries...)
+}
+
+// createSetTitled is createSet with the set's title.
+func (w *outboundWorld) createSetTitled(t *testing.T, title string, vetoHours, perDay int, entries ...contentEntryIn) plugins.ContentSet {
+	t.Helper()
+	body, _ := json.Marshal(map[string]any{"officer": builtinOfficerID, "title": title, "veto_hours": vetoHours,
 		"max_per_day_per_venue": perDay, "entries": entries})
 	rec := w.do("POST", "/api/plugins/"+outboundPluginName+"/content-sets", string(body), bearerTok(w.ownerToken(t)))
 	if rec.Code != http.StatusCreated {

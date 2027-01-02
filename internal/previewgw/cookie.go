@@ -142,10 +142,18 @@ type pageClaim struct {
 	Window  string `json:"w"`
 	Session string `json:"s,omitempty"`
 	Expires int64  `json:"e"`
+	// Share and Role: a session share's page (shares.go): its id and role
+	// (read or full); 0 and "" for the owner's own.
+	Share int64  `json:"g,omitempty"`
+	Role  string `json:"r,omitempty"`
 }
 
+// mintPageToken signs c, expiring PageTokenTTL after now — or at c.Expires
+// when the caller set an earlier one (a share's expiry).
 func (s signer) mintPageToken(c pageClaim, now time.Time) (string, error) {
-	c.Expires = now.Add(PageTokenTTL).Unix()
+	if exp := now.Add(PageTokenTTL).Unix(); c.Expires == 0 || c.Expires > exp {
+		c.Expires = exp
+	}
 	return s.seal(kindPageToken, c)
 }
 

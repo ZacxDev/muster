@@ -413,8 +413,8 @@ func TestPromptFilesAreWrittenUnderTheRuntimeDirectoryOnly(t *testing.T) {
 // before the session name) becomes WindowInfo.Dispatch and the wire's
 // Window.Dispatch; an empty field is 0.
 func TestTheListingReadsAWindowsDispatch(t *testing.T) {
-	out := "1\t@3\t1\t1\t%3\t300\t1\t1\tclaude\t/dev/pts/3\t\t\t417\tagents\n" +
-		"1\t@4\t2\t0\t%4\t400\t1\t1\tzsh\t/dev/pts/4\t\t\t\twork\n"
+	out := "1\t@3\t1\t1\t%3\t300\t1\t1\tclaude\t/dev/pts/3\t\t\t417\t\tagents\n" +
+		"1\t@4\t2\t0\t%4\t400\t1\t1\tzsh\t/dev/pts/4\t\t\t\t\twork\n"
 	ws := parseWindows(out)
 	if len(ws) != 2 || ws[0].Session != "agents" || ws[0].Dispatch != 417 || ws[1].Dispatch != 0 {
 		t.Fatalf("parseWindows = %+v", ws)
@@ -422,6 +422,54 @@ func TestTheListingReadsAWindowsDispatch(t *testing.T) {
 	wire := WireWindows(ws, nil, false, time.Now())
 	if wire[0].Dispatch != 417 || wire[1].Dispatch != 0 {
 		t.Fatalf("the wire's dispatch: %d, %d", wire[0].Dispatch, wire[1].Dispatch)
+	}
+}
+
+// TestGitHubRemoteShapes: githubRepoOf names the repository of a GitHub
+// remote in every common shape — scp-style with any user or none, GitHub's
+// ssh-over-443 host, an ssh:// URL with a user and a port, https with or
+// without .git and with credentials — and an ssh host ALIAS (a ~/.ssh/config
+// name: no dot, or "github.com-<suffix>") whose path is exactly <owner>/<name>. A
+// dotted host that is not GitHub's (another forge) names none, in either ssh
+// shape, and so does a path that is not exactly <owner>/<name>.
+//
+// Red before: every alias, ssh.github.com, a non-"git" user, a userless
+// scp-style remote and the www host named none.
+func TestGitHubRemoteShapes(t *testing.T) {
+	for _, c := range []struct{ raw, want string }{
+		{"git@github.com:Acme/Widgets.git", "acme/widgets"},
+		{"git@github.com:acme/widgets", "acme/widgets"},
+		{"git@github.com:acme/widgets.git/", "acme/widgets"},
+		{"org-12345@github.com:acme/widgets.git", "acme/widgets"},
+		{"github.com:acme/widgets.git", "acme/widgets"},
+		{"git@ssh.github.com:acme/widgets.git", "acme/widgets"},
+		{"ssh://git@ssh.github.com:443/acme/widgets.git", "acme/widgets"},
+		{"ssh://git@github.com:22/acme/widgets", "acme/widgets"},
+		{"ssh://git@github.com/acme/widgets.git", "acme/widgets"},
+		{"https://github.com/acme/widgets", "acme/widgets"},
+		{"https://github.com/acme/widgets.git", "acme/widgets"},
+		{"https://user:token@github.com/acme/widgets.git", "acme/widgets"},
+		{"https://www.github.com/acme/widgets", "acme/widgets"},
+		{"git@gh-work:acme/widgets.git", "acme/widgets"},
+		{"gh-work:acme/widgets", "acme/widgets"},
+		{"git@github.com-work:acme/widgets.git", "acme/widgets"},
+		{"ssh://git@gh-work/acme/widgets.git", "acme/widgets"},
+		// Not GitHub's, or not <owner>/<name>.
+		{"git@gitlab.com:acme/widgets.git", ""},
+		{"ssh://git@gitlab.com/acme/widgets.git", ""},
+		{"https://gitlab.com/acme/widgets", ""},
+		{"https://gh-work/acme/widgets", ""},
+		{"git@gh-work:acme/sub/widgets.git", ""},
+		{"git@github.com:acme/../x", ""},
+		{"git@github.com:acme", ""},
+		{"/srv/git/widgets.git", ""},
+		{"./widgets", ""},
+		{"C:/src/widgets", ""},
+		{"", ""},
+	} {
+		if got := githubRepoOf(c.raw); got != c.want {
+			t.Errorf("githubRepoOf(%q) = %q, want %q", c.raw, got, c.want)
+		}
 	}
 }
 

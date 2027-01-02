@@ -17,7 +17,7 @@ import (
 func waitingFixture() ([]AgentCardView, []MirrorCardView) {
 	now := time.Date(2000, 1, 1, 12, 0, 0, 0, time.UTC)
 	att := func(kind string) *CardAttention {
-		return &CardAttention{Count: 1, Kind: kind, Kinds: []string{kind}, Href: "/attention#" + kind}
+		return &CardAttention{Count: 1, Kind: kind, Kinds: []string{kind}, Href: "/asks#" + kind}
 	}
 	list := []AgentCardView{
 		{ID: 1, Name: "ag-asks", LastActiveAt: now.Add(-1 * time.Minute), Attention: att("ask")},

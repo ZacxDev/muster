@@ -17,8 +17,8 @@ import (
 	"github.com/ZacxDev/muster/internal/chiefnudge"
 	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/fence"
-	"github.com/ZacxDev/muster/internal/fleet"
 	"github.com/ZacxDev/muster/internal/focus"
+	"github.com/ZacxDev/muster/internal/managed"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/provision"
 	"github.com/ZacxDev/muster/internal/redact"
@@ -341,6 +341,10 @@ type nudgeCandidate struct {
 	// episode as read then (zero with it off, and in the stall facts).
 	episodeID int64
 	episode   sessionstate.Episode
+	// noSend: why muster cannot send to a mirrored window whose runtime has a
+	// gated send (mirror.SendBlocked), "" when it can. Such a session gets the
+	// notice, never a nudge.
+	noSend string
 }
 
 // sweepOwnerNudges decides octx's owner's candidates, while the pass has
@@ -422,9 +426,15 @@ func (s *Server) nudgeCandidates(octx context.Context, inFlight map[string]bool)
 // exactly the stops the chief would have judged, never a copy of the rule.
 func (s *Server) stalledSessions(octx context.Context, facts []nudgeCandidate) []nudgeCandidate {
 	idle := s.chiefNudgeIdle()
+	kept := s.managedKeys(octx)
 	var out []nudgeCandidate
 	for _, c := range facts {
 		if chiefnudge.Exclude(c.Session, idle) != "" {
+			continue
+		}
+		if c.Kind == chiefnudge.KindMirror && kept[c.Key] {
+			// Its owner asked for it to be kept going: managed sessions judge
+			// it INSTEAD (managed_sessions.go).
 			continue
 		}
 		if s.sessionStateOn() {
@@ -525,19 +535,10 @@ func (s *Server) stallFacts(octx context.Context, inFlight map[string]bool, hs [
 					continue
 				}
 				seen[key] = true
-				st := s.ext.Mirror.AgentState(octx, h.Host, w.Session, w.ID)
-				c := chiefnudge.Session{Kind: chiefnudge.KindMirror, Key: key, Runtime: runtime, Host: h.Host,
-					TmuxSession: w.Session, Window: w.ID, Index: w.Index, Label: w.Label, Name: fi.humanMirrorName(key), Status: st.Status, Dispatched: w.Dispatch > 0,
-					Shell:     !h.Work[w.ID].IsZero(),
-					TurnError: st.TurnError != nil || st.HostLimit != nil || st.GuardHeld != "",
-					OpenAsk:   asked["mirror:"+key] || inFlight[chiefnudge.KindMirror+":"+key]}
-				if st.Unknown != nil {
-					c.Status = ""
-				}
-				if c.StreakKey = windowStreakKey(st); c.StreakKey != "" {
-					c.IdleSince, c.IdleFor = st.Observed, now.Sub(st.Observed)
-				}
-				all = append(all, nudgeCandidate{Session: c})
+				c, _ := s.windowStallFact(octx, h, w, key, runtime, now)
+				c.Name = fi.humanMirrorName(key)
+				c.OpenAsk = asked["mirror:"+key] || inFlight[chiefnudge.KindMirror+":"+key]
+				all = append(all, c)
 			}
 		}
 	}
@@ -607,6 +608,27 @@ func (s *Server) stallFacts(octx context.Context, inFlight map[string]bool, hs [
 	return read
 }
 
+// windowStallFact is what host h reports of its window w (stateWindowKey's key
+// and runtime) as a stall fact, and the state it was read from. ONE BUILDER:
+// the stall facts and managed sessions (managed_sessions.go) read a window
+// through here, so they cannot disagree on whether it is idle, or since when.
+// The caller sets OpenAsk and Name.
+func (s *Server) windowStallFact(octx context.Context, h mirror.HostView, w mirror.Window, key, runtime string, now time.Time) (nudgeCandidate, mirror.AgentState) {
+	st := s.ext.Mirror.AgentState(octx, h.Host, w.Session, w.ID)
+	c := chiefnudge.Session{Kind: chiefnudge.KindMirror, Key: key, Runtime: runtime, Host: h.Host,
+		TmuxSession: w.Session, Window: w.ID, Index: w.Index, Label: w.Label, Status: st.Status, Dispatched: w.Dispatch > 0,
+		Shell:     !h.Work[w.ID].IsZero(),
+		TurnError: st.TurnError != nil || st.HostLimit != nil || st.GuardHeld != ""}
+	if st.Unknown != nil {
+		c.Status = ""
+	}
+	if c.StreakKey = windowStreakKey(st); c.StreakKey != "" {
+		c.IdleSince, c.IdleFor = st.Observed, now.Sub(st.Observed)
+	}
+	return nudgeCandidate{Session: c, noSend: mirror.SendBlocked(h,
+		mirror.SessionView{Runtime: w.Runtime, AgentSession: w.AgentSession, AgentSend: w.AgentSend, AgentBind: w.AgentBind})}, st
+}
+
 // agentStreakKey is an agent conversation's streak as its newest message m
 // keys it. ONE RULE: the stall facts, the nudge's streak re-read
 // (nudgeStreakNow) and the owner viewing the conversation (session_viewed.go)
@@ -637,8 +659,11 @@ func windowStreakKey(st mirror.AgentState) string {
 //     key ("opencode:<id>", mirror.Window.SessionKey). Its status and status
 //     time are on the window list like Claude Code's (the host's opencode event
 //     stream, internal/mirrorhost/opencode.go), and its transcript is the
-//     rendered view's backfill (nudgeTranscript) — but it is VIEW ONLY: muster
-//     cannot type into it, so a nudge for it becomes a notice (decideNudge).
+//     rendered view's backfill (nudgeTranscript). A nudge goes through its
+//     host's gated send, and becomes a notice where the host does not send to it
+//     (nudgeCandidate.noSend);
+//   - a CODEX window naming its session, the same way: the
+//     owner asked that a Codex window get what a Claude Code one does.
 //
 // Every other window — a plain shell, a runtime muster does not know — is not
 // judged.
@@ -646,9 +671,9 @@ func nudgeWindowKey(w mirror.Window) (key, runtime string) {
 	switch {
 	case w.Claude && w.ClaudeSession != "" && w.Runtime == "":
 		return w.ClaudeSession, ""
-	case !w.Claude && w.AgentRuntime() == mirror.RuntimeOpenCode && w.AgentSession != "":
+	case !w.Claude && (w.AgentRuntime() == mirror.RuntimeOpenCode || w.AgentRuntime() == mirror.RuntimeCodex) && w.AgentSession != "":
 		// 🔴 BY NAME, ON PURPOSE (runtime_ledger_test.go lists it): the owner
-		// chose opencode, not "every view-only runtime".
+		// chose these two, not "every view-only runtime".
 		return w.SessionKey(), w.AgentRuntime()
 	}
 	return "", ""
@@ -664,14 +689,23 @@ func stateWindowKey(w mirror.Window) (key, runtime string) { return nudgeWindowK
 // their own, or an open question to the chief: "mirror:<claude session id>" or
 // "agent:<id>". Such a session is waiting on an answer, not stalled.
 func (s *Server) nudgeOpenAskers(octx context.Context) map[string]bool {
+	out, err := s.openAskers(octx)
+	if err != nil {
+		s.logger.Printf("chief nudges: open asks: %v", err)
+	}
+	return out
+}
+
+// openAskers is nudgeOpenAskers for a caller that must know when the asks could
+// not be read (managed sessions, whose prompt then waits).
+func (s *Server) openAskers(octx context.Context) (map[string]bool, error) {
 	out := map[string]bool{}
 	if s.ext.Attention == nil {
-		return out
+		return out, nil
 	}
 	open, err := s.ext.Attention.Open(octx)
 	if err != nil {
-		s.logger.Printf("chief nudges: open asks: %v", err)
-		return out
+		return out, err
 	}
 	for _, a := range open {
 		switch {
@@ -681,7 +715,7 @@ func (s *Server) nudgeOpenAskers(octx context.Context) map[string]bool {
 			out["agent:"+strconv.FormatInt(a.Asker.AgentID, 10)] = true
 		}
 	}
-	return out
+	return out, nil
 }
 
 // nudgeTitle is c's focus title, "" for none, and its age for the chief's
@@ -738,7 +772,9 @@ func (s *Server) decideNudge(octx context.Context, o chiefnudge.Owner, chief age
 	// quote come from the owner's typed Chief chat (step 3b-1): chat is nil
 	// with it off.
 	notify := s.sessionStateOn()
-	chat := s.nudgeChiefChat(octx, chief, o.ID)
+	// Only Chief-chat lines that may speak for THIS session: plain ones, and
+	// those typed on c's own view (nudgeChiefChat).
+	chat := s.nudgeChiefChat(octx, chief, o.ID, c.Key)
 	// 🔴 THE CHIEF SEES REDACTED TEXT, AND THE QUOTE IS MATCHED AGAINST EXACTLY
 	// WHAT IT SAW: each owner message is redacted and cut here, once, and both
 	// the prompt and CheckQuote read this copy.
@@ -973,9 +1009,9 @@ func (s *Server) decideNudge(octx context.Context, o chiefnudge.Owner, chief age
 	return false, false, ""
 }
 
-// viewOnly reports whether c is a session muster cannot type into (an
-// opencode pane: mirror.RuntimeSpec Caps, no Send).
-func viewOnly(c nudgeCandidate) bool { return c.Kind == chiefnudge.KindMirror && c.Runtime != "" }
+// viewOnly reports whether c is a session muster cannot send to now (an opencode or
+// Codex pane its host does not send to).
+func viewOnly(c nudgeCandidate) bool { return c.Kind == chiefnudge.KindMirror && c.noSend != "" }
 
 // actViewOnly is a nudge to a view-only session: 🔴 NEVER NUDGED — a queued
 // nudge could only fail at its paste. It becomes the notice (a notify with
@@ -983,7 +1019,8 @@ func viewOnly(c nudgeCandidate) bool { return c.Kind == chiefnudge.KindMirror &&
 func (s *Server) actViewOnly(octx context.Context, c nudgeCandidate, d chiefnudge.Decision) bool {
 	d.Decision = chiefnudge.DecisionAsk
 	d.Question = chiefnudge.EscalationViewOnly(c.Title)
-	d.Reason = "view_only: muster cannot type into a " + c.Runtime + " session, so no nudge is sent; " + d.Reason
+	d.Reason = "view_only: muster cannot send to this " + c.Runtime + " session (" + strings.TrimSuffix(strings.TrimPrefix(c.noSend, "Not sent: "), ".") +
+		"), so no nudge is sent; " + d.Reason
 	return s.actAsk(octx, c, d, "", false)
 }
 
@@ -993,8 +1030,17 @@ func (s *Server) actViewOnly(octx context.Context, c nudgeCandidate, d chiefnudg
 // prompt: the chief's relay and the task, never the owner's own words), so it
 // is never the owner's authority, however the transcript was read.
 // mirror.OfficerSpawnPreface opens a host officer instance's first message (its
-// kickoff), muster's text as well.
-var nudgeInjectedPrefixes = []string{RoutedPrefacePrefix, chiefnudge.NudgeLabel, mirror.SpawnPreface, mirror.OfficerSpawnPreface, fleet.HeaderPrefix}
+// kickoff), muster's text as well, and mirror.UpdateSpawnPreface an admin's
+// update agent's (updates.go). retiredFleetHeaderPrefix opened the texts the
+// retired fleet proposals pasted: a transcript may still hold one.
+var nudgeInjectedPrefixes = []string{RoutedPrefacePrefix, chiefnudge.NudgeLabel, managed.PasteLabel, mirror.SpawnPreface, mirror.OfficerSpawnPreface, mirror.UpdateSpawnPreface,
+	retiredFleetHeaderPrefix}
+
+// retiredFleetHeaderPrefix is the attribution line the retired fleet
+// proposals (MUSTER_FLEET_ORCHESTRATION, removed) opened every paste with:
+// "[Chief, approved by <owner> at HH:MM UTC]". Kept so a transcript that holds
+// one never quotes it as the owner's own words.
+const retiredFleetHeaderPrefix = "[Chief, approved by "
 
 // injectedBodyReader is the send queue's read of what muster itself queued
 // (sendqueue.PGStore.InjectedBodies); a queue without it adds nothing.
@@ -1298,7 +1344,7 @@ func (s *Server) askChiefForNudge(ctx context.Context, chief agents.Agent, key, 
 		// Synchronous: a slow database can hold the check up to finish's 5 s
 		// write timeout; a failed write is only logged and never changes the
 		// decision.
-		usage.finish(ctx, err)
+		usage.finish(ctx, reply, err)
 	}
 	switch {
 	case agentgateway.LanesFull(err):
@@ -1507,7 +1553,7 @@ func (s *Server) queueNudgeText(ctx context.Context, d chiefnudge.Decision, text
 	target := sendqueue.Target{Host: d.Host, Session: d.TmuxSession, Window: d.Window}
 	st := s.ext.Mirror.AgentState(ctx, d.Host, d.TmuxSession, d.Window)
 	it, err := s.ext.SendQueue.Enqueue(ctx, sendqueue.Item{Target: target, Body: text, StepUpAt: s.sendQueueNow(),
-		ChiefNudgeID: d.ID, AfterSince: st.Pasted})
+		ChiefNudgeID: d.ID, AfterSince: st.Pasted, AgentSession: sendPin(d.Key)})
 	if err != nil {
 		s.failNudge(ctx, d, state, "it could not be queued: "+err.Error())
 		return

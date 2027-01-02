@@ -73,6 +73,15 @@ func TestTheKindAndAccountMustAgree(t *testing.T) {
 	if err := execErr(ctx, conn, ins, name, "claude-code", "work"); err != nil {
 		t.Fatalf("control: a claude-code row with an account was refused: %v", err)
 	}
+	// 0270: one that runs Codex needs none, by its model; no other model excuses it.
+	for model, ok := range map[string]bool{"gpt-6.2-sol": true, "opus": false, "openrouter/openai/gpt-6": false} {
+		name := "codex-" + uniq()
+		t.Cleanup(func() { clearName(db.AsMigratorForTest(context.Background()), t, conn, name) })
+		err := execErr(ctx, conn, `INSERT INTO agents (name, namespace, status, kind, cc_account, model) VALUES ($1, 'ns', 'provisioning', 'claude-code', '', $2)`, name, model)
+		if (err == nil) != ok {
+			t.Errorf("model %q with no account: %v", model, err)
+		}
+	}
 }
 
 // TestKindAndAccountAreImmutableAfterInsert: an agent keeps its kind and its

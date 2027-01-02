@@ -216,7 +216,7 @@ func observedRoutes(t *testing.T) map[string][]string {
 		h.json("POST /agent/task/comment", http.StatusOK, `{"id":1}`)
 		h.json("PATCH /agent/task/status", http.StatusOK, `{"id":42}`)
 
-		h.runCLI(w.args...)
+		h.runCLIStdin(wiringStdin(w.name), w.args...)
 		for _, r := range h.requests() {
 			key := r.method + " " + strings.SplitN(r.uri, "?", 2)[0]
 			if !slices.Contains(out[key], w.name) {

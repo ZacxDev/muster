@@ -74,6 +74,12 @@ func TestOnlyTheOwnersChatDoorsMarkAnOwnerTurn(t *testing.T) {
 		// and CHAINS to the callback ctx already carries, as acceptedAfterQueued
 		// does.
 		"internal/api/officers.go (*Server).registerOfficerTurn → WithTurnAccepted(ctx)",
+		// Not a marker setter: an owner's answer's delivery records the ccd
+		// lane it runs in (attention_delivery.go deliverAnswer), which an
+		// answer chained from the owner's typed message is checked against
+		// (chief_say_so.go). It writes no owner_turn_ field and CHAINS to the
+		// callback ctx already carries.
+		"internal/api/attention_delivery.go (*Server).deliverAnswer → WithTurnAccepted(tctx)",
 		// Not a marker setter: a member's message to a team agent answers the
 		// agent's open asks once the runtime takes it (team_agents.go
 		// addressAskerOnAccept). It writes no owner_turn_ field and CHAINS to the
@@ -89,9 +95,13 @@ func TestOnlyTheOwnersChatDoorsMarkAnOwnerTurn(t *testing.T) {
 		"internal/api/agent_send.go (*Server).startAgentTurn → runEnteredTurn(typedBy)",
 		"internal/api/agent_send.go (*Server).handleAgentSend → startAgentTurn(ownerTypedBy(ctx))",
 		"internal/api/chief_nudge.go (*Server).sendNudgeTurn → startAgentTurn(notTyped)",
-		// A fleet proposal's approved text: muster's relay of the chief's,
-		// never the owner's typed words.
-		"internal/api/fleet_actions.go (*Server).fleetStartTurn → startAgentTurn(notTyped)",
+		// A message that waited for its agent to wake (agent_wake.go): its turn
+		// marks nothing, whoever typed it. The two chat doors read ownerTypedBy a
+		// second time to STORE who typed a message they keep, on its row only.
+		"internal/api/agent_wake.go (*Server).deliverOne → runEnteredTurn(notTyped)",
+		"internal/api/agent_wake.go (*Server).deliverOne → WithTurnAccepted(withStoredInput(turnCtx, msg))",
+		"internal/api/agents.go (*Server).handleAgentWS → ownerTypedBy(ctx)",
+		"internal/api/agent_send.go (*Server).handleAgentSend → ownerTypedBy(ctx)",
 		"internal/api/ext.go (*Server).UseExtensions → startAgentTurn(notTyped)",
 		// The view's chief mode (view_chief.go): the owner's THIRD chat door. It
 		// reads ownerTypedBy(ctx) once, refuses anything but a signed-in browser
@@ -99,6 +109,11 @@ func TestOnlyTheOwnersChatDoorsMarkAnOwnerTurn(t *testing.T) {
 		// typed, but its subject makes runEnteredTurn mark no owner turn.
 		"internal/api/view_chief.go (*Server).handleViewChief → ownerTypedBy(ctx)",
 		"internal/api/view_chief.go (*Server).handleViewChief → startAgentTurn(typer)",
+		// A paired phone's message to the chief (device_chief_message.go): the
+		// owner's words, signed over exactly by the phone's step-up key.
+		// signedTypedBy names its owner only behind that verified signature
+		// (withVerifiedDeviceAction): TestASignedMessageIsTheOwnerTypingToTheirChief.
+		"internal/api/device_chief_message.go (*Server).sendChiefMessage → startAgentTurn(signedTypedBy(signed))",
 		// ownerTypedBy is called by the three doors and nothing else.
 		"internal/api/agents.go (*Server).handleAgentWS → ownerTypedBy(ctx)",
 		"internal/api/agent_send.go (*Server).handleAgentSend → ownerTypedBy(ctx)",

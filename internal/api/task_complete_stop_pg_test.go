@@ -204,8 +204,8 @@ func TestCompletingATaskStopsTheChiefsAgentAndFreesItsSlot(t *testing.T) {
 	waiting := f.task(t, "approved but refused")
 	// (mustRefuse's "no Dispatch at all" check does not fit here: the five
 	// starts above each made one.)
-	if text := f.call(f.chief, agentDispatchTool, map[string]any{"task_id": waiting.ID}); !strings.Contains(text, chiefDispatchLiveCap) {
-		t.Fatalf("at the cap, a start answered %s; want the live cap's refusal", text)
+	if text := f.call(f.chief, agentDispatchTool, map[string]any{"task_id": waiting.ID}); !startWaitsText(text) {
+		t.Fatalf("at the cap, a start answered %s; want it to wait for a slot", text)
 	}
 	if len(f.agentsOn(t, waiting.ID)) != 0 || f.reservations(t, waiting.ID) != 0 {
 		t.Fatal("the start refused at the cap still made an agent or a reservation")

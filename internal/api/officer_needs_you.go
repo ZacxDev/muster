@@ -119,9 +119,13 @@ func (s *Server) withDictation(p cardPlace) cardPlace {
 // decision made in it returns to.
 const officerNeedsYouID = "officer-needs-you"
 
+// officerBudgetID is the Budget card's id (officerBudgetHTML).
+const officerBudgetID = "officer-budget"
+
 // officerPageReturn is an officer page's address as a decision's `return`
-// may name it: /officers/<id>, with owner= for a team's. Nothing else.
-var officerPageReturn = regexp.MustCompile(`^` + officersPagePath + `/[a-z0-9-]+:[a-z0-9-]+(\?owner=[1-9][0-9]{0,18})?$`)
+// may name it: /officers/<id>, with owner= for a team's, and tab=chat for
+// its Chat tab (an ask's card in the chat: officerChatReturn). Nothing else.
+var officerPageReturn = regexp.MustCompile(`^` + officersPagePath + `/[a-z0-9-]+:[a-z0-9-]+(\?owner=[1-9][0-9]{0,18}(&tab=chat)?|\?tab=chat)?$`)
 
 // officerReturn is the form's `return` when it is an officer's page on this
 // origin (safeReturnTo, and officerPageReturn's shape), and whether it is.
@@ -169,15 +173,30 @@ type officerNeeds struct {
 	// asks are the open asks it raised (raisedByOfficer).
 	asks []attention.Ask
 	// refusals are its refusals waiting on the owner
-	// (builtin.RefusalsAwaitingOwner).
+	// (builtin.RefusalsAwaitingOwner, at most 20 drawn).
 	refusals []builtin.Refusal
+	// counted, when set, is THE count (officerStateOf: the sidebar's and the
+	// list's own), which wins over what is drawn.
+	counted *int
 }
 
-// count is how many decisions wait: one per draft card, one per outreach
-// batch, one per ask, one per refusal.
+// count is how many things need the viewer: THE count when the page has it
+// (counted), else one per draft card, one per outreach batch, one per ask,
+// one per refusal (needsYouCount).
 func (n officerNeeds) count() int {
-	single, batches, _ := groupBatches(n.drafts)
-	c := len(batches) + len(n.asks) + len(n.refusals)
+	if n.counted != nil {
+		return *n.counted
+	}
+	return needsYouCount(n.drafts, len(n.asks), len(n.refusals))
+}
+
+// needsYouCount is THE count of what needs the viewer from one officer: one
+// per pending draft card, one per outreach batch (groupBatches), plus asks
+// and refusals. The officer page's Needs you, the Officers list and the
+// sidebar's row all count with it, so they cannot disagree.
+func needsYouCount(drafts []plugins.DraftCard, asks, refusals int) int {
+	single, batches, _ := groupBatches(drafts)
+	c := len(batches) + asks + refusals
 	for _, d := range single {
 		if d.Draft.Status == plugins.DraftPending {
 			c++
@@ -186,38 +205,43 @@ func (n officerNeeds) count() int {
 	return c
 }
 
+// ONE PHRASE FOR WHAT WAITS ON THE OWNER (operator decision:
+// no "decisions", "asks", "waiting on you" or "handed to you" beside it): "needs you". The
+// officer page's section, the Officers list, the sidebar's row and an
+// escalated item's outcome all say it in these words.
+const needsYouPhrase = "needs you"
+
+// needsYouWords is n things that need the viewer: "1 needs you", "3 need
+// you"; "" for none (ui.NeedsYouWords: the sidebar's row says it the same).
+func needsYouWords(n int) string { return ui.NeedsYouWords(n) }
+
 // needsReads is what officerNeedsOf reads once for every officer on a page:
 // the viewer's pending drafts and open asks.
 type needsReads struct {
 	drafts []plugins.DraftCard
 	asks   []attention.Ask
+	// ok: both were read (a failed one shows no count: officerStateOf).
+	ok bool
 }
 
 // readNeeds reads the viewer's pending drafts (the Asks page's own read,
-// outreach batches whole: readDraftViews) and open asks, once.
+// outreach batches whole: readDraftViews — readNeedsBase's set, decorated to
+// draw as cards) and open asks, once.
 func (s *Server) readNeeds(ctx context.Context) needsReads {
-	var n needsReads
+	n := needsReads{ok: true}
 	if s.ext.Plugins != nil {
-		if pending, _, ok := s.readDraftViews(ctx, 0); ok {
-			n.drafts = pending
-		}
+		pending, _, ok := s.readDraftViews(ctx, 0)
+		n.drafts, n.ok = pending, ok
 	}
-	n.asks = s.openAsks(ctx)
+	asks, ok := s.readOpenAsks(ctx)
+	n.asks, n.ok = asks, n.ok && ok
 	return n
 }
 
 // officerNeedsOf is what waits on the viewer for owner's officer id, from
 // the page's reads and (a builtin officer) its refusals.
 func (s *Server) officerNeedsOf(ctx context.Context, rd needsReads, owner int64, id string, builtinBackend bool) officerNeeds {
-	var n officerNeeds
-	for _, c := range rd.drafts {
-		d := c.Draft
-		if d.Status != plugins.DraftPending || d.Officer == nil || *d.Officer != id || d.OwnerID != owner {
-			continue
-		}
-		n.drafts = append(n.drafts, c)
-	}
-	n.asks = raisedByOfficer(rd.asks, owner, id)
+	n := officerNeeds{drafts: officerDraftsOf(rd, owner, id), asks: raisedByOfficer(rd.asks, owner, id)}
 	if builtinBackend {
 		list, err := s.officerStore.RefusalsAwaitingOwner(ctx, owner, id, s.officerNow().Add(-builtin.RefusalWindow))
 		if err != nil {
@@ -228,19 +252,33 @@ func (s *Server) officerNeedsOf(ctx context.Context, rd needsReads, owner int64,
 	return n
 }
 
-// needsYouHTML is the officer page's Needs-you section: run is its budget and
-// run controls (officerRunHTML, drawn first), then each decision.
-func (s *Server) needsYouHTML(ctx context.Context, sc officerScope, v declaredOfficerView, n officerNeeds, run string, controllable bool) string {
+// officerBudgetHTML is the officer page's Budget card: its spend and run
+// controls (officerRunHTML) under their own heading — "" when there are none
+// (an HQ officer's). 🔴 NOT "NEEDS YOU" (operator decision): an officer over
+// its limit does not need its owner, so its spend is not drawn as an ask.
+func officerBudgetHTML(run string) string {
+	if run == "" {
+		return ""
+	}
+	return `<section class="` + adminCard + `" id="` + officerBudgetID + `">
+<h2 class="text-base font-semibold text-fg">Budget</h2>
+` + run + `</section>`
+}
+
+// needsYouHTML is the officer page's Needs-you section: each decision that
+// waits on the viewer. 🔴 ONLY WHEN SOMETHING DOES: with
+// nothing to decide there is no card at all — no "Nothing needs you." — and
+// its spend and run controls are the Budget card's (officerBudgetHTML).
+func (s *Server) needsYouHTML(ctx context.Context, sc officerScope, v declaredOfficerView, n officerNeeds, controllable bool) string {
+	count := n.count()
+	if count == 0 && len(n.drafts) == 0 && len(n.asks) == 0 && len(n.refusals) == 0 {
+		return ""
+	}
 	back := officerHref(sc, v.ID, "")
 	var b strings.Builder
-	count := n.count()
 	b.WriteString(`<section class="` + adminCard + `" id="` + officerNeedsYouID + `" data-needs-count="` + strconv.Itoa(count) + `">
 <h2 class="text-base font-semibold text-fg">Needs you` + needsCountHTML(count) + `</h2>
 `)
-	b.WriteString(run)
-	if count == 0 {
-		b.WriteString(`<p class="text-sm text-fg2" id="officer-needs-none">Nothing from it waits on you.</p>`)
-	}
 	// "Show session" on each item (officer_origin.go): the session that made
 	// it, at the moment; an older item, its instance's session as a whole.
 	first := s.officerFirstInstance(sc.Owner, v.ID)
@@ -265,6 +303,11 @@ func (s *Server) needsYouHTML(ctx context.Context, sc officerScope, v declaredOf
 		// item partial): answered here, it returns here (attentionReturnPage
 		// admits an officer's page).
 		s.withAskBoxes(ctx, items, false)
+		// Every ask here is this officer's: on its own page an "Officer's
+		// page" chip would link the page already open.
+		for i := range items {
+			items[i].officerPage = ""
+		}
 		b.WriteString(`<ul class="flex flex-col gap-2" data-needs-asks>` + attentionItemsHTMLTo(items, time.Now(), back) + `</ul>`)
 	}
 	for _, rf := range n.refusals {
@@ -311,13 +354,9 @@ func refusalBy(by string) string {
 func refusalCardHTML(sc officerScope, officer string, rf builtin.Refusal, writable bool, now time.Time, showSession string) string {
 	esc := html.EscapeString
 	item := strconv.FormatInt(rf.Item, 10)
-	where := ""
-	if rf.Venue != "" {
-		where = " on " + venueWords(rf.Venue)
-	}
 	var b strings.Builder
 	b.WriteString(`<article class="flex flex-col gap-2 rounded-xl bg-bg px-3 py-3 ring-1 ring-inset ring-edge" id="refusal-` + item + `" data-refusal="` + item + `">
-<p class="text-sm font-semibold text-fg">` + esc(refusalWhat(rf.TargetKind)+where+" was not sent") + `</p>
+<p class="text-sm font-semibold text-fg">` + esc(refusalTitle(rf)) + `</p>
 <p class="break-words text-sm text-fg2" data-refusal-why>` + esc(capFirst(refusalBy(rf.By))) + ` refused it, saying «` + esc(textscreen.VisibleEscape(plugins.RefusalText(rf.Detail))) + `».</p>
 `)
 	switch {
@@ -380,6 +419,10 @@ func venueWords(v string) string {
 		return "X"
 	case plugins.VenueReddit:
 		return "Reddit"
+	case plugins.VenueInstagram:
+		return "Instagram"
+	case plugins.VenueFacebook:
+		return "Facebook"
 	}
 	return v
 }
@@ -609,24 +652,45 @@ func (s *Server) runningOfficer(owner int64, id string) (officers.Officer, bool)
 }
 
 // officerBudgetOf is the daily budget owner's officer id is held to on now's
-// UTC day: as it runs, with its owner's raise for today applied
-// (officers.Officer.WithRaisedCap, the cap's own rule), and whether today's is
-// a raise. 0: none, or not known (it does not run). An unreadable raise is the
-// declared budget, as the wake loop reads it.
-func (s *Server) officerBudgetOf(ctx context.Context, owner int64, id string, now time.Time) (budget float64, raised bool) {
-	o, ok := s.runningOfficer(owner, id)
-	if !ok {
-		return 0, false
+// UTC day — officers.Officer.DailyBudget over what its owner stored (the
+// limit set on its page, today's raise), THE accessor the wake loop and the
+// claim read too — with what it was made of (officerBudget). An officer that
+// does not run is read too (what is stored over no declared budget), so its
+// page says the limit it will be held to; known says whether it runs. An
+// unreadable stored cap is drawn at the declared budget (logged, unreadable
+// set): the page only SAYS it, the claim holds it (fail closed).
+func (s *Server) officerBudgetOf(ctx context.Context, owner int64, id string, now time.Time) officerBudget {
+	// One that does not run is a page-declared officer (a MUSTER_OFFICERS one
+	// always runs), and a page declaration has no daily_budget_usd: its
+	// declared budget is none, and only what is stored can hold it.
+	o, running := s.runningOfficer(owner, id)
+	c, err := s.officerStore.DailyCapOf(ctx, owner, id, now)
+	if err != nil {
+		s.logger.Printf("officers: read %s's daily limit and raise for its page: %v", id, err)
+		c = officers.DailyCap{}
 	}
-	declared := o.Budget.DailyUSD
-	if declared > 0 {
-		if m, err := s.officerStore.RaisedCapsOn(ctx, []int64{owner}, now); err != nil {
-			s.logger.Printf("officers: read %s's raised cap for its page: %v", id, err)
-		} else {
-			o = o.WithRaisedCap(m[builtin.OfficerRef{Owner: owner, Officer: id}])
-		}
-	}
-	return o.Budget.DailyUSD, o.Budget.DailyUSD > declared
+	limit := o.RaiseStep(c)
+	today := o.DailyBudget(c)
+	return officerBudget{known: running, today: today, limit: limit, declared: o.DailyBudget(officers.DailyCap{}), set: c.Limit,
+		raised: today > limit, raise: c.Raise, unreadable: err != nil}
+}
+
+// officerBudget is an officer's daily budget as its page says it.
+type officerBudget struct {
+	// known: it runs (its budget is then the running declaration's; one that
+	// does not run is read from its stored declaration).
+	known bool
+	// today is the cap today (officers.Officer.DailyBudget); limit the same
+	// without today's raise; declared its daily_budget_usd as declared; set
+	// the limit set on its page (nil: none).
+	today, limit, declared float64
+	set                    *float64
+	// raised: today's cap is its owner's raise; raise today's raise as stored.
+	raised bool
+	raise  float64
+	// unreadable: what its owner stored could not be read (the rest is then
+	// the declared budget alone).
+	unreadable bool
 }
 
 // officerSpentToday is owner's officer id's spend on now's UTC day (the
@@ -663,7 +727,7 @@ func spendLevelOf(spent, budget float64) spendLevel {
 	switch {
 	case budget <= 0:
 		return spendUnder
-	case (officers.Officer{Budget: officers.Budget{DailyUSD: budget}}).OverBudget(spent):
+	case (officers.Officer{}).OverBudget(officers.DailyCap{Limit: &budget}, spent):
 		return spendHeld
 	case spent >= spendNearShare*budget:
 		return spendNear
@@ -683,26 +747,25 @@ type officerSpend struct {
 	reset string
 	// raise is the Raise form (capRaiseFormHTML), drawn from spendNear on.
 	raise string
-	// week is the last 7 days' usage, for the bar's details ("": none).
-	week string
 }
 
-// officerSpendHTML is the spend bar: "$X of $Y today", one bar amber from
-// spendNearShare and red once held, the Raise form from spendNear on, and the
-// details (raise, reset, the last 7 days) behind a disclosure.
+// officerSpendHTML is the COMPACT spend bar (operator decision: it replaces a
+// padded card of scattered lines): one line — "$X of $Y today" and its share — over
+// one thin bar, amber from spendNearShare and red once held; with no limit
+// just the amount ("$X spent today"), no bar. The held and near lines and the
+// Raise form (from spendNear on) follow only when they apply; what the
+// limit is made of and the last 7 days are in Edit limit (dailyLimitHTML).
 func officerSpendHTML(sp officerSpend) string {
 	esc := html.EscapeString
 	var b strings.Builder
-	b.WriteString(`<div class="flex flex-col gap-2" id="officer-spend"`)
+	b.WriteString(`<div class="` + ui.OfficerSpendClass + `" id="officer-spend"`)
 	if !sp.read {
-		b.WriteString(` data-spend-level="unread"><p class="text-sm text-fg2" data-run-spend>Today's spend could not be read just now.</p>`)
-		b.WriteString(spendDetailsHTML(sp) + `</div>`)
+		b.WriteString(` data-spend-level="unread"><p class="text-sm text-fg2" data-run-spend>Today's spend could not be read just now.</p></div>`)
 		return b.String()
 	}
 	if sp.budget <= 0 {
-		b.WriteString(` data-spend-level="none"><p class="text-sm text-fg" data-run-spend="` + esc(fmt.Sprintf("%.2f", sp.spent)) + `">` +
-			esc(fmt.Sprintf("$%.2f spent today", sp.spent)) + ` · no daily limit</p>`)
-		b.WriteString(spendDetailsHTML(sp) + `</div>`)
+		b.WriteString(` data-spend-level="none"><p class="text-sm font-medium text-fg" data-run-spend="` + esc(fmt.Sprintf("%.2f", sp.spent)) + `">` +
+			esc(fmt.Sprintf("$%.2f spent today", sp.spent)) + `</p></div>`)
 		return b.String()
 	}
 	level := spendLevelOf(sp.spent, sp.budget)
@@ -716,7 +779,7 @@ func officerSpendHTML(sp officerSpend) string {
 	words := fmt.Sprintf("$%.2f of %s today", sp.spent, navUSDWords(sp.budget))
 	b.WriteString(` data-spend-level="` + name + `"><div class="` + ui.OfficerSpendWordsClass + `"><p class="text-sm font-medium text-fg" data-run-spend="` +
 		esc(fmt.Sprintf("%.2f/%.2f", sp.spent, sp.budget)) + `">` + esc(words) + `</p>` +
-		`<span class="text-xs text-fg2">` + strconv.Itoa(ui.ProgressPercent(sp.spent, sp.budget)) + `%</span></div>`)
+		`<span class="text-xs tabular-nums text-fg2">` + strconv.Itoa(ui.ProgressPercent(sp.spent, sp.budget)) + `%</span></div>`)
 	b.WriteString(ui.ProgressBarHTML(ui.ProgressBar{ID: "officer-spend-bar", Label: "Spent today", Value: sp.spent, Max: sp.budget, ValueText: words, Tone: tone}))
 	switch level {
 	case spendHeld:
@@ -728,35 +791,7 @@ func officerSpendHTML(sp officerSpend) string {
 	if level != spendUnder {
 		b.WriteString(sp.raise)
 	}
-	b.WriteString(spendDetailsHTML(sp) + `</div>`)
-	return b.String()
-}
-
-// spendDetailsHTML is the spend bar's details: today's limit and when it
-// resets, a raise when there is one, and the last 7 days' usage (the card
-// that used to stand on its own, "Usage, last 7 days").
-func spendDetailsHTML(sp officerSpend) string {
-	esc := html.EscapeString
-	var lines []string
-	if sp.budget > 0 {
-		if sp.raised {
-			lines = append(lines, "Today's limit is "+navUSDWords(sp.budget)+": you raised it, and it goes back at "+sp.reset+".")
-		} else {
-			lines = append(lines, "Its daily limit is "+navUSDWords(sp.budget)+"; a new day starts at "+sp.reset+".")
-		}
-	}
-	if sp.week != "" {
-		lines = append(lines, sp.week)
-	}
-	if len(lines) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString(`<details data-spend-details><summary class="` + ui.OfficerDisclosureClass + `">Spending details</summary><div class="flex flex-col gap-1 pb-1">`)
-	for _, l := range lines {
-		b.WriteString(`<p class="text-sm text-fg2">` + esc(l) + `</p>`)
-	}
-	b.WriteString(`</div></details>`)
+	b.WriteString(`</div>`)
 	return b.String()
 }
 
@@ -776,42 +811,60 @@ func (s *Server) officerUsageWeek(ctx context.Context, owner int64, id string) s
 	return fmt.Sprintf("Last 7 days: %d requests · about $%.2f (an estimate at list price).", reqs, cost)
 }
 
-// officerRunHTML is the Needs-you section's spend bar and run controls:
-// today's spend against today's limit (officerSpendHTML), held once the cap
-// stops it (the cap's own predicate, officers.Officer.OverBudget's rule over
-// the same sum), and — for a viewer who may write — Run now and Pause /
-// Resume.
+// officerRunHTML is the Budget card's spend bar and run controls, as
+// ONE compact strip: today's spend against today's limit (officerSpendHTML),
+// held once the cap stops it (the cap's own predicate,
+// officers.Officer.OverBudget's rule over the same sum), then one row of
+// simple buttons — Run now and Pause / Resume for a viewer who may control
+// it, and Edit limit (dailyLimitHTML) for one who may change the limit. A
+// host officer, which has no limit, says so in one muted line.
 func (s *Server) officerRunHTML(ctx context.Context, sc officerScope, v declaredOfficerView, controllable bool) string {
-	esc := html.EscapeString
 	if v.Backend != officers.BackendBuiltin {
 		return ""
 	}
 	now := s.officerNow()
-	budget, raised := s.officerBudgetOf(ctx, sc.Owner, v.ID, now)
+	bud := s.officerBudgetOf(ctx, sc.Owner, v.ID, now)
 	spent, read := s.officerSpentToday(ctx, sc.Owner, v.ID, now)
-	sp := officerSpend{read: read, spent: spent, budget: budget, raised: raised, reset: capResetWords(now), week: s.officerUsageWeek(ctx, sc.Owner, v.ID)}
-	if read && spendLevelOf(spent, budget) != spendUnder {
+	sp := officerSpend{read: read, spent: spent, budget: bud.today, raised: bud.raised, reset: capResetWords(now)}
+	if read && spendLevelOf(spent, bud.today) != spendUnder {
 		sp.raise = s.capRaiseFormHTML(ctx, sc, v.ID)
 	}
-	var b strings.Builder
-	b.WriteString(`<div class="flex flex-col gap-3 rounded-xl bg-bg px-3 py-3 ring-1 ring-inset ring-edge" id="officer-run">`)
-	b.WriteString(officerSpendHTML(sp))
+	var actions strings.Builder
 	if controllable {
-		form := func(suffix, label, cls string) string {
-			return `<form method="POST" action="` + esc(officersPagePath+"/"+url.PathEscape(v.ID)+suffix) + `">` + sc.ownerField() +
-				`<button type="submit" class="` + cls + ` ` + ui.OfficerRowButtonClass + `">` + label + `</button></form>`
-		}
-		b.WriteString(`<div class="` + ui.OfficerButtonRowClass + `" data-run-actions>`)
-		b.WriteString(form("/run", "Run now", adminButton))
-		if v.Paused != nil && *v.Paused {
-			b.WriteString(form("/resume", "Resume", adminQuiet))
-		} else {
-			b.WriteString(form("/pause", "Pause", adminQuiet))
-		}
-		b.WriteString(`</div>`)
+		actions.WriteString(runActionsHTML(sc, v))
+	}
+	limit := dailyLimitHTML(ctx, sc, v, bud, sp, s.officerUsageWeek(ctx, sc.Owner, v.ID))
+	if !officerOnHost(v) {
+		actions.WriteString(limit)
+	}
+	var b strings.Builder
+	b.WriteString(`<div class="flex flex-col gap-2" id="officer-run">`)
+	b.WriteString(officerSpendHTML(sp))
+	if actions.Len() > 0 {
+		b.WriteString(`<div class="` + ui.OfficerRunActionsClass + `" data-run-actions>` + actions.String() + `</div>`)
+	}
+	if officerOnHost(v) {
+		b.WriteString(limit)
 	}
 	b.WriteString(`</div>`)
 	return b.String()
+}
+
+// runActionsHTML is the Budget card's Run now and Pause / Resume, for a
+// viewer who may control the officer. 🔴 ICON BUTTONS (operator decision):
+// each one's name is its aria-label and its title (the tooltip), never
+// visible words; a 44px target each way (ui.OfficerRunIconButtonClass).
+func runActionsHTML(sc officerScope, v declaredOfficerView) string {
+	esc := html.EscapeString
+	form := func(suffix, label, icon, cls, attr string) string {
+		return `<form method="POST" action="` + esc(officersPagePath+"/"+url.PathEscape(v.ID)+suffix) + `" class="` + ui.OfficerRunFormClass + `">` + sc.ownerField() +
+			`<button type="submit" class="` + cls + ` ` + ui.OfficerRunIconButtonClass + `" aria-label="` + label + `" title="` + label + `" ` + attr + `>` + ui.OfficerRunIcon(icon) + `</button></form>`
+	}
+	out := form("/run", "Run now", ui.OfficerIconRunNow, adminButton, "data-run-now")
+	if v.Paused != nil && *v.Paused {
+		return out + form("/resume", "Resume", ui.OfficerIconResume, adminQuiet, "data-run-resume")
+	}
+	return out + form("/pause", "Pause", ui.OfficerIconPause, adminQuiet, "data-run-pause")
 }
 
 // navUSDWords is a budget in dollars, whole dollars without cents ("$10").
@@ -822,32 +875,16 @@ func navUSDWords(v float64) string {
 
 // --- what it did: the words the Recent activity feed draws (officer_activity.go) ---
 
-// itemKindWords is an item's kind as a person reads it.
-func itemKindWords(kind string) string {
-	switch kind {
-	case runNowKind:
-		return "A run you asked for"
-	case "scheduled.pass":
-		return "Its scheduled pass"
-	case builtin.DraftRefusedKind:
-		return "A refused draft"
-	case "plugin.reply":
-		return "A reply to one of your posts"
-	case "plugin.engagement":
-		return "Someone engaged with your posts"
-	case "plugin.note", "plugin.snapshot", "plugin.plan":
-		return "A note from its plugin"
-	case "session.stalled":
-		return "A stopped session"
-	}
-	return "A piece of work"
-}
+// itemKindWords is an item's kind as a person reads it
+// (officers.ItemKindWords, the one table: the wall-time cap's question names
+// the item with it too).
+func itemKindWords(kind string) string { return officers.ItemKindWords(kind) }
 
 // itemOutcomeWords is how an item ended (its status and outcome), in words.
 func itemOutcomeWords(status, outcome string) string {
 	switch {
 	case status == officers.StatusEscalated:
-		return "handed to you"
+		return needsYouPhrase
 	case outcome == "no_action":
 		return "nothing to do"
 	}
@@ -886,40 +923,6 @@ func sentWords(d plugins.Draft) string {
 		return "Liked a post on " + where
 	}
 	return "Posted on " + where
-}
-
-// --- the Officers list's Needs you ---------------------------------------------------
-
-// needsLink is one officer's line in the Officers list's combined Needs you.
-type needsLink struct {
-	name, href string
-	n          int
-}
-
-// needsSummaryHTML is the Officers list's combined Needs you: each officer
-// with something waiting on the viewer, how much, and a link to its section.
-func needsSummaryHTML(links []needsLink) string {
-	esc := html.EscapeString
-	total := 0
-	for _, l := range links {
-		total += l.n
-	}
-	var b strings.Builder
-	b.WriteString(`<section class="` + adminCard + `" id="officers-needs-you" data-needs-count="` + strconv.Itoa(total) + `"><h2 class="text-base font-semibold text-fg">Needs you` + needsCountHTML(total) + `</h2>`)
-	if total == 0 {
-		b.WriteString(`<p class="text-sm text-fg2">Nothing from your officers waits on you.</p></section>`)
-		return b.String()
-	}
-	b.WriteString(`<ul class="flex flex-col gap-1">`)
-	for _, l := range links {
-		if l.n == 0 {
-			continue
-		}
-		b.WriteString(`<li><a class="press flex min-h-[44px] items-center gap-2 rounded-lg px-2 text-sm text-fg hover:bg-s2" href="` + esc(l.href+"#"+officerNeedsYouID) + `" data-needs-officer><span class="min-w-0 flex-1 truncate">` +
-			esc(l.name) + `</span><span class="text-xs text-fg2">` + esc(plural(l.n, "decision")) + `</span></a></li>`)
-	}
-	b.WriteString(`</ul></section>`)
-	return b.String()
 }
 
 // unreadWords is a "new" count in words, "" for none.

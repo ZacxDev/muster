@@ -87,6 +87,12 @@ var browserListenerDoors = map[authz.Via]browserGrant{
 	authz.ViaToken:    browserServed,
 	authz.ViaDevice:   browserServed,
 	authz.ViaPageLink: browserServed,
+	// A mirrored session's share link (session_share.go): its holder opens
+	// it in a browser, with no account.
+	authz.ViaSessionLink: browserServed,
+	// A preview's chat token (preview_chat.go): the chat frame runs in the
+	// viewer's browser, inside the preview page.
+	authz.ViaPreviewChat: browserServed,
 }
 
 // browserListenerDoorlessRoutes is EVERY route that attaches no principal,
@@ -131,6 +137,10 @@ var browserListenerDoorlessRoutes = map[string]browserGrant{
 	"GET /ui-kit/v1/theme.css":              browserServed,
 	"GET /ui-kit/v1/icons.svg":              browserServed,
 	"GET /ui-kit/v1/kit.js":                 browserServed,
+	"GET /ui-kit/v1/pdf.mjs":                browserServed,
+	"GET /ui-kit/v1/pdf.worker.mjs":         browserServed,
+	// The preview chat's frame (preview_chat.go): framed by a preview page.
+	"GET /embed/preview-chat": browserServed,
 	// The Android app: its asset links, its sign-in origins and redeeming a
 	// pairing code (the code is the authority).
 	"GET /.well-known/assetlinks.json": browserServed,
@@ -138,16 +148,28 @@ var browserListenerDoorlessRoutes = map[string]browserGrant{
 	"POST /api/device/pair":            browserServed,
 	// A file attachment's signed link: a browser or the app opens it.
 	"GET /f/{id}": browserServed,
+	// A page's media stream (page_asset_stream.go): its HMAC cap is the
+	// credential, as /f/{id}'s is; a link's video plays wherever its shell is.
+	"GET /page-media/{cap}": browserServed,
 	// Liveness and the version (the CLI's version-skew check): no data.
 	"GET /health": browserServed,
+	// A new guest account through a full-access session link
+	// (session_guest.go): no account yet; the link in the body is the
+	// authority, as an invite's.
+	"POST /shared/join": browserServed,
 
 	// Machine-only: the mirror hub (it authenticates its own host token,
 	// internal/mirror), a deployment's probe, a plugin pairing itself, and the
 	// officer LLM proxy's catch-all (it serves nothing but a 404). All but
 	// /readyz are under a machine prefix too, which refuses them first; the
 	// rows stay so this table decides every doorless route.
-	"GET /mirror/connect":              browserRefused,
-	"POST /mirror/ask":                 browserRefused,
+	"GET /mirror/connect": browserRefused,
+	"POST /mirror/ask":    browserRefused,
+	// `muster host join` (host_join.go): a joining machine dials the main
+	// port, as muster-mirror does; its owner approves on the browser port.
+	"POST /mirror/join":                browserRefused,
+	"POST /mirror/join/wait":           browserRefused,
+	"POST /mirror/join/cancel":         browserRefused,
 	"GET /readyz":                      browserRefused,
 	"POST /plugin/v1/pair":             browserRefused,
 	"GET /plugin/v1/pair/{request_id}": browserRefused,
@@ -265,6 +287,7 @@ func (s *Server) refuseDoorOnBrowserListener(w http.ResponseWriter, r *http.Requ
 var browserListenerMachinePrefixes = []string{
 	"/agent", "/connect", "/llm", "/mcp",
 	"/mirror/connect", "/mirror/ask", "/mirror/ask-attachments", "/mirror/mcp", "/mirror/host", "/mirror/pages",
+	"/mirror/join", "/mirror/token-requests",
 	"/plugin/v1", "/runner",
 }
 

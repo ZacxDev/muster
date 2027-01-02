@@ -103,17 +103,26 @@ func TestAPullRequestRoutesQueuedPasteSurvivesPastThirtyMinutes(t *testing.T) {
 	}
 }
 
-func TestAChiefRoutesQueuedPasteIsCancelledPastThirtyMinutes(t *testing.T) {
+// TestAChiefRoutesQueuedPasteWaitsPastThirtyMinutes (REGRESSION): the chief's
+// route keeps its 30-minute deadline, but a paste still queued at it — the
+// session stayed busy — is no longer cancelled: the deadline moves
+// (plugins.waitForPaste), the paste stays queued and is delivered once the
+// session can take it. It used to be cancelled and handed back "never
+// delivered".
+func TestAChiefRoutesQueuedPasteWaitsPastThirtyMinutes(t *testing.T) {
 	f := newRouteFixture(t)
 	id := f.route(t, f.deliveredMessage(t, f.owner, f.chief.ID, "chief-aged"))
 	ageRoute(t, id, 31*time.Minute)
-	if n, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || n < 1 {
-		t.Fatalf("31m on: the sweep timed out %d (%v), want the chief's route", n, err)
+	if n, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || n != 0 {
+		t.Fatalf("31m on: the sweep timed out %d (%v), want 0", n, err)
 	}
-	if r := f.routeState(t, id); r.State != plugins.RouteTimedOut {
-		t.Fatalf("31m on: the route is %s, want timed_out", r.State)
+	if r := f.routeState(t, id); r.State != plugins.RouteRouted {
+		t.Fatalf("31m on: the route is %s, want routed", r.State)
 	}
-	if items := f.queued(t); len(items) != 1 || items[0].State != sendqueue.Cancelled {
-		t.Fatalf("31m on: the paste is %+v, want cancelled", items)
+	if items := f.queued(t); len(items) != 1 || items[0].State != sendqueue.Queued {
+		t.Fatalf("31m on: the paste is %+v, want still queued", items)
+	}
+	if out := f.deliver(t); !out.Sent || f.mirror.pastes() != 1 {
+		t.Fatalf("31m on: delivery %+v with %d paste(s); want sent, 1", out, f.mirror.pastes())
 	}
 }

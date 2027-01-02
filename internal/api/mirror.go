@@ -120,7 +120,17 @@ func (s *Server) mirrorCards(ctx context.Context, pinned pins.Set, focused focus
 	// "Show tmux sessions" (notify_prefs.go), the viewer's: read once, and
 	// only when an entry has a human name to add it to.
 	tmux, read := false, false
-	for _, m := range mirror.Ordered(hosts) {
+	ordered := mirror.Ordered(hosts)
+	// The repo chip's pull requests, what fleet_list weighs: from the cache
+	// only (session_repo_cache.go) — this render reads none.
+	var keys []string
+	for _, m := range ordered {
+		if k := m.SessionKey(); k != "" {
+			keys = append(keys, k)
+		}
+	}
+	prRepos := s.sessionPRReposFor(ctx, keys)
+	for _, m := range ordered {
 		name := focused.mirrorName(m)
 		// The pill's codename line and the dock row's: the one rule
 		// (tmuxPlace), so a list says exactly what a notification adds.
@@ -137,7 +147,7 @@ func (s *Server) mirrorCards(ctx context.Context, pinned pins.Set, focused focus
 		out = append(out, ui.MirrorCardView{Host: m.Host, Session: m.Session, Window: m.Window, Title: mirrorTitle(m), Label: m.Label,
 			TmuxAt: at, TmuxCode: code,
 			SessionName: name, ManualName: focused[focus.MirrorSubject(m.SessionKey())].Name.Manual, Qualifier: m.Qualifier, Kind: m.Kind(), Note: m.AgentNote, LiveCopy: m.LiveCopyWarning(), Online: m.Online, Interactive: m.Interactive, Claude: m.Claude, AgentView: m.AgentView(),
-			ActiveAt: m.ActiveAt(), Focus: focused.mirrorFocus(m.SessionKey()), FocusKey: m.SessionKey(), Repo: m.Repo, Work: m.Work, Previews: m.Previews, Color: m.Color,
+			ActiveAt: m.ActiveAt(), Focus: focused.mirrorFocus(m.SessionKey()), FocusKey: m.SessionKey(), Repo: m.Repo, GitHubRepo: m.GitHubRepo, PRRepos: prRepos[m.SessionKey()], Work: m.Work, Previews: m.Previews, Color: m.Color,
 			Pinned:   pinned.Mirror(pins.MirrorKey{Host: m.Host, Session: m.Session, Window: m.Window}),
 			HostIcon: ui.HostIconFor(ranks, m.Host), ChiefDispatch: m.Dispatch})
 	}
@@ -179,10 +189,13 @@ func (s *Server) teamMirrorCards(ctx context.Context) []ui.MirrorCardView {
 	var out []ui.MirrorCardView
 	for _, team := range teams {
 		for _, m := range mirror.Ordered(byTeam[team]) {
+			// No PRRepos: fleet_list lists the viewer's own hosts only
+			// (mirrorFocusEntries) and weighs no team session's pull
+			// requests, so a team chip is checkout-only, as fleet_list would be.
 			out = append(out, ui.MirrorCardView{Owner: team, Team: names[team], Host: m.Host, Session: m.Session, Window: m.Window,
 				Title: mirrorTitle(m), Label: m.Label, Qualifier: m.Qualifier, Kind: m.Kind(), Note: m.AgentNote, LiveCopy: m.LiveCopyWarning(),
 				Online: m.Online, Interactive: m.Interactive, Claude: m.Claude, AgentView: m.AgentView(), ActiveAt: m.ActiveAt(),
-				Repo: m.Repo, Work: m.Work, Color: m.Color, HostIcon: ui.HostIconFor(nil, m.Host)})
+				Repo: m.Repo, GitHubRepo: m.GitHubRepo, Work: m.Work, Color: m.Color, HostIcon: ui.HostIconFor(nil, m.Host)})
 		}
 	}
 	return out
@@ -361,7 +374,6 @@ func (s *Server) handleMirrorTerminalPage(w http.ResponseWriter, r *http.Request
 		// same name — the sidebar row's own qualifier (mirror.Qualified).
 		TitleQualifier: e.Qualifier,
 		RawName:        rawName,
-		BackHref:       ui.HomeLeavingMirrorPath(mirrorRef(e)),
 		Badge:          ui.MirrorBadgeText(h.Host),
 		BadgeHost:      h.Host,
 		BadgeHostIcon:  s.mirrorHostIcon(r.Context(), h.Host),
@@ -394,11 +406,9 @@ func (s *Server) handleMirrorTerminalPage(w http.ResponseWriter, r *http.Request
 	// -interactive host whose muster-mirror cannot paste into this pane (an
 	// older one, and no Claude Code here).
 	if h.Online {
-		c := ui.ComposerView{SendPath: ui.MirrorTerminalSendPath, Host: h.Host, Session: session, Window: e.Window,
+		c := s.withComposerTools(ui.ComposerView{SendPath: ui.MirrorTerminalSendPath, Host: h.Host, Session: session, Window: e.Window,
 			Placeholder: "Message…", Aria: "Send a message into this session", DisabledPlaceholder: "Cannot send here yet",
-			Nonce: newSendNonce(), Dictate: s.dictatePath(), Upload: s.uploadPath(),
-			DictateOff: s.dictatePath() == "", UploadOff: s.uploadPath() == "",
-			DraftKey: ui.MirrorDraftKey(draftUser(r.Context()), "terminal", h.Host, session, e.Window)}
+			DraftKey: ui.MirrorDraftKey(draftUser(r.Context()), "terminal", h.Host, session, e.Window)})
 		// The outcome of a send the browser submitted, which was answered with a
 		// redirect back here (composer.go).
 		c.Notice, c.NoticeOK = composerNotice(r)
@@ -413,7 +423,7 @@ func (s *Server) handleMirrorTerminalPage(w http.ResponseWriter, r *http.Request
 		case team && !teamOperatorOn(r):
 			c.Disabled, c.DisabledPlaceholder = MirrorTeamComposerNote, "Watching a team session"
 		case !h.Interactive:
-			c.Disabled, c.DisabledPlaceholder, c.DisabledSetting = ui.MirrorReadOnlyNote(h.Host), ui.MirrorReadOnlyPlaceholder, mirror.ViewOnlySetting
+			c.Disabled, c.DisabledPlaceholder, c.DisabledSetting = ui.MirrorViewOnlyComposerNote, ui.MirrorReadOnlyPlaceholder, mirror.ViewOnlySetting
 		case !e.CanPaste():
 			// Plain words; the host's exact refusal (an upgrade) is the ⓘ's.
 			c.Disabled, c.DisabledDetail = mirror.PlainWords(mirror.ErrPanePasteUnsupported, h.Host), mirror.ErrPanePasteUnsupported.Error()
@@ -423,6 +433,10 @@ func (s *Server) handleMirrorTerminalPage(w http.ResponseWriter, r *http.Request
 	if e.HasRenderedView() {
 		v.RenderedHref = mirrorRef(e).ViewPath()
 	}
+	// The back arrow goes back (ui.termBackScript): to where the reader was,
+	// else the window's Rendered view, else home leaving the window.
+	v.BackHref, v.BackLabel = ui.MirrorTerminalBack(mirrorRef(e), e.HasRenderedView())
+	v.BackHistory = true
 	v.TerminalOnly = e.TerminalOnlyReason()
 	v.LiveCopy = e.LiveCopyWarning()
 	// What the retired list's card said: "offline", and the host's note —

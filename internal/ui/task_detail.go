@@ -53,6 +53,9 @@ func TaskDetailPage(v TaskCardView, feat Features) g.Node {
 				Meta(Name("color-scheme"), Content("dark light")),
 				ThemeHead(),
 				docHead(feat.Brand),
+				// The sidebar's in-place router (nav_inplace.go): in the head, so its
+				// popstate listener is bound before htmx's.
+				navInPlaceScript(),
 				TitleEl(g.Text(heading+" · muster")),
 				Link(Rel("stylesheet"), Href(web.Asset("/static/app.css"))),
 				Script(Src(web.Asset("/static/vendor/htmx.min.js")), Defer()),
@@ -87,6 +90,8 @@ func TaskDetailPage(v TaskCardView, feat Features) g.Node {
 					hx("hx-ext", "sse"),
 					hx("sse-connect", "/events"),
 					taskDetailHeader(),
+					// The skip link's target (skip_link.go).
+					mainTargetBefore(),
 					Main(
 						// Width comes from contentWidth() — the SAME helper the shell's
 						// content column and header row use. Opening a task is the primary
@@ -114,6 +119,11 @@ func TaskDetailPage(v TaskCardView, feat Features) g.Node {
 				// The error toasts' host is the sidebar's (sidebarIn).
 				// Keep the card's relative timestamp ('10s', '30m') live.
 				relTimeScript(),
+				// "Confirm it's you" for the card's step-up gated Start agent form
+				// (data-step-up-form): the dialog and the script that asks before it
+				// posts. Drawn whether or not the form is, since a live re-render of
+				// the card can add the form.
+				g.If(v.StepUp != nil, g.Group([]g.Node{StepUpDialog(v.StepUp), g.Raw(StepUpFormScript)})),
 				// The edit form's type-Enter-to-chip tag input.
 				tagScript(),
 				// 🔴 THE FAILURE-FEEDBACK LISTENERS LIVE HERE, and they are the only
@@ -130,7 +140,7 @@ func TaskDetailPage(v TaskCardView, feat Features) g.Node {
 				// Sidebar open/close + the combobox the edit/dispatch forms use.
 				// It defines window.toast, which resyncScript's listeners call — so it
 				// must be present, and it is fine for it to load after them.
-				appScript(feat),
+				appScripts(feat),
 				// The worker, update toast and app badge — on every document, not
 				// just the shell, so an update is offered wherever the operator is.
 				pwaChrome(),

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"html"
 	"net/http"
 	"strconv"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/chiefusage"
+	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -112,6 +114,14 @@ func tokensText(t chiefusage.Tokens) string {
 		" · cache write " + num(t.CacheCreation) + ")"
 }
 
+// usageRangeClass and usageRangeSegClass are the range switch and each of its
+// segments, in the session view's Chat | Terminal switch's look (ui
+// viewToggle): one rounded track, the shown window filled, 44px tall.
+const (
+	usageRangeClass    = "inline-flex self-start overflow-hidden rounded-lg bg-s2 ring-1 ring-inset ring-line"
+	usageRangeSegClass = "press inline-flex min-h-[44px] items-center px-3 text-sm font-semibold transition "
+)
+
 func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 	if s.ext.ChiefUsage == nil {
 		http.NotFound(w, r)
@@ -128,17 +138,24 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 	}
 	esc := html.EscapeString
 	var b strings.Builder
-	b.WriteString(`<section class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line" data-testid="usage-page" data-days="` + strconv.Itoa(days) + `">
+	// The page is CARDS in the card grid (ui.NavCardGridClass): the window
+	// and its totals first, then one card per breakdown, so a wide screen
+	// shows them side by side instead of one long column.
+	b.WriteString(`<div class="flex min-w-0 flex-col gap-4" data-testid="usage-page" data-days="` + strconv.Itoa(days) + `"><div class="` + ui.NavCardGridClass + `">
+<section class="` + usageCardClass + `">
 <h1 class="text-balance text-base font-semibold text-fg">Usage</h1>
-<p class="text-sm text-fg2">What your chief cost, and how many plugin messages were placed without it. Tokens are the numbers its runtime reported for each turn.</p>
-<nav class="flex flex-wrap gap-2" aria-label="Window">
+<p class="text-sm text-fg2">What your chief cost.</p>
+<nav class="` + usageRangeClass + `" aria-label="Window">
 `)
+	// THE RANGE IS ONE SEGMENTED SWITCH (UI audit B30): two underlined links,
+	// neither marked as the one shown, became the session view's Chat |
+	// Terminal look — the shown window filled, aria-current="page".
 	for _, d := range usageWindows {
-		cur := ""
+		cur, cls := "", usageRangeSegClass+"text-fg2 hover:bg-s3"
 		if d == days {
-			cur = ` aria-current="page"`
+			cur, cls = ` aria-current="page"`, usageRangeSegClass+"bg-accent text-on-accent"
 		}
-		b.WriteString(`<a href="` + usagePath + `?days=` + strconv.Itoa(d) + `"` + cur + ` class="inline-flex min-h-[44px] items-center text-sm text-accent underline" data-usage-window="` +
+		b.WriteString(`<a href="` + usagePath + `?days=` + strconv.Itoa(d) + `"` + cur + ` class="` + cls + `" data-usage-window="` +
 			strconv.Itoa(d) + `">Last ` + strconv.Itoa(d) + ` days</a>
 `)
 	}
@@ -149,9 +166,9 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 		`" data-by-rule="` + strconv.FormatInt(t.ByRule, 10) + `" data-by-muster="` + strconv.FormatInt(t.ByMuster, 10) +
 		`" data-by-chief="` + strconv.FormatInt(t.ByChief, 10) + `" data-turns="` + strconv.FormatInt(t.Turns, 10) +
 		`" data-tokens="` + strconv.FormatInt(t.Tokens.Total(), 10) + `">
-<span class="text-sm font-semibold text-fg">` + num(t.Messages) + ` plugin messages · ` + strconv.FormatInt(t.WithoutChiefPercent(), 10) + `% without your chief</span>
-<span class="text-sm text-fg">` + num(t.ByRule) + ` by a rule · ` + num(t.ByMuster) + ` by muster's own paths · ` + num(t.ByChief) + ` by a chief turn` +
-		ruleFallbackText(t.Fallbacks) + `</span>
+<div class="flex items-center gap-1"><span class="text-sm font-semibold text-fg">` + num(t.Messages) + ` plugin messages · ` + strconv.FormatInt(t.WithoutChiefPercent(), 10) + `% without your chief</span>` +
+		ui.InfoSheetHTML(ui.InfoSheet{ID: "usage-placed", Label: "How the plugin messages were placed", Heading: "How they were placed",
+			Lead: num(t.ByRule) + ` by a rule · ` + num(t.ByMuster) + ` by muster's own paths · ` + num(t.ByChief) + ` by a chief turn` + ruleFallbackText(t.Fallbacks), Inline: true}) + `</div>
 <div class="flex items-center gap-1"><span class="text-sm text-fg" data-usage-replies>` + num(t.Turns) + ` chief ` + replyWord(t.Turns) + `</span>` +
 		ui.InfoSheetHTML(ui.InfoSheet{ID: "usage-tokens", Label: "Your chief's token counts", Heading: "Token counts",
 			Lead: UsageTokensNote, Code: num(t.Turns) + " chief " + replyWord(t.Turns) + " · " + tokensText(t.Tokens), Inline: true}) + `</div>
@@ -160,10 +177,11 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 		b.WriteString(`<span class="text-xs text-fg2">` + num(t.UnknownTurns) + ` of those turns reported no usage (counted as unknown, not free).</span>
 `)
 	}
-	b.WriteString("</div>\n")
+	b.WriteString("</div>\n</section>\n")
+	s.writeMessageOutcomes(r, &b, since)
 
 	section := func(title, testid string) {
-		b.WriteString(`<h2 class="text-sm font-semibold text-fg">` + title + `</h2>
+		b.WriteString(`<section class="` + usageCardClass + `"><h2 class="text-sm font-semibold text-fg">` + title + `</h2>
 <ul class="flex flex-col gap-2" data-testid="` + testid + `">
 `)
 	}
@@ -174,7 +192,16 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	section("By day", "usage-days")
-	for i := len(rep.Days) - 1; i >= 0; i-- {
+	// A WINDOW WITH NOTHING IN IT IS ONE LINE (UI audit B11), not a card per
+	// empty day.
+	quiet := true
+	for _, d := range rep.Days {
+		quiet = quiet && d.Messages == 0 && d.Turns == 0
+	}
+	if quiet {
+		b.WriteString(`<li class="text-sm text-fg2" data-usage-days-empty>Nothing in the last ` + strconv.Itoa(days) + ` days.</li>`)
+	}
+	for i := len(rep.Days) - 1; i >= 0 && !quiet; i-- {
 		d := rep.Days[i]
 		b.WriteString(`<li class="` + flowsCardClass + `" data-usage-day="` + d.Day.Format("2006-01-02") + `">
 <span class="text-sm font-semibold text-fg">` + d.Day.Format("Mon 2 Jan") + `</span>
@@ -185,7 +212,7 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 </li>
 `)
 	}
-	b.WriteString("</ul>\n")
+	b.WriteString("</ul></section>\n")
 
 	section("Messages by source", "usage-sources")
 	empty(len(rep.Sources), "No plugin messages in this window.")
@@ -196,7 +223,7 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 </li>
 `)
 	}
-	b.WriteString("</ul>\n")
+	b.WriteString("</ul></section>\n")
 
 	section("Chief tokens by source", "usage-by-source")
 	empty(len(rep.BySource), "No chief turns in this window.")
@@ -207,7 +234,7 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 </li>
 `)
 	}
-	b.WriteString("</ul>\n")
+	b.WriteString("</ul></section>\n")
 
 	section("Costliest senders", "usage-senders")
 	empty(len(rep.TopSenders), "No plugin message reached your chief in this window.")
@@ -218,7 +245,7 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 </li>
 `)
 	}
-	b.WriteString("</ul>\n")
+	b.WriteString("</ul></section>\n")
 
 	section("Rules", "usage-rules")
 	empty(len(rep.Rules), "No approved routing rules.")
@@ -234,12 +261,52 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 </li>
 `)
 	}
-	b.WriteString("</ul>\n")
+	b.WriteString("</ul></section>\n")
 	s.writeChiefSessionsUsage(r, &b, since)
-	b.WriteString(`<a href="` + routingRulesPath + `" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Routing rules</a>
+	b.WriteString(`</div><div class="flex flex-wrap gap-4">
+<a href="` + routingRulesPath + `" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Routing rules</a>
 <a href="` + answersPath + `" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Answers</a>
-</section>`)
+</div></div>`)
 	s.writeNavDocument(w, r, http.StatusOK, "Usage", "", false, b.String())
+}
+
+// messageOutcomeStore counts what came of the owner's messages (plugins.PGStore).
+type messageOutcomeStore interface {
+	MessageOutcomes(ctx context.Context, since time.Time) (plugins.MessageOutcomes, error)
+}
+
+// writeMessageOutcomes writes what came of the window's plugin messages: one count each.
+func (s *Server) writeMessageOutcomes(r *http.Request, b *strings.Builder, since time.Time) {
+	st, ok := s.ext.Plugins.(messageOutcomeStore)
+	if !ok {
+		return
+	}
+	o, err := st.MessageOutcomes(r.Context(), since)
+	b.WriteString(`<section class="` + usageCardClass + `" data-testid="usage-outcomes"><h2 class="text-sm font-semibold text-fg">What came of your messages</h2>
+`)
+	if err != nil {
+		s.logger.Printf("usage: what came of the messages: %v", err)
+		b.WriteString(problemNode("What came of your messages could not be read.") + "</section>\n")
+		return
+	}
+	b.WriteString(`<ul class="flex flex-col gap-2">
+`)
+	for _, l := range []struct {
+		key, text string
+		n         int64
+	}{
+		{"straight", "Went straight to a session", o.Straight},
+		{"placed", "Placed by a rule or by muster", o.Placed},
+		{"chief", "Dealt with by your chief", o.Chief},
+		{"settled", "Needed nothing", o.Settled},
+		{"unhandled", "Not dealt with", o.Unhandled},
+		{"waiting", "Still waiting", o.Waiting},
+	} {
+		b.WriteString(`<li class="flex items-center justify-between gap-3 text-sm text-fg" data-outcome="` + l.key + `" data-count="` +
+			strconv.FormatInt(l.n, 10) + `"><span>` + l.text + `</span><span class="font-semibold">` + num(l.n) + `</span></li>
+`)
+	}
+	b.WriteString("</ul></section>\n")
 }
 
 // writeChiefSessionsUsage writes the "Chief sessions on OpenRouter" section
@@ -253,13 +320,13 @@ func (s *Server) writeChiefSessionsUsage(r *http.Request, b *strings.Builder, si
 		return
 	}
 	rep, err := cs.store.SessionLLMReport(r.Context(), since)
-	b.WriteString(`<h2 class="text-sm font-semibold text-fg">Chief sessions on OpenRouter</h2>
+	b.WriteString(`<section class="` + usageCardClass + `"><h2 class="text-sm font-semibold text-fg">Chief sessions on OpenRouter</h2>
 <div class="flex flex-col gap-2" data-testid="usage-chief-sessions">
 `)
 	if err != nil {
 		s.logger.Printf("usage: chief sessions report: %v", err)
 		b.WriteString(problemNode("The chief sessions' spend could not be read."))
-		b.WriteString("</div>\n")
+		b.WriteString("</div></section>\n")
 		return
 	}
 	capText := "no per-session cap"
@@ -297,8 +364,11 @@ func (s *Server) writeChiefSessionsUsage(r *http.Request, b *strings.Builder, si
 </li>
 `)
 	}
-	b.WriteString("</ul>\n</div>\n")
+	b.WriteString("</ul>\n</div></section>\n")
 }
+
+// usageCardClass is one card of the Usage page.
+const usageCardClass = "flex min-w-0 flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line"
 
 // usd is a dollar amount for the page: cents, or four places under a dollar.
 func usd(v float64) string {

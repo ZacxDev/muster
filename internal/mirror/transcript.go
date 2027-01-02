@@ -99,9 +99,9 @@ func (hc *hostConn) pasted(id uint32, why, refusal string) {
 		return
 	}
 	if why != "" {
-		// The host posted an opencode message and heard no answer: it MAY
-		// have been admitted. That is unconfirmed, never "not sent".
-		if refusal == PasteRefusalOpenCodeUnconfirmed {
+		// The host handed a gated send over and nothing confirmed it: it MAY
+		// have been taken. That is unconfirmed, never "not sent".
+		if gatedKind(refusal, func(g GatedRefusals) string { return g.Unconfirmed }) {
 			ch <- unconfirmed{errors.New(why)}
 			return
 		}
@@ -147,9 +147,10 @@ func PasteGuardRefusal(err error) string {
 		return ""
 	}
 	switch pr.Refusal {
-	case PasteRefusalMultiplexer, PasteRefusalUnchecked, PasteRefusalOpenCode,
-		PasteRefusalOpenCodeOff, PasteRefusalOpenCodeUnbound, PasteRefusalOpenCodeNotIdle,
-		PasteRefusalOpenCodeSlash, PasteRefusalOpenCodeGone, PasteRefusalOpenCodeConflict, PasteRefusalOpenCodeMoved:
+	case PasteRefusalMultiplexer, PasteRefusalUnchecked, PasteRefusalOpenCode, PasteRefusalCodex:
+		return pr.Refusal
+	}
+	if _, ok := GatedRefusalTexts[pr.Refusal]; ok {
 		return pr.Refusal
 	}
 	return ""
@@ -466,7 +467,7 @@ func (h *Hub) PasteWindow(ctx context.Context, owner int64, host, session, windo
 				if o.Expect != nil {
 					return &SupersededError{Pasted: h.turn(owner, host, session, windowID).pasted}
 				}
-				return &OpenCodeNotIdleError{Status: st}
+				return &GatedNotIdleError{Runtime: rt, Status: st}
 			}
 			gated, since, agentSession = rt, s, as
 		} else if hc.pastePinned(session, windowID) {
@@ -589,7 +590,7 @@ type PasteOptions struct {
 // ShownSession names the agent session (Window.AgentSession) the sender's
 // view was showing when the message was written — the composer's, or the one
 // a queued row was stored with. A gated send goes only while the window shows
-// exactly that session (ShownSessionCheck); "" names none.
+// exactly that session (ShownSessionRefusal); "" names none.
 func ShownSession(id string) PasteOption { return func(o *PasteOptions) { o.Shown = id } }
 
 // PasteOptionsOf applies opts. A PasteWindow implementation reads its options
@@ -646,13 +647,15 @@ func (hc *hostConn) agentSession(session, id string) string {
 	return ""
 }
 
-// statusSince is the StatusSince hc lists for (session, window id), 0 for none.
+// statusSince is the StatusSince hc lists for (session, window id), as a message sees
+// it (Window.turn), 0 for none.
 func (hc *hostConn) statusSince(session, id string) int64 {
 	hc.mu.Lock()
 	defer hc.mu.Unlock()
 	for _, w := range hc.windows {
 		if w.Session == session && w.ID == id {
-			return w.StatusSince
+			_, since := w.turn()
+			return since
 		}
 	}
 	return 0
@@ -666,7 +669,7 @@ type gatedPaste struct {
 	since     int64
 	messageID string
 	// agentSession is the session the window list names for the window —
-	// which ShownSessionCheck has just required to be the one the message was
+	// which ShownSessionRefusal has just required to be the one the message was
 	// written for, when one was named (Msg.AgentSession): the only one the
 	// host may post to.
 	agentSession string
@@ -684,7 +687,7 @@ type gatedPaste struct {
 // because the window was not idle when it checked (nothing was sent).
 func GatedNotIdleRefusal(err error) bool {
 	var pr *PasteRefusedError
-	return errors.As(err, &pr) && pr.Refusal == PasteRefusalOpenCodeNotIdle
+	return errors.As(err, &pr) && gatedKind(pr.Refusal, func(g GatedRefusals) string { return g.NotIdle })
 }
 
 // pasteTo hands text to hc for (session, window id) and waits for the answer.

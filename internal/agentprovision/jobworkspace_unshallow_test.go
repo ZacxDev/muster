@@ -175,7 +175,7 @@ func TestACompleteCheckoutIsNotUnshallowed(t *testing.T) {
 }
 
 // TestAShallowCheckoutsUnshallowFromAMirrorCarriesItsUploadPack: from a
-// deploy-key pool's mirror, the unshallow is a fourth fetch line, and it too
+// deploy-key pool's mirror, the unshallow is a fifth fetch line, and it too
 // carries the mirror's --upload-pack.
 func TestAShallowCheckoutsUnshallowFromAMirrorCarriesItsUploadPack(t *testing.T) {
 	a, d := newWorkspaceAdapter(t)
@@ -189,14 +189,14 @@ func TestAShallowCheckoutsUnshallowFromAMirrorCarriesItsUploadPack(t *testing.T)
 	log := worktreetest.GitShim(t, os.Getenv("PATH"))
 	root := d.root
 	args := append([]string{"-c", jobOverlayScript, "muster-job-worktree", r.Checkout, filepath.Join(root, ".muster-jobs", "41"),
-		r.Commit, r.Origin, "7", r.Stray, up, "1", r.Default, "60"}, JobOverlayRootFiles...)
+		r.Commit, r.Origin, "7", r.Stray, up, "1", r.Default, "60", "", ""}, JobOverlayRootFiles...)
 	out, _ := execSh(args)
 	if !strings.Contains(out, ConfigRefNotOnDefaultBranchMessage) {
 		t.Fatalf("instrument: the script did not reach the default branch's fetch and its refusal: %s", out)
 	}
 	fetches := mirrorFetches(t, log, r.Origin)
-	if len(fetches) != 4 {
-		t.Fatalf("instrument: the shim saw %d fetch(es) from the mirror, want 4: %q", len(fetches), fetches)
+	if len(fetches) != 5 {
+		t.Fatalf("instrument: the shim saw %d fetch(es) from the mirror, want 5: %q", len(fetches), fetches)
 	}
 	if !slices.Contains(fetches[0], "--unshallow") {
 		t.Fatalf("the first fetch from the mirror is not the unshallow: %q", fetches[0])
@@ -209,7 +209,7 @@ func TestAShallowCheckoutsUnshallowFromAMirrorCarriesItsUploadPack(t *testing.T)
 	if !strings.HasPrefix(up, "git -c safe.directory=") || !slices.Contains(fetches[0], "--upload-pack="+wantUnshallow) {
 		t.Fatalf("the unshallow's --upload-pack is not %q: %q", wantUnshallow, fetches[0])
 	}
-	assertUploadPack(t, fetches[1:], up, 3)
+	assertUploadPack(t, fetches[1:], up, 4)
 	if got := worktreetest.Git(t, r.Checkout, "rev-parse", "--is-shallow-repository"); got != "false" {
 		t.Fatalf("the unshallow through the thread-limited upload-pack did not complete the checkout (%s)", got)
 	}

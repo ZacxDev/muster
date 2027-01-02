@@ -561,9 +561,14 @@ func TestPGStoreUnreadByAgent(t *testing.T) {
 	if err := store.MarkSessionRead(ctx, aOld.ID); err != nil {
 		t.Fatalf("mark old read: %v", err)
 	}
-	// New session: a user turn (never counted) + two assistant replies (unread).
+	// New session: a user turn (never counted) + two assistant replies (unread)
+	// — and, between them, a tool call and its result: the transcript's tool
+	// rows, never a message (an officer's chat stores them since its pane is
+	// the agent chat's). RED before the kind filter: A counted 4.
 	store.AddChatMessage(ctx, ChatMessage{AgentID: a.ID, SessionID: aNew.ID, Role: "user", Content: "go"})
 	store.AddChatMessage(ctx, ChatMessage{AgentID: a.ID, SessionID: aNew.ID, Role: "assistant", Content: "reply 1"})
+	store.AddChatMessage(ctx, ChatMessage{AgentID: a.ID, SessionID: aNew.ID, Role: "assistant", Kind: "tool_call", ToolID: "t-1", ToolName: "Bash", Content: "{}"})
+	store.AddChatMessage(ctx, ChatMessage{AgentID: a.ID, SessionID: aNew.ID, Role: "assistant", Kind: "tool_result", ToolID: "t-1", ToolName: "Bash", ToolOK: true, Content: "ok"})
 	store.AddChatMessage(ctx, ChatMessage{AgentID: a.ID, SessionID: aNew.ID, Role: "assistant", Content: "reply 2"})
 
 	// Agent B: a single unread assistant reply.

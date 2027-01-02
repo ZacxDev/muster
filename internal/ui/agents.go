@@ -38,8 +38,13 @@ type AgentCardView struct {
 	// internal/api; every surface draws it through sessionTitle.
 	SessionName sessionname.Name
 	Repo        string
-	Status      string // pending|provisioning|running|stopped|error
-	KickedOff   bool
+	Status      string // pending|provisioning|running|stopped|error|asleep
+	// Waking: something asked for this sleeping agent, and it is not up yet.
+	Waking    bool
+	// WaitingStarts is what waits for one of this chief's slots; set on its own
+	// owner's view of its page only.
+	WaitingStarts []WaitingStart
+	KickedOff bool
 	// KickoffOwed is agents.KickoffOwed for this agent: a kickoff message is
 	// stored and nothing delivered it. It renders as a badge BESIDE the status
 	// dot, never as a status value — see kickoffOwedBadge.
@@ -83,6 +88,22 @@ type AgentCardView struct {
 	// above the transcript and a marker on the sidebar row (agent_outcome.go).
 	Outcome       string
 	OutcomeReason string
+	// OutcomeFailure is a FAILED outcome's kind as stored (migration 0249),
+	// nil for one recorded before it was: the notice's words
+	// (outcomeReasonOf).
+	OutcomeFailure *TurnFailureKind
+	// OutcomeAt is when the outcome last changed, in microseconds since the
+	// epoch (0: never): the key the chief's failed-turn × posts back, so it
+	// dismisses only the failure it was drawn for.
+	OutcomeAt int64
+	// OutcomeDismissed: the owner dismissed the failure shown now (migration
+	// 0222), so neither the notice, the badge nor the sidebar marker is drawn.
+	// A newer failure clears it.
+	OutcomeDismissed bool
+	// ViewerOwns: the viewer is this agent's own person-owner (never true for
+	// a team's agent). The chief's failed-turn × is drawn only then, since
+	// only the owner can use it.
+	ViewerOwns bool
 	// Namespace is the agent's stored namespace, used only to spell the log command
 	// in the failed-kickoff remedy.
 	Namespace string
@@ -119,7 +140,7 @@ type AgentCardView struct {
 	// (officerOfRow: officerOf plus the instance being its officer's current
 	// runtime's), composed in cardViewIndexed and never re-derived here: an
 	// agent NAMED like an officer instance is not one. The sidebar draws such
-	// an instance through its officer's row in the Officers group (navOfficers).
+	// an instance through its officer's row in the Officers section (navOfficers).
 	Officer string
 	// CanRotateCredentials: the viewer may rotate this agent's credentials —
 	// its owner (a person's own agent) or a manager of the team that owns it —
@@ -180,6 +201,11 @@ type AgentCardView struct {
 	// Idle: in the Idle section (idle_section.go's InIdleSection), composed by
 	// MarkIdle; the sidebar draws it in its Idle group (navIdleGroup).
 	Idle bool
+	// StalledSince is when the agent's open stop opened, when it is a stall
+	// the classifier judged and that was not pushed (internal/api
+	// nav_stalled.go, stallMarkOnly); zero otherwise, or session state off.
+	// The sidebar row draws its Stalled mark from it (navStalledMark).
+	StalledSince time.Time
 }
 
 // lastActive is the entry's "active" time: LastActiveAt, or UpdatedAt when the
@@ -416,10 +442,14 @@ func WorkPollToken(w mirror.WindowWork) string {
 // announce it); the strip re-fetches on it (agentStripTrigger).
 const AgentsAwaitingEvent = "agents:awaiting"
 
+// StatusAsleep is the status an agent muster put to sleep is DRAWN with
+// (internal/api shownStatus). Its stored status is "stopped".
+const StatusAsleep = "asleep"
+
 // statusLabel is the agent-facing word for a stored agent status.
 func statusLabel(status string) string {
 	switch status {
-	case "running", "provisioning", "error", "stopped":
+	case "running", "provisioning", "error", "stopped", StatusAsleep:
 		return status
 	default:
 		return "pending"
@@ -495,7 +525,7 @@ const (
 // list (and inside the dropdown) until the real options load.
 func comboboxSkeleton() g.Node {
 	bar := func(w string) g.Node {
-		return Li(Class("px-3 py-2"), Div(Class("h-3 "+w+" animate-pulse rounded bg-s3/60")))
+		return Li(Class("px-3 py-2"), Div(Class("h-3 "+w+" animate-pulse motion-reduce:animate-none rounded bg-s3/60")))
 	}
 	return g.Group{bar("w-3/4"), bar("w-1/2"), bar("w-2/3")}
 }
@@ -564,16 +594,6 @@ func modelName(slug string) string {
 		return slug[i+1:]
 	}
 	return slug
-}
-
-// agentModelLabel is the short display label for an agent's configured model:
-// the slug with its leading "openrouter/" prefix trimmed, or "default" when unset
-// (cluster default wins).
-func agentModelLabel(slug string) string {
-	if strings.TrimSpace(slug) == "" {
-		return "default"
-	}
-	return shortModelLabel(slug)
 }
 
 // modelField is the LLM model selector: ONE consolidated searchable combobox
@@ -701,25 +721,23 @@ func modelFieldForDisplay(selected, note, displayOverride string) g.Node {
 	)
 }
 
-// lazyCombobox is a type-to-filter combobox whose option list lazy-loads from
-// optionsURL (hx-trigger load) into an animated skeleton — so the modal renders
-// instantly and never blocks on the GitHub API / DB. A hidden input (hiddenName)
-// carries the submitted value (full name for repos, note id for tasks). When
-// recentsKey is non-empty, recently-picked values float to the top (localStorage,
-// wired in appScript). Behaviour is delegated in appScript via data-combobox*.
-func lazyCombobox(fieldName, label, placeholder, hiddenName, optionsURL, recentsKey string) g.Node {
-	return lazyComboboxPreselect(fieldName, label, placeholder, hiddenName, optionsURL, recentsKey, "", "")
-}
-
-// lazyComboboxPreselect is lazyCombobox with an optional pre-selected value. When
-// presetValue is non-empty the hidden input is pre-filled with presetValue and the
-// visible input shows presetLabel — these are SIBLINGS of the lazy <ul>, so they
+// lazyComboboxPreselect is a type-to-filter combobox whose option list
+// lazy-loads from optionsURL (hx-trigger load) into an animated skeleton — so
+// the modal renders instantly and never blocks on the GitHub API / DB. A hidden
+// input (hiddenName) carries the submitted value (full name for repos, note id
+// for tasks). When recentsKey is non-empty, recently-picked values float to the
+// top (localStorage, wired in appScript). Behaviour is delegated in appScript
+// via data-combobox*.
+//
+// It takes an optional pre-selected value. When presetValue is non-empty the
+// hidden input is pre-filled with presetValue and the visible input shows
+// presetLabel — these are SIBLINGS of the lazy <ul>, so they
 // survive the options swap and an unchanged submit re-posts the selection. A
 // SEEDED quick-pick option (data-combobox-seed) for the same value is also rendered
 // at the top of the list so the pick is visible immediately on open (the lazy
 // hx-get later swaps the <ul> with the real task list, which includes this task as
-// a normal option). When presetValue is empty it renders EXACTLY like the plain
-// lazyCombobox (the task-less path stays byte-for-byte unchanged).
+// a normal option). When presetValue is empty it renders the plain combobox
+// (the task-less path stays byte-for-byte unchanged).
 func lazyComboboxPreselect(fieldName, label, placeholder, hiddenName, optionsURL, recentsKey, presetValue, presetLabel string) g.Node {
 	return lazyComboboxFollowing(fieldName, label, placeholder, hiddenName, optionsURL, recentsKey, presetValue, presetLabel, "")
 }

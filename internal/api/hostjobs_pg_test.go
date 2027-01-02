@@ -237,7 +237,17 @@ func (f *jobsFixture) notices(t *testing.T, job, host string) []attention.Ask {
 // pass for any extra one, and answers them all.
 func (f *jobsFixture) noticesSettled(t *testing.T, job, host string, n int) []attention.Ask {
 	t.Helper()
-	jobsEventually(t, strconv.Itoa(n)+" item(s) for job "+job, func() bool { return len(f.notices(t, job, host)) >= n })
+	jobsEventually(t, strconv.Itoa(n)+" item(s) for job "+job, func() bool {
+		// An item is filed first and recorded on its run just after: until
+		// then its buttons answer 404 and a success does not withdraw it.
+		recorded := 0
+		for _, a := range f.notices(t, job, host) {
+			if _, err := f.srv.hostJobs.RunByNotice(f.ownerCtx(), a.ID); err == nil {
+				recorded++
+			}
+		}
+		return recorded >= n
+	})
 	time.Sleep(150 * time.Millisecond)
 	return f.notices(t, job, host)
 }
@@ -446,8 +456,10 @@ func TestBlockOutputIsValidatedAndAnInvalidOneFailsTheRun(t *testing.T) {
 	if len(ns) != 1 {
 		t.Fatalf("%d Attention items for one invalid run; want exactly 1", len(ns))
 	}
-	want := "Job blocks on " + f.host + " ran, but its output is not a valid page, so the page was not changed: block 2 (marquee): unknown block type \"marquee\" (want markdown, question, choice, form, upload, approval, html, gallery, review or chat).\n\nIts stderr was empty."
-	if ns[0].Question != want || ns[0].Kind != attention.KindNotice || ns[0].Status != attention.Open {
+	want := "It ran, but what it produced is not a valid page, so the page was not changed: block 2 (marquee): unknown block type \"marquee\" (want markdown, callout, stats, sections, session, fleet, officers, page, question, choice, form, upload, approval, html, gallery, review or chat).\n\n" +
+		"What it is: Block report\nComputer: " + f.host + "\nHow it started: On its schedule\nHow long it ran: <d>\nLast worked: 24 hours ago\n" +
+		"This is: the first failure after 1 good run\nNext run: in 24 hours\n\nDetails: it printed no error output."
+	if normDuration(ns[0].Question) != want || ns[0].Kind != attention.KindNotice || ns[0].Status != attention.Open {
 		t.Fatalf("the item:\n%q (%s, %s)\nwant:\n%q (an open notice)", ns[0].Question, ns[0].Kind, ns[0].Status, want)
 	}
 	if got := f.noticeID(t, rs[0].ID); got != ns[0].ID {
@@ -485,8 +497,9 @@ func TestEachFailedRunRaisesExactlyOneAttentionItemWithItsStderrTail(t *testing.
 		t.Fatalf("the failing run: %+v", rf)
 	}
 	ns := f.noticesSettled(t, "fail", f.host, 1)
-	want := "Job fail on " + f.host + " failed: it exited with status 3.\n\nThe end of its stderr:\nfirst line\nboom: the backend said no"
-	if len(ns) != 1 || ns[0].Question != want || f.noticeID(t, rf.ID) != ns[0].ID {
+	want := "It stopped with an error (status 3).\n\nWhat it is: fail\nComputer: " + f.host + "\nHow it started: On its schedule\nHow long it ran: <d>\n" +
+		"Exit status: 3\nLast worked: never\nThis is: its first run\nNext run: in 24 hours\n\nDetails — the end of its error output:\nfirst line\nboom: the backend said no"
+	if len(ns) != 1 || normDuration(ns[0].Question) != want || f.noticeID(t, rf.ID) != ns[0].ID {
 		t.Fatalf("the exit's items: %d %+v\nwant one:\n%q", len(ns), ns, want)
 	}
 
@@ -494,8 +507,9 @@ func TestEachFailedRunRaisesExactlyOneAttentionItemWithItsStderrTail(t *testing.
 		t.Fatalf("the timed-out run: %+v", rsl)
 	}
 	ns = f.noticesSettled(t, "slow", f.host, 1)
-	want = "Job slow on " + f.host + " timed out: the host stopped it after its 1s limit.\n\nThe end of its stderr:\nwaiting on the remote"
-	if len(ns) != 1 || ns[0].Question != want || f.noticeID(t, rsl.ID) != ns[0].ID {
+	want = "It ran longer than its 1s time limit, so it was stopped.\n\nWhat it is: slow\nComputer: " + f.host + "\nHow it started: On its schedule\nHow long it ran: <d>\n" +
+		"Last worked: never\nThis is: its first run\nNext run: in 24 hours\n\nDetails — the end of its error output:\nwaiting on the remote"
+	if len(ns) != 1 || normDuration(ns[0].Question) != want || f.noticeID(t, rsl.ID) != ns[0].ID {
 		t.Fatalf("the timeout's items: %d %+v\nwant one:\n%q", len(ns), ns, want)
 	}
 

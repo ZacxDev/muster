@@ -69,18 +69,38 @@ func NewNonce() string {
 
 // Render is the whole turn: the preface, a blank line, then the fenced block.
 func (b Block) Render(nonce string) string {
-	markerRE := regexp.MustCompile("(?i)" + regexp.QuoteMeta(b.Marker))
-	nonceRE := regexp.MustCompile("(?i)" + regexp.QuoteMeta(nonce))
 	var s strings.Builder
 	s.WriteString(b.Preface + "\n\n")
 	s.WriteString("<<<" + b.Marker + " untrusted nonce=" + nonce + " count=" + strconv.Itoa(b.Count) + ">>>\n")
-	for _, line := range b.Lines {
-		line = markerRE.ReplaceAllLiteralString(line, MarkerPlaceholder)
-		line = nonceRE.ReplaceAllLiteralString(line, NoncePlaceholder)
-		s.WriteString(ContentPrefix + line + "\n")
+	if len(b.Lines) > 0 {
+		line := NewLiner(b.Marker, nonce)
+		for _, l := range b.Lines {
+			s.WriteString(line.Line(l))
+		}
 	}
 	s.WriteString("<<<end " + b.Marker + " nonce=" + nonce + ">>>\n")
 	return s.String()
+}
+
+// Liner writes one content line of a block with a given marker and nonce
+// exactly as [Block.Render] does — so a caller that sizes a block before
+// choosing its lines can render each candidate line once and sum the bytes.
+// Render writes every content line through it.
+type Liner struct{ markerRE, nonceRE *regexp.Regexp }
+
+// NewLiner is the content-line writer of a block carrying marker, rendered
+// with nonce.
+func NewLiner(marker, nonce string) Liner {
+	return Liner{markerRE: regexp.MustCompile("(?i)" + regexp.QuoteMeta(marker)),
+		nonceRE: regexp.MustCompile("(?i)" + regexp.QuoteMeta(nonce))}
+}
+
+// Line is the content line l as the block holds it: the marker word and the
+// nonce replaced, behind [ContentPrefix], ending in its newline.
+func (w Liner) Line(l string) string {
+	l = w.markerRE.ReplaceAllLiteralString(l, MarkerPlaceholder)
+	l = w.nonceRE.ReplaceAllLiteralString(l, NoncePlaceholder)
+	return ContentPrefix + l + "\n"
 }
 
 // openRE and closeRE are Render's two marker lines.

@@ -102,6 +102,7 @@ const RuleProposeTool = "routing_rule_propose"
 var toolOutcomes = map[string]string{
 	"route_to_session":      OutcomeRouted,
 	"route_many":            OutcomeRouted,
+	"call_invite":           OutcomeRouted,
 	"plugin_message_settle": OutcomeSettled,
 	"ask_owner":             OutcomeAsk,
 	"attention_ask":         OutcomeAsk,
@@ -188,6 +189,10 @@ type Turn struct {
 	// (agents.TurnUsage.Context) — what the chief chat's chip shows; valid when
 	// Known.
 	ContextTokens int64
+	// ContextWindow is the context window, in tokens, the runtime reported the
+	// turn ran on (agents.TurnUsage.Window): what ContextTokens is a share of.
+	// 0 when it reported none.
+	ContextWindow int64
 }
 
 // SessionContext is a chat session's context fill as its LATEST recorded turn
@@ -197,6 +202,9 @@ type Turn struct {
 type SessionContext struct {
 	Tokens int64
 	Model  string
+	// Window is the context window that turn's runtime reported it ran on
+	// (Turn.ContextWindow), 0 when it reported none.
+	Window int64
 	At     time.Time
 }
 
@@ -228,12 +236,15 @@ const (
 	HandlerTaskClaimed = "task_claimed"
 	HandlerRule        = "rule"
 	HandlerChief       = "chief"
+	// HandlerConversation: it continues a conversation one session is in (internal/api
+	// conversation_routes.go).
+	HandlerConversation = "conversation"
 )
 
 // MusterHandlers are the handlers that are muster's own deterministic paths
 // (neither a rule nor the chief).
 var MusterHandlers = []string{HandlerFleetReport, HandlerThread, HandlerClosedPR, HandlerPRRoute, HandlerMailResume, HandlerTaskEventMention,
-	HandlerTaskForward, HandlerTaskRoute, HandlerTaskBoard, HandlerTaskClaimed}
+	HandlerTaskForward, HandlerTaskRoute, HandlerTaskBoard, HandlerTaskClaimed, HandlerConversation}
 
 // Handling is who handled one inbound plugin message. RuleID is set exactly
 // for HandlerRule; FallbackRuleID for HandlerChief when a rule matched and its

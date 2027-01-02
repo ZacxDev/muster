@@ -12,7 +12,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// A ROUTE_REPLY CARD WHOSE ROUTE STOPPED WAITING IS CLOSED (migration 0203).
+// A ROUTE_REPLY CARD WHOSE ROUTE STOPPED WAITING IS CLOSED (migration 0282).
 //
 // A route_reply call on a machine the step-up gate covers files a card and
 // runs nothing until the owner confirms it (hostStepUpGate). The route it

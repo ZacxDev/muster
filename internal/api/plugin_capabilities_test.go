@@ -23,23 +23,33 @@ var pluginRouteCapabilities = map[string]string{
 	"POST /plugin/v1/drafts/claim":                 "messages",
 	"POST /plugin/v1/drafts/{id}/result":           "messages",
 	"POST /plugin/v1/drafts/{id}/renew":            "messages",
+	"POST /plugin/v1/readbacks/claim":              "messages",
+	"POST /plugin/v1/readbacks/{id}/answer":        "messages",
+	"POST /plugin/v1/post-metrics/claim":           "post_metrics",
+	"POST /plugin/v1/post-metrics/{id}/answer":     "post_metrics",
 	"POST /plugin/v1/tasks":                        "messages or tasks",
 	"GET /plugin/v1/tasks":                         "messages",
 	"POST /plugin/v1/task-writes/claim":            "messages",
 	"POST /plugin/v1/task-writes/{id}/result":      "messages",
 	"POST /plugin/v1/messages/{id}/owner-answered": "messages",
 	"POST /plugin/v1/handoffs/redeem":              "viewer or app",
+	// A preview gateway's pull of the session shares it admitted (session_preview.go).
+	"POST /plugin/v1/shares/check": "viewer",
+	// A preview gateway's chat tokens and closes (preview_chat.go).
+	"POST /plugin/v1/preview-chat/tokens": "viewer",
+	"POST /plugin/v1/preview-chat/close":  "viewer",
 	// The knock notification and its withdrawal (plugin_notify.go, meetings PR 1e).
 	"POST /plugin/v1/notify":         "app",
 	"DELETE /plugin/v1/notify/{ref}": "app",
 	// Which of a server app's subjects are live (plugin_server.go, core PR
 	// 1h): a server app's token alone; every personal token is 403.
-	"POST /plugin/v1/owners/check":                  "server app",
-	"GET /plugin/v1/drafts/checks":                  "draft_checks",
-	"POST /plugin/v1/drafts/{id}/check":             "draft_checks",
-	"POST /plugin/v1/drafts/{id}/media":             "draft_checks",
-	"GET /plugin/v1/content-entries/{id}/media/{n}": "draft_checks",
-	"PUT /plugin/v1/chief/instructions":             "chief_extension",
+	"POST /plugin/v1/owners/check":                              "server app",
+	"GET /plugin/v1/drafts/checks":                              "draft_checks",
+	"POST /plugin/v1/drafts/{id}/check":                         "draft_checks",
+	"POST /plugin/v1/drafts/{id}/media":                         "draft_checks",
+	"GET /plugin/v1/content-entries/{id}/media/{n}":             "draft_checks",
+	"GET /plugin/v1/drafts/{id}/task-media/{task}/{attachment}": "draft_checks",
+	"PUT /plugin/v1/chief/instructions":                         "chief_extension",
 	// Pairing (plugin_pairing.go): NO plugin token at all — the request
 	// carries none, the poll carries its poll secret.
 	"POST /plugin/v1/pair":             "none",
@@ -167,6 +177,13 @@ func TestEveryPluginRouteNamesOneCapability(t *testing.T) {
 			}
 			if refused, code := capabilityRefused(h, method, path, pgnChecksTok); refused {
 				t.Errorf("CONTROL %s with a draft_checks token: refused (%d); want it past the capability check", route, code)
+			}
+		case "post_metrics":
+			if !messagesRefused || !viewerRefused {
+				t.Errorf("%s: messages-only %d, viewer-only %d; want both 403, the route needs post_metrics", route, messagesCode, viewerCode)
+			}
+			if refused, code := capabilityRefused(h, method, path, pgnMetricsTok); refused {
+				t.Errorf("CONTROL %s with a post_metrics token: refused (%d); want it past the capability check", route, code)
 			}
 		case "server app":
 			if !messagesRefused || !viewerRefused || !appRefused {

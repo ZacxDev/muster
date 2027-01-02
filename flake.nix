@@ -142,6 +142,12 @@
           # and the CLI compiles `internal/agentspec` through `internal/api` (see
           # the `.sh` note above).
           || rel == "internal/agentspec/autosave.sh"
+          # 🔴 THREE FILES, NOT A SUFFIX: `internal/podstate/keep.go` embeds them
+          # (what a sleeping agent's files are kept and put back with), and the
+          # CLI compiles `internal/podstate` through `internal/api`.
+          || rel == "internal/podstate/common.pl"
+          || rel == "internal/podstate/keep.pl"
+          || rel == "internal/podstate/restore.pl"
           # 🔴 ONE FILE, NOT A SUFFIX: `cmd/muster/doctor.go` embeds the spoken
           # sample `muster doctor` sends through /transcribe. Without this row
           # `nix build .#muster-cli` dies with `pattern doctor_sample.wav: no
@@ -195,7 +201,7 @@
       #
       # ⚠ `go_1_26` TRACKS A SERIES, NOT A PATCH RELEASE. This binding holds
       # the MINOR version; the PATCH floor is held by `go.mod`'s `go` directive
-      # (`go 1.26.11`), which makes a toolchain older than that refuse to build
+      # (`go 1.26.12`), which makes a toolchain older than that refuse to build
       # the module at all. So a `flake.lock` whose `go_1_26` is below the floor
       # fails loudly instead of building an unpatched binary — move the lock
       # forward, never the directive back.
@@ -224,7 +230,7 @@
       # here with the value nix printed for the first fetch that actually
       # succeeded, and the `nix` CI job added with this change is what will
       # contradict it next time.
-      goVendorHash = "sha256-pemfRTHNl153YEGKfhanXzxvdK5cLGmNV0xYhQmqeEw=";
+      goVendorHash = "sha256-MUgmt4l4FziEFt0/reRMBYX8q1ywrXthP3ScVJe7yOs=";
 
       # goCheckPhase builds a check phase for one of this flake's Go
       # derivations. `testPaths` is the package pattern `go test` is given.
@@ -288,6 +294,9 @@
       #     deliberate — a build that needed a database would not be a build —
       #     but it means this phase covers the pure-Go half only.
       #   * races. CI runs `-race`; this does not, to keep a package build cheap.
+      #   * cmd/muster's deployed health-probe test, which reads the Dockerfile
+      #     and deploy/docker-compose.yml; it skips here (NIX_BUILD_TOP set,
+      #     file absent) and runs in the CI `test` job.
       goCheckPhase = testPaths: ''
         runHook preCheck
 
@@ -493,7 +502,7 @@
         # tree_test.go, and `internal/taskstatus`) and the host role's (what
         # the muster-mirror package checked before the one binary): the
         # untagged tests only — the real-tmux suite (`-tags tmuxit`) runs in
-        # CI's ccd-tmux job, and the nix sandbox has no tmux. git is a CHECK
+        # CI's tmux job, and the nix sandbox has no tmux. git is a CHECK
         # input only: the -agent-spawn tests build throwaway repositories
         # (with their own identity and no global config); at run time spawning
         # uses the host's own git, like tmux. tmux itself is the host's own;
@@ -730,6 +739,8 @@
           shellHook = ''
             echo "muster dev shell."
             echo
+            echo "while you iterate, the tests your change touches (vet, test; red on any skip or on no tests run):"
+            echo "    scripts/check-fast -race ./internal/<package> -run '^TestName\$'"
             echo "start the test database (prints the two exports you need):"
             echo "    make test-db"
             echo "the Go suite, with the database REQUIRED rather than skipped:"

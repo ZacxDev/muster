@@ -140,14 +140,6 @@ func runApprove(args []string, stdin io.Reader, stdout, stderr io.Writer) (code 
 	return 0
 }
 
-// approvalResponse maps the router's decision vocabulary onto the hook's,
-// through podagent.ApprovalResponse: 🔴 only the two spellings a human's approve
-// can produce map to allow; anything else, including "ignore" (a dismissed card)
-// and an empty value, defers.
-func approvalResponse(resp string) approvalDecision {
-	return fromRelay(podagent.ApprovalResponse(resp))
-}
-
 // decide files the request and waits for the answer.
 func (a approver) decide(ctx context.Context, ev permissionEvent) approvalDecision {
 	if a.base == "" || a.token == "" {

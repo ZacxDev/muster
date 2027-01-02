@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -28,6 +27,10 @@ import (
 //	                        pending drafts or its open batch in the chat
 //	officer_refusal_refile  ACT: the officer page's Re-file of a refusal
 //	officer_refusal_drop    ACT: the officer page's Drop of a refusal
+//
+// The set is officers.OwnStateTools, and officers.IsOwnStateTool is the one
+// test of it: ToolOffered, ToolCapability and dispatchOfficerTool all route
+// through it (TestTheOwnStateToolSetIsOneSet pins it to ownStateToolDefs).
 //
 // 🔴 SCOPED BY CONSTRUCTION. Each runs for the CALLER's officer
 // (dispatchOfficerTool: officerOf binds the calling agent to its officer, and
@@ -108,10 +111,9 @@ func officerDeciderRefusal(ctx context.Context) string {
 	return ""
 }
 
-// isOwnStateTool reports whether name is one of the own-state tools.
-func isOwnStateTool(name string) bool { return slices.Contains(officers.OwnStateTools, name) }
-
-// ownStateToolDefs are the own-state tools' definitions.
+// ownStateToolDefs are the own-state tools' definitions: one per name in
+// officers.OwnStateTools, the set officers.IsOwnStateTool tests (pinned
+// together by TestTheOwnStateToolSetIsOneSet).
 func ownStateToolDefs() []agents.ToolDef {
 	return []agents.ToolDef{
 		{Type: "function", Name: officers.ToolMyState,
@@ -169,10 +171,8 @@ func (s *Server) officerOwnStateTool(ctx context.Context, a agents.Agent, o offi
 	if name == officers.ToolMyState {
 		return s.officerMyState(ctx, o, arguments)
 	}
-	chat, lane := chatLaneCall(ctx)
-	uid, operator := officers.OperatorChatUser(chat)
-	// 🔴 THIS OFFICER'S chat with that person, not another officer's.
-	if !lane || !operator || chat != officers.OperatorChatID(uid, o.Owner, o.ID) {
+	uid, ok := operatorChatUserOf(ctx, o)
+	if !ok {
 		return toolErr(operatorChatOnly, name)
 	}
 	pctx, ok := s.chatPersonPrincipal(ctx, o, uid)
@@ -186,6 +186,21 @@ func (s *Server) officerOwnStateTool(ctx context.Context, a agents.Agent, o offi
 		return s.officerRefusalTool(ctx, pctx, o, name, arguments)
 	}
 	return toolErr("unknown tool %q", name)
+}
+
+// operatorChatUserOf is the person whose operator chat with officer o ctx's
+// tool call comes from (a lane verifyChatLaneCall marked); ok false for every
+// other call — the instance's primary, an HQ chat, a forged key, and 🔴
+// ANOTHER officer's chat with that person (OperatorChatID names the officer).
+// The acting own-state tools and officers.OperatorChatOnlyTool's tools are
+// run, and the latter listed, only when it is ok.
+func operatorChatUserOf(ctx context.Context, o officers.Officer) (int64, bool) {
+	chat, lane := chatLaneCall(ctx)
+	uid, operator := officers.OperatorChatUser(chat)
+	if !lane || !operator || chat != officers.OperatorChatID(uid, o.Owner, o.ID) {
+		return 0, false
+	}
+	return uid, true
 }
 
 // chatPersonPrincipal is ctx acting as person uid, the person in an operator
@@ -337,7 +352,8 @@ func (s *Server) officerStateOf(ctx context.Context, o officers.Officer, want fu
 	}
 	if want("budget") {
 		now := s.officerNow()
-		budget, raised := s.officerBudgetOf(octx, o.Owner, o.ID, now)
+		bud := s.officerBudgetOf(octx, o.Owner, o.ID, now)
+		budget, raised := bud.today, bud.raised
 		spent, read := s.officerSpentToday(octx, o.Owner, o.ID, now)
 		b := map[string]any{"daily_budget_usd": budget, "raised_for_today": raised, "spent_today_usd": spent, "readable": read,
 			"note": "A chat with your owner never stops on the budget: it is counted, never held back."}
@@ -512,32 +528,6 @@ func (s *Server) officerRefusalTool(ctx, pctx context.Context, o officers.Office
 	}
 	return toolJSON(map[string]any{"card_id": got.ID, "item_id": in.ItemID, "status": "waiting on your owner",
 		"note": "muster shows your owner a confirm card in this chat. Nothing is re-filed or dropped until they tap it: tell them the card is there."})
-}
-
-// refusalRetryAt is refusal item's Re-file default (refileDefault, the page's
-// own): the plugin's retry_at, when the refusal still waits on its owner and
-// names one Re-file can take.
-func (s *Server) refusalRetryAt(ctx context.Context, o officers.Officer, item int64, now time.Time) (time.Time, bool) {
-	list, err := s.officerStore.RefusalsAwaitingOwner(ctx, o.Owner, o.ID, now.Add(-builtin.RefusalWindow))
-	if err != nil {
-		return time.Time{}, false
-	}
-	for _, rf := range list {
-		if rf.Item == item {
-			return refileDefault(rf, now)
-		}
-	}
-	return time.Time{}, false
-}
-
-// refusalToolErr words a refused refile or drop as the page does
-// (refusalRefused).
-func (s *Server) refusalToolErr(o officers.Officer, name string, item int64, err error) string {
-	code, msg := refusalRefused(err)
-	if code == http.StatusInternalServerError {
-		s.logger.Printf("officers: %s: %s %d: %v", o.ID, name, item, err)
-	}
-	return toolErr("refusal %d: %s", item, msg)
 }
 
 // officerOwnerIsTeam reports whether owner is a team whose audit takes a

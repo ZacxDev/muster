@@ -120,6 +120,15 @@ type MirrorCardView struct {
 	// "" when the host did not say (an older muster-mirror). The palette finds
 	// the entry by it (switcherItems' Words); the entry's NAME is unchanged.
 	Repo string
+	// GitHubRepo is the GitHub <owner>/<name> the window's checkout's origin
+	// names (mirror.SessionView.GitHubRepo), "" when its host did not say.
+	// The repository rule: focus.RepoOf.
+	GitHubRepo string
+	// PRRepos is the repositories of the window's newest pull requests,
+	// newest first — what fleet_list weighs for its `repository`, from
+	// internal/api's cache (session_repo_cache.go) — nil when not known (no
+	// read yet, the fleet digest off). The repository rule: focus.RepoOf.
+	PRRepos []string
 	// Attention is the entry's attention count (cards_attention.go), drawn on
 	// its sidebar row (navAttentionPill), nil for none.
 	Attention *CardAttention
@@ -153,6 +162,15 @@ type MirrorCardView struct {
 	// the sidebar folds it into its collapsed Superseded group
 	// (navSupersededGroup). Collapse only: the window still runs and is listed.
 	Superseded bool
+	// StalledSince is when the window's open stop opened, when it is a stall
+	// the classifier judged and that was not pushed (internal/api
+	// nav_stalled.go, stallMarkOnly); zero otherwise, or session state off.
+	// The sidebar row draws its Stalled mark from it (navStalledMark).
+	StalledSince time.Time
+	// Managed is "active" or "paused" for a session its owner's chief keeps
+	// going (internal/api managed_sessions.go), "" for any other: the sidebar
+	// row's Managed mark (navManagedMark).
+	Managed string
 }
 
 // Ref is the entry's address.
@@ -250,22 +268,16 @@ func mirrorCardID(m MirrorCardView) string {
 	return "mirror-" + hex.EncodeToString(sum[:6])
 }
 
-// mirrorSessionTitle is a mirrored session's name as a page title: the
-// host's label when it sent one, with the raw tmux session name as its
-// tooltip; the session name alone otherwise.
+// mirrorEntryTitle is a mirrored entry's name as a page title: the host's
+// label when it sent one, with the raw tmux session name as its tooltip; else
+// title, what an entry with no label is called ("<session>:<window index>" for
+// a WINDOW; "" = the session name). A window with no label needs no tooltip —
+// its title already spells the session.
 //
 // 🔴 THE RAW NAME IS NO LONGER DRAWN BESIDE THE LABEL (operator ask: the
 // header's room goes to the session's tags, sessionTagsHead). It stays
 // findable: the tooltip, the Rendered view's full-title popover
 // (mirrorViewHeading), and the palette's words (switcherItems).
-func mirrorSessionTitle(label, session, class string) g.Node {
-	return mirrorEntryTitle(label, "", session, "", class)
-}
-
-// mirrorEntryTitle is mirrorSessionTitle for an entry that may be a WINDOW:
-// title is what an entry with no label is called ("<session>:<window index>";
-// "" = the session name). A window with no label needs no tooltip — its title
-// already spells the session.
 //
 // qualifier ("" = none) is what tells the entry apart from another listed
 // entry of the same name (mirror.SessionView.Qualifier). It is drawn AS PART

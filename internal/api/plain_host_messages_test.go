@@ -150,7 +150,7 @@ func TestNoTopLayerOfASessionPageSpellsAHostMessage(t *testing.T) {
 		// It says why, in words, and the ⓘ beside it holds the setting: the
 		// viewer is the password operator, an admin (a member's is withheld:
 		// ui's TestAViewOnlyNotesInfoShowsAnAdminTheSettingAndOthersAskYourAdmin).
-		if !strings.Contains(body, html.EscapeString(ui.MirrorReadOnlyNote("ws"))) {
+		if !strings.Contains(body, html.EscapeString(ui.MirrorViewOnlyComposerNote)) {
 			t.Errorf("%s: the composer does not say the computer is view-only", name)
 		}
 		note := body[strings.Index(body, `id="mv-readonly"`):]
@@ -232,7 +232,7 @@ func TestASessionPagesSocketErrorsArePlainWithTheExactTextInTheDetail(t *testing
 // same line drew raw): red at origin/main.
 func TestEveryComposerRefusalAboutAComputerIsPlain(t *testing.T) {
 	for _, code := range []string{noticeOffline, noticeGone, noticeWindowGone, noticeReadOnly, noticeNotClaude,
-		noticeUpgrade, noticeOpenCodeOff} {
+		noticeUpgrade, mirror.PasteRefusalOpenCodeOff, mirror.PasteRefusalCodexOff} {
 		n, ok := composerNotices[code]
 		if !ok {
 			t.Fatalf("CONTROL: no notice %q", code)
@@ -255,7 +255,7 @@ func TestEveryComposerRefusalAboutAComputerIsPlain(t *testing.T) {
 	// The opencode idle gate: its own plain words (busy, waiting), never the
 	// wrapped error's text.
 	for _, st := range []string{mirror.StatusBusy, mirror.StatusWaiting, ""} {
-		assertPlainLine(t, "the opencode idle gate ("+st+")", (&mirror.OpenCodeNotIdleError{Status: st}).Error())
+		assertPlainLine(t, "the opencode idle gate ("+st+")", (&mirror.GatedNotIdleError{Runtime: mirror.RuntimeOpenCode, Status: st}).Error())
 	}
 }
 

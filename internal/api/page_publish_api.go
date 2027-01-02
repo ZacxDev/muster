@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/pages"
 )
@@ -61,18 +61,24 @@ const pagePublishMaxBody = mirror.MaxMCPRequestBytes
 
 // pagePublishBody is the request.
 type pagePublishBody struct {
-	Title     *string         `json:"title"`
+	Title *string `json:"title"`
+	pageExtrasInput
 	Blocks    json.RawMessage `json:"blocks"`
 	Notify    bool            `json:"notify"`
 	IfVersion *int            `json:"if_version"`
+	// Capabilities, when present, ASKS the owner for them after the version is
+	// published (page_caps.go requestPageCaps): never a grant.
+	Capabilities *pageCapsInput `json:"capabilities"`
 }
 
 // handlePagePublishAPI answers 201 {page_id, version, title, size,
-// theme_notes?, phone_notes?}.
+// summary?, cover?, preview?, preview_video?, preview_shows, preview_notes?,
+// theme_notes?, phone_notes?, layout_notes?} (withPageExtras, withPagePreview,
+// withPageNotes). A request with no blocks publishes the current ones again.
 func (s *Server) handlePagePublishAPI(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	p, ok := authz.From(ctx)
-	if !ok || p.Team || p.UserID <= 0 || p.Via != authz.ViaToken {
+	p, ok := personalTokenPrincipal(ctx)
+	if !ok {
 		s.writeJSON(w, http.StatusForbidden, map[string]any{"error": PagePublishNeedPersonalToken})
 		return
 	}
@@ -96,18 +102,34 @@ func (s *Server) handlePagePublishAPI(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, code, map[string]any{"error": bad})
 		return
 	}
-	if !hasBlocks(in.Blocks) {
-		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "blocks is required: a list of blocks"})
-		return
-	}
-	title, blocks, size, refusal := pageVersionInput(in.Title, false, in.Blocks)
+	title, blocks, size, refusal := pageVersionInput(in.Title, false, in.Blocks, &in.pageExtrasInput)
 	if refusal != "" {
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": refusal})
 		return
 	}
+	video, notes, err := s.pagePreviewVideo(ctx, pages.Creator{AsOwner: p.UserID}, id, in.PreviewVideo)
+	if err != nil {
+		code := http.StatusBadRequest
+		if errors.Is(err, errPreviewVideoUnread) {
+			code = http.StatusBadGateway
+		} else if errors.Is(err, errPreviewVideoBusy) {
+			code = http.StatusServiceUnavailable
+		}
+		s.writeJSON(w, code, map[string]any{"error": err.Error()})
+		return
+	}
+	// A capability request is checked BEFORE anything is published, so a bad
+	// allowlist publishes nothing.
+	if in.Capabilities != nil {
+		if _, err := pages.ParseCaps(in.Capabilities.Capabilities, in.Capabilities.Origins, s.pageSelfHosts()); err != nil {
+			s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "capabilities: " + strings.TrimPrefix(err.Error(), pages.ErrCaps.Error()+": ")})
+			return
+		}
+	}
 	tok, _ := apiTokenFromContext(ctx)
 	pg, v, err := s.ext.Pages.AddVersionAsOwner(ctx, id, title, blocks, size, pages.OwnerPublish{
-		By: pagePublishLabel(tok.Name), IfVersion: in.IfVersion})
+		By: pagePublishLabel(tok.Name), IfVersion: in.IfVersion, Summary: in.Summary, Cover: in.Cover, Preview: in.Preview, PreviewVideo: video,
+		CurrentBlocks: blocks == nil})
 	if err != nil {
 		var stale *pages.StaleVersionError
 		switch {
@@ -128,12 +150,26 @@ func (s *Server) handlePagePublishAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	s.pageLiveWake(pg.ID)
 	if in.Notify {
 		s.pageUpdated(pagePublishSender(p.UserID, tok.ID), pageUpdatedRef{id: pg.ID, owner: pg.OwnerID, version: v.Version, title: pg.Title,
 			creator: pg.Creator, from: pagePublishFrom(tok.Name)})
 	}
-	s.writeJSON(w, http.StatusCreated, withPageNotes(map[string]any{"page_id": pg.ID, "version": v.Version, "title": pg.Title,
-		"size": pageSizeLine(size)}, blocks))
+	out := s.withPagePreview(ctx, withPageExtras(withPageNotes(map[string]any{"page_id": pg.ID, "version": v.Version, "title": pg.Title,
+		"size": pageSizeLine(v.SizeBytes)}, blocks), v), v, notes)
+	if in.Capabilities != nil {
+		// The owner is ASKED (a card, or the page's screen); the answer's
+		// "capabilities" says what is pending and what the page has.
+		by := pagePublishLabel(tok.Name)
+		req, bad := s.requestPageCaps(ctx, attention.Asker{System: true, Label: by}, toolCaller{}, pg, by, *in.Capabilities)
+		if bad != "" {
+			req = map[string]any{"error": bad}
+		}
+		delete(req, "next")
+		delete(req, "page_id")
+		out["capabilities"] = req
+	}
+	s.writeJSON(w, http.StatusCreated, out)
 }
 
 // readPagePublishBody reads the request under pagePublishMaxBody (413 past
@@ -153,7 +189,7 @@ func readPagePublishBody(w http.ResponseWriter, r *http.Request) (pagePublishBod
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
-		return in, "the body is one JSON object {title?, blocks, notify?, if_version?}: " + err.Error(), http.StatusBadRequest
+		return in, "the body is one JSON object {title?, summary?, cover?, preview?, preview_video?, blocks?, notify?, if_version?, capabilities?}: " + err.Error(), http.StatusBadRequest
 	}
 	if dec.More() {
 		return in, "the body is one JSON object, and something follows it", http.StatusBadRequest

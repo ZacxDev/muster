@@ -30,7 +30,8 @@ func newAgentCmd(a *app) *cobra.Command {
 		Use:   "agent",
 		Short: "Agent roster, name->id resolution, chat history, an agent's own task, and creating one",
 	}
-	cmd.AddCommand(newAgentLsCmd(a), newAgentResolveCmd(a), newAgentMessagesCmd(a), newAgentTaskCmd(a), newAgentCreateCmd(a), newAgentRmCmd(a))
+	cmd.AddCommand(newAgentLsCmd(a), newAgentResolveCmd(a), newAgentMessagesCmd(a), newAgentTaskCmd(a), newAgentCreateCmd(a), newAgentRmCmd(a),
+		newAgentContentSetCmd(a))
 	return cmd
 }
 
@@ -88,7 +89,8 @@ past replies.
 
 🔴 A TURN IS SEVERAL MESSAGES, NOT ONE. An assistant turn persists as ordered rows
 — narration ` + "`text`" + `, then ` + "`tool_call`" + ` (content = the raw JSON arguments), then
-` + "`tool_result`" + ` (content = the dispatch output, ` + "`toolOk`" + ` = whether it succeeded),
+` + "`tool_result`" + ` (content = the dispatch output, ` + "`toolOk`" + ` = whether it succeeded,
+` + "`toolMs`" + ` = how long the call took in milliseconds, when muster measured it),
 interleaved as they happened. ` + "`kind`" + ` is what tells them apart and ` + "`toolId`" + ` is what
 links a call to its result. Nothing here reassembles them: the interleaving IS the
 record.

@@ -14,7 +14,9 @@ Thanks for helping. Bug reports, fixes, docs and features are all welcome.
 
 You need Go (the version in `go.mod`), Docker and, to mirror a session, tmux;
 `nix develop` gives you Go and the Docker client (see [The gates](#the-gates));
-the Docker daemon and tmux are the host's own.
+the Docker daemon and tmux are the host's own. The tests also need git, GNU tar
+and **perl**: those of a sleeping agent's files run the scripts its container
+runs, and fail without it.
 [docs/development.md](docs/development.md) runs muster from source against a
 throwaway database (`make test-db`, then `make run`) and mirrors your own tmux
 sessions into it. `make help` lists every target.
@@ -96,21 +98,25 @@ priority, when its log is not enough.
 ```sh
 go build ./...                                        # build
 go vet ./...                                          # vet
-python3 tests/leakscan.py --self-test                 # the gate can REFUSE
-python3 tests/leakscan.py                             # the tree is clean
+make deadcode                                         # every unreachable function is in .github/deadcode-ledger.txt
+make leakscan                                         # the gate can REFUSE (self-test), then the tree is clean
 MUSTER_TEST_REQUIRE_DB=1 go test -race -cover ./...   # the suite
 make css-check                                        # the committed stylesheet is current
 make verb-ledger                                      # the built CLI has exactly its verbs
+make install-guide-test features-config-test          # INSTALL.md, the docs, the config and the front door agree
 go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -format json ./... > govulncheck.json \
   && python3 .github/scripts/vulngate.py --allowlist .github/govulncheck-allowlist.txt < govulncheck.json
                                                       # no REACHABLE known vulnerability
 ```
 
-`make check` is CI's full run of all but the last (govulncheck fetches the
-vulnerability database over the network: it is CI's `govulncheck` job).
+`make check` runs `vet deadcode test leakscan css-check verb-ledger
+install-guide-test features-config-test` (the Makefile's `check:` line is the
+authority). It does not run `go build ./...` (CI's `build` job does; `vet`
+compiles every package anyway) or govulncheck, which fetches the vulnerability
+database over the network and is CI's `govulncheck` job.
 
 🔴 **The Go toolchain is pinned by `go.mod`'s `go` directive**, which carries the
-patch (e.g. `go 1.26.11`), so an older toolchain refuses to build the module. Three
+patch (e.g. `go 1.26.12`), so an older toolchain refuses to build the module. Three
 other places must name the same Go minor: every Dockerfile's `FROM golang:<version>`,
 `flake.nix`'s `buildGo1NNModule`/`go_1_NN` (with `flake.lock` new enough to carry
 the directive's patch), and CI's `setup-go`, which follows `go.mod` through
@@ -150,23 +156,42 @@ without loading the machine ([Tests that do not load the
 machine](#tests-that-do-not-load-the-machine)):
 
 ```sh
-nice -n19 ionice -c3 go test -count=1 -race -run '^TestName$' ./internal/<package>/   # the tests you changed
-python3 tests/<name>_test.py                                                         # one repository check
-make leakscan                                                                        # before every push
+scripts/check-fast -race ./internal/<package> -run '^TestName$'   # the tests you changed
+python3 tests/<name>_test.py                                      # one repository check
+make leakscan                                                     # before every push
 ```
 
-A whole package, its Postgres-backed tests included, is CI's run, not yours.
-
-With `MUSTER_TEST_REQUIRE_DB=1` exported, a package whose store tests cannot
-reach the database fails instead of skipping (see above).
+`scripts/check-fast` runs `go vet` on the package, then its tests at low
+priority, and prints one PASS/FAIL line per tier with the first failure on top
+(the full log goes to a temp file it names). 🔴 **Use it rather than a bare
+`go test -run`**, which exits **0** having tested nothing in three cases: a
+`-run` pattern that matches nothing (`[no tests to run]`), a `-run` whose
+parent test matches but whose subtest part matches nothing (the parent
+passes), and a store test with no database (`--- SKIP`). check-fast pipes the
+run through `tests/verdict.py --local`, so each of these fails: every skip,
+zero verdicts, and go's `no tests to run` warning. A store test's skip is
+named as needing Postgres: `--db` runs it against a throwaway Postgres
+(`scripts/with-test-pg.sh`, from the dev shell) with
+`MUSTER_TEST_REQUIRE_DB=1`, so it runs rather than skips. check-fast prints
+what it does not cover (the packages that import yours, and the rest of CI);
+a whole package's Postgres-backed tests are CI's run, not yours.
 
 ### How CI gates a pull request
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every pull
-request: build and vet, the Go suite against Postgres (sharded, and failing if
-any test skipped), the repository checks in `tests/`, the leak gate,
+request: build and vet, the dead-code ledger (`make deadcode`), the Go suite
+against Postgres (sharded, and failing if any test skipped), the repository
+checks in `tests/`, the leak gate,
 `govulncheck` (no reachable known vulnerability), the stylesheet check, the real-tmux suites, the Nix outputs and the Helm chart. Its
 comments give each job's command, for reading a red one.
+
+The Lander moves `main` to exactly the commit its own run tested, so the run on
+`main` skips the tests when that run passed every one of them, and only
+publishes. Anything else on `main`, or a run it cannot read, is tested in full.
+
+Two more checks only report, and nothing waits on them: one looks for tests that
+cannot fail, the other, when you start it, for changes that make something slower
+([docs/testing.md](docs/testing.md#the-advisory-checks)). Read what they list.
 
 A **draft** pull request skips the slowest integration jobs (the browser suite,
 the release dry run, the image builds, the Helm chart on kind and the screenshot
@@ -253,6 +278,10 @@ Run it only when a pictured view changes, once, at low priority
 (`nice -n19 ionice -c3 make screenshots`), and never as a check: CI's `docshots`
 job is the check. Do not edit the images by hand.
 
+The drawings in `docs/img/how/` come from `scripts/gen-how-diagrams.py`, which
+reads the palette and the icons: run it after changing any of them
+(`tests/how_diagrams_test.py` is the check).
+
 ## Changing the schema
 
 Add a new numbered file in `internal/db/migrations/`. Do not edit `0001`.
@@ -301,9 +330,8 @@ A test runs on someone's workstation as well as on CI. It must not hammer the
 disk or the CPU there.
 
 - **Locally, run only the tests you changed, once, at low priority**, with
-  `-race` only on those:
-  `nice -n19 ionice -c3 go test -count=1 -race -run '^TestName$' ./internal/<package>/`.
-  CI runs the rest.
+  `-race` only on those: the command in [While you
+  iterate](#while-you-iterate-the-tests-your-change-touches). CI runs the rest.
 - **No stress or repeat runs locally**: no `-count` above 1, no `-cpu` lists,
   no loops. A flaky test is diagnosed from CI's logs and the
   code, and fixed by removing its timing dependency, never by re-running it
@@ -325,3 +353,15 @@ template: what the change does, what you ran, and what you could not run.
 branch is behind `main`, merge `main` into it and push, so CI runs on the
 combination, before asking for a merge — a reviewer who approved another PR before yours existed proved nothing
 about the combination.
+
+**Nobody merges by hand here.** Changes reach `main` only through muster's own
+merge queue, the Lander ([docs/lander.md](docs/lander.md)), and GitHub refuses
+every other push to `main`. When a pull request's own checks are green, a
+maintainer asks for it to be landed. Two independent reviewers read it, it is
+tested on top of the newest `main` together with what else is waiting, and it
+lands by itself or comes back with the reason. The Lander does not take a pull
+request from a fork: a maintainer brings your commits into a branch here first,
+and they stay yours.
+
+Keep a change small: one that is too large for the reviewers to read
+([the limits](docs/lander.md#the-reviewers)) is sent back to be split.

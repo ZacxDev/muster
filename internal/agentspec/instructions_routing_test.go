@@ -14,8 +14,11 @@ func TestTheRoutingSectionIsPinnedWhole(t *testing.T) {
 	const want = "## Your owner's ideas — send them to the session already on it " +
 		"When your owner, typing in this chat, asks you to pass an idea or a request to a session — " +
 		"\"send this to whoever is on X\", \"tell the session doing Y that …\" — find the session first. " +
-		"Call `mcp__muster__focus_search` with the subject's most distinctive words, and `mcp__muster__fleet_list` (or " +
-		"`mcp__muster__sessions_overview`) for what is live now, when your tool list has them. " +
+		"When they name a repository, a pull request, a branch or a task, call `mcp__muster__fleet_find` with it first: " +
+		"it answers the live sessions muster recorded on exactly that. Only for an open-ended subject, call " +
+		"`mcp__muster__focus_search` with its most distinctive words, and `mcp__muster__fleet_list` (or " +
+		"`mcp__muster__sessions_overview`) for what is live now, when your tool list has them; never use those to " +
+		"resolve a named repository, pull request, branch or task. " +
 		"When one mirrored session is clearly on it, call `mcp__muster__route_to_session` in your answer to that same " +
 		"message, with `text` — their request in your words, complete enough to act on alone — its " +
 		"`subject` (\"mirror:<claude session id>\") and `owner_asked: true`. muster checks that the turn " +

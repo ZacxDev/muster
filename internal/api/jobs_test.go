@@ -153,19 +153,27 @@ func (m *memJobs) ByIdempotencyKey(_ context.Context, key string) (jobs.Job, err
 	return jobs.Job{}, jobs.ErrNotFound
 }
 
-func (m *memJobs) Start(_ context.Context, id int64, acct string, sess int64) (bool, error) {
+func (m *memJobs) Start(_ context.Context, id int64, acct string, sess int64) (time.Time, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	j := m.rows[id]
 	if j.Status != jobs.StatusQueued {
-		return false, nil
+		return time.Time{}, false, nil
 	}
 	j.Status, j.StartedAt, j.CCAccount, j.SessionID = jobs.StatusRunning, time.Now(), acct, sess
 	m.rows[id] = j
-	return true, nil
+	return j.StartedAt, true, nil
 }
 
-func (m *memJobs) Finish(_ context.Context, id int64, o jobs.Outcome) (bool, error) {
+// Finish is the PG store's fenced Finish: only a job last started by the Start
+// that returned startedAt. A zero hold matches nothing, as `started_at = $6`
+// never matches a NULL started_at in Postgres.
+func (m *memJobs) Finish(_ context.Context, id int64, startedAt time.Time, o jobs.Outcome) (bool, error) {
+	return m.finish(id, func(j jobs.Job) bool { return !startedAt.IsZero() && j.StartedAt.Equal(startedAt) }, o)
+}
+
+// finish ends job id with o when it is not terminal and holds says so.
+func (m *memJobs) finish(id int64, holds func(jobs.Job) bool, o jobs.Outcome) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.finishCalls++
@@ -174,7 +182,7 @@ func (m *memJobs) Finish(_ context.Context, id int64, o jobs.Outcome) (bool, err
 		return false, errors.New("memJobs: the database is unreachable")
 	}
 	j := m.rows[id]
-	if j.Terminal() {
+	if j.Terminal() || !holds(j) {
 		return false, nil
 	}
 	j.Status, j.Reason, j.Error, j.FinishedAt = o.Status, o.Reason, o.Error, time.Now()
@@ -245,7 +253,7 @@ func (m *memJobs) Heads(_ context.Context, agentID int64, now time.Time) ([]jobs
 
 // FinishQueued is Finish, only for a job no runner holds: queued, and never
 // started or started past its deadline (the PG store's rule).
-func (m *memJobs) FinishQueued(ctx context.Context, id int64, o jobs.Outcome) (bool, error) {
+func (m *memJobs) FinishQueued(_ context.Context, id int64, o jobs.Outcome) (bool, error) {
 	m.mu.Lock()
 	j := m.rows[id]
 	queued := j.Status == jobs.StatusQueued && (j.StartedAt.IsZero() ||
@@ -254,7 +262,7 @@ func (m *memJobs) FinishQueued(ctx context.Context, id int64, o jobs.Outcome) (b
 	if !queued {
 		return false, nil
 	}
-	return m.Finish(ctx, id, o)
+	return m.finish(id, func(jobs.Job) bool { return true }, o)
 }
 
 // putQueued records a queued job directly, as a crashed process leaves one:

@@ -620,7 +620,10 @@ owner's accounts**:
   nor moves the agent. A job's turn is sent again on the same account up to 2
   times, 30 seconds and then 60 seconds later (within the job's `timeout_s`);
   if the last one is rate-limited too, the job fails `rate_limited` on its
-  account. A chat or officer turn is retried there with its own backoff, as
+  account. (A turn the agent's session was not ready for, `not_ready`, was never
+  typed: it is sent again every 5 seconds for up to 3 minutes, within the same
+  `timeout_s`, and the job then fails `not_ready`.) A chat or officer turn is
+  retried there with its own backoff, as
   before. A `claude-code` image from before the `usage_limit` mark sends none,
   so its usage-limit 429 is read the same way: the account is marked when a
   turn meets the CLI's usage-limit menu (the `409`). A job's retry is sent in
@@ -691,7 +694,13 @@ each event `{id, agent_id, agent, from, to, reason, resets_at?, at}`, newest
 first — and the latest one on the agent's page next to its account. muster logs
 one line per move: `ccfailover: agent <name> (id <n>): account_failover from
 alpha to beta, reason rate_limited, resets <time>`. None of them carries a
-token.
+token. When there is nowhere to move — `ccfailover: agent <name> stays on
+account <account> after <failure>: <why>` per agent, and `jobs: pool <pool>: no
+worker failed over: …` per pool submission — each line is logged once, then
+again only when it changes, after the agent (or a worker of the pool) was
+moved, or 10 minutes later with `(repeated <n> more time(s) since it was last
+logged)`: with every account cooling, every turn and every submission asks
+again, and logging each one flooded the log until the limit reset.
 
 ## Claude account usage
 
@@ -957,6 +966,18 @@ kept — the job keeps its status and `error` says
      own configuration would still rewrite that URL or add a header or
      credential, or if the `sha` is neither the fetched head nor an ancestor
      of it. `repo` is the agent's repository when the request names none;
+   - GitHub's `refs/pull/<pr>/head` can lag the pull request's real head for
+     an hour or more after a push. When the fetched head does not reach the
+     `sha`, muster asks GitHub's API for the pull request's head (with the
+     GitHub App's repository-scoped pull-request read when one is configured,
+     else unauthenticated, which answers for a public repository only). For a
+     pull request from a branch of the SAME repository it fetches that branch
+     (`refs/heads/<branch>`, into `refs/muster-jobs/<job_id>-branch`; on a
+     deploy-key pool the key holder fetches it into its mirror first) and
+     accepts the `sha` only when the branch's tip IS the API's head and the
+     `sha` is that tip or an ancestor of it. The `sha` is never fetched by
+     itself: GitHub serves any commit of a fork network by id. A pull request
+     from a fork, or an API that cannot answer, is refused as before;
    - with `base_sha`, that commit is fetched the same way, into
      `refs/muster-jobs/<job_id>-base`;
    - with `config_ref`, the commit is checked to be on the default branch
@@ -978,8 +999,10 @@ kept — the job keeps its status and `error` says
 5. With `result_path`, the file is read back through the provisioner's exec.
 6. A `sha` job's worktree is removed (`git worktree remove --force`, the
    directory if git left it, `git worktree prune`), and its fetched
-   pull-request, default-branch and base refs deleted. For a job without a
-   `sha`, the result file is deleted as above.
+   pull-request, config, base and branch refs deleted, and earlier jobs' CLI
+   transcripts older than 72 hours are pruned (see [a worker's
+   checkout](#a-workers-checkout-shallow-clones-and-left-behind-worktrees)).
+   For a job without a `sha`, the result file is deleted as above.
 
 7. For a `sha` job, still inside step 6 and while the job reads `running`:
    every other job worktree under `.muster-jobs/` and every
@@ -1047,6 +1070,52 @@ repository's serving `pack-objects` peaked at 1 thread and 312 MiB, against
 25 threads and 710 MiB without it (a second measurement, so the two serving
 figures differ from run to run). The wall times exclude the network.
 
+**A stale default branch.** A complete checkout has the same hole when its
+`origin/main` is old: nothing fetches it after the clone, so a pull request's
+fetch can offer only that old commit as common ground and downloads every
+default-branch commit since — and the job's ref is deleted afterwards, so the
+next job downloads them again, into another pack nothing references. Measured
+on a review worker weeks past its clone: a ~110 MB pack per job, hundreds a
+day. So in step 3, before the pull request's fetch, the repository's default
+branch (`HEAD` of the same URL or mirror, with the same refusals) is fetched
+into **`refs/muster-cache/default-branch`**, a ref no job owns: step 6 and the
+sweep delete `refs/muster-jobs/*` only. That fetch is then incremental, and
+the pull request's brings its own commits only. Its failing never fails the
+job. The ref is not a source of trust: the overlay's source is still
+`origin/HEAD` or a `config_ref` checked against the default branch. On a pool
+with a deploy key the fetch is from the key holder's mirror, so the holder
+refreshes the mirror's own default branch from the repository on every job
+(before the pull request's fetch); otherwise the mirror's would stay where its
+clone left it for the pod's whole life.
+
+**The checkout's gc.** The job's fetches run git's auto-gc, which repacks the
+whole checkout, and a checkout holding hundreds of packs could not finish one
+inside the agent's container. So the worktree script writes into the
+checkout's own configuration, before its fetches: `core.packedGitLimit=256m`
+and `core.packedGitWindowSize=32m` (how much of the packs is mapped into
+memory at once), `pack.threads=1` and `pack.windowMemory=256m` (a repack that
+computes deltas), and `gc.cruftPacks=true` (unreachable objects go to one
+cruft pack rather than loose files). Measured on a copy of a ~800,000-object
+repository with 60 extra overlapping packs: `git gc` peaked at ~320 MiB of
+anonymous memory either way, and at ~2.7 GiB of mapped packs with git's
+defaults against 275 MiB with these.
+
+**Job transcripts.** Each job's turn runs in a fresh CLI session in the job's
+own worktree, so the CLI keeps its transcript in a project directory of its
+own under `<CLAUDE_CONFIG_DIR>/projects/` (the worktree's path with every
+character that is not an ASCII letter or digit replaced by `-`). The CLI's own
+clean-up keeps them 30 days, which on a review worker is tens of thousands of
+directories. So step 6 also removes the project directories of earlier jobs
+(named for `.muster-jobs/<job id>`, never the agent's own checkout's) in
+which nothing — the directory or a file in it — was modified in the last
+**72 hours**: longer than ccd's 48-hour usage read-back, which counts the
+pod's usage from them. A directory's own time is not enough, because a lane
+can keep appending to its transcript for more than a day after the directory
+was made. At most 500 old directories are looked at per job, so a backlog is
+worked off over several jobs. The prune is its own exec after the removal's,
+bounded on its own (1 minute): its failing or running out of time never fails
+the removal.
+
 **Left-behind worktrees.** A job's worktree is removed by the server running
 the job, so a server that stops or crashes mid-turn (see [What it does not
 do](#what-it-does-not-do)) left it, and its refs, behind. Step 7 sweeps them:
@@ -1082,7 +1151,10 @@ does not change the job's outcome; what it removed is logged.
   failed `interrupted` by the reaper, which runs at boot and every minute and
   fails a job only once it is past its own deadline: a `running` job at
   `started_at` + `timeout_s` + 5 minutes, a `queued` one at `created_at` + 2h40m
-  (the longest a queued job can wait: 4 jobs × (2100 s + 5 minutes)). So a job
+  (the longest a queued job can wait: 4 jobs × (2100 s + 5 minutes)). Its
+  `error` says "nothing was sent to the agent" only for a job that never
+  started; a job an [account failover](#account-failover) re-queued after its
+  turn ran says the agent may have done the work. So a job
   can read `running` for up to that long after its server died, and a job the
   other server of a rolling update is still running is never failed by the new
   one. ⚠ **A crashed server's running job holds its agent until then**: nothing
@@ -1096,7 +1168,10 @@ does not change the job's outcome; what it removed is logged.
   This is deliberate: muster keeps no per-server lease that could tell a dead
   server's job from a live one. A job re-queued by an [account
   failover](#account-failover) is held the same way, for its own server, until
-  its start's deadline. The same pass ends a job orphaned by a crash in muster or by an outcome
+  its start's deadline. Past it, another server may start the job again; the
+  first server's outcome is then not recorded (each outcome write names the
+  start it belongs to, and that server logs `outcome … not recorded`), so the
+  result that lands is the run that holds the job. The same pass ends a job orphaned by a crash in muster or by an outcome
   it could not record (the write is retried 3 times first). The agent may have
   done some of the work, so re-submitting is the caller's call. A server that
   stops or crashes mid-job also leaves that job's worktree on the agent's

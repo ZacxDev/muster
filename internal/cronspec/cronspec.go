@@ -92,7 +92,10 @@ func parseCronField(s string, fd cronField) (uint64, error) {
 				hi = fd.max
 			}
 		}
-		if lo < fd.min || hi > fd.max {
+		// lo > fd.max too: "60/5" makes lo 60 and hi the max (59), so the
+		// range check alone saw nothing out of bounds and the field allowed
+		// NO value — an expression that parsed and could never fire.
+		if lo < fd.min || hi > fd.max || lo > fd.max {
 			return 0, fmt.Errorf("%s: %q is outside %d..%d", fd.name, part, fd.min, fd.max)
 		}
 		for v := lo; v <= hi; v += step {

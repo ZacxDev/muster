@@ -90,8 +90,8 @@ func newOfficerDeclaredCmds(a *app) []*cobra.Command {
 			return a.officerCall(cmd, http.MethodGet, officerDeclaredRoute, nil, nil, nil)
 		},
 	}
-	var name, charterFile, runtime, host, repo, idle, poll, model string
-	var connectors, readRepos []string
+	var name, charterFile, runtime, host, agentCLI, repo, idle, poll, model string
+	var connectors, readRepos, starters []string
 	var maxInstances int
 	var paused bool
 	create := &cobra.Command{
@@ -109,12 +109,18 @@ scratch directory); an older muster-mirror needs --repo.`,
 			body := map[string]any{"id": args[0], "name": name, "runtime": runtime, "host": host, "repo": repo,
 				"connectors": connectors, "read_repos": readRepos, "max_instances": maxInstances,
 				"idle_scale_to_zero_after": idle, "poll_interval": poll, "model": model, "paused": paused}
+			if agentCLI != "" { // sent only when asked for: an older server refuses the field
+				body["agent_cli"] = agentCLI
+			}
 			if charterFile != "" {
 				data, err := readBodyFile(charterFile, cmd.InOrStdin())
 				if err != nil {
 					return err
 				}
 				body["charter"] = string(data)
+			}
+			if len(starters) > 0 {
+				body["policy"] = map[string]any{starterPromptsKey: starters}
 			}
 			return a.officerCall(cmd, http.MethodPost, officerDeclaredRoute, nil, nil, body)
 		},
@@ -124,6 +130,7 @@ scratch directory); an older muster-mirror needs --repo.`,
 	f.StringVar(&charterFile, "charter-file", "", "read the charter from this file, or - for stdin (never from argv)")
 	f.StringVar(&runtime, "runtime", "auto", "pod, host or auto")
 	f.StringVar(&host, "host", "", "the mirror host of a --runtime host officer")
+	f.StringVar(&agentCLI, "agent-cli", "", "what it runs as on a machine: claude (the default) or codex")
 	f.StringVar(&repo, "repo", "", "its repository, owner/name (optional for a host officer on a current muster-mirror)")
 	f.StringSliceVar(&connectors, "connector", nil, "a connector its instances may request (repeatable)")
 	f.StringSliceVar(&readRepos, "read-repo", nil, "a public repository it reads with no approval (repeatable; pods only)")
@@ -132,6 +139,7 @@ scratch directory); an older muster-mirror needs --repo.`,
 	f.StringVar(&poll, "poll", "", "how often its queue is read (default 1m, at least 10s)")
 	f.StringVar(&model, "model", "", "its pods' model (default: the account's)")
 	f.BoolVar(&paused, "paused", false, "create it switched off")
+	f.StringArrayVar(&starters, "starter", nil, starterFlagHelp)
 	switchCmd := func(verb, route, short string) *cobra.Command {
 		return &cobra.Command{
 			Use: verb + " <type>:<area>", Short: "POST " + route + " — " + short, Args: cobra.ExactArgs(1),
@@ -164,6 +172,39 @@ func (a *app) officerCall(cmd *cobra.Command, method, tmpl string, params map[st
 	return a.emit(raw)
 }
 
+// starterPromptsKey is the policy key of a type's starter prompts, which the
+// server requires on every create and replace of a type: 3 to 5 plain lines
+// of at most 120 characters (internal/officers/builtin, CheckStarterPrompts).
+const starterPromptsKey = "starter_prompts"
+
+const starterFlagHelp = "a starter prompt its empty chat offers (repeatable; 3 to 5 lines of at most 120 characters, required)"
+
+// policyWithStarters is --policy (a JSON object, "" for none) with
+// --starter's prompts set under starterPromptsKey: nil when neither is given.
+// Both naming the prompts is a usage error: one place says them.
+func policyWithStarters(policy string, starters []string) (json.RawMessage, error) {
+	m := map[string]any{}
+	if strings.TrimSpace(policy) != "" {
+		if err := json.Unmarshal([]byte(policy), &m); err != nil || m == nil {
+			return nil, failf(exitUsage, "--policy is not a JSON object")
+		}
+	}
+	if len(starters) > 0 {
+		if _, ok := m[starterPromptsKey]; ok {
+			return nil, failf(exitUsage, "give the starter prompts once: with --starter or in --policy, not both")
+		}
+		m[starterPromptsKey] = starters
+	}
+	if strings.TrimSpace(policy) == "" && len(starters) == 0 {
+		return nil, nil
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
 func newOfficerTypeCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{Use: "type", Short: "Officer types: a key, a name and a charter (versioned)"}
 	ls := &cobra.Command{
@@ -179,6 +220,7 @@ func newOfficerTypeCmd(a *app) *cobra.Command {
 		},
 	}
 	var name, charterFile, policy string
+	var starters []string
 	put := &cobra.Command{
 		Use:   "put <key>",
 		Short: "PUT " + officerTypeRoute + " — create or replace a type (a changed charter bumps its version)",
@@ -192,18 +234,20 @@ func newOfficerTypeCmd(a *app) *cobra.Command {
 				return err
 			}
 			body := map[string]any{"name": name, "charter": string(data)}
-			if strings.TrimSpace(policy) != "" {
-				if !json.Valid([]byte(policy)) {
-					return failf(exitUsage, "--policy is not JSON")
-				}
-				body["policy"] = json.RawMessage(policy)
+			pol, err := policyWithStarters(policy, starters)
+			if err != nil {
+				return err
+			}
+			if pol != nil {
+				body["policy"] = pol
 			}
 			return a.officerCall(cmd, http.MethodPut, officerTypeRoute, map[string]string{"key": args[0]}, nil, body)
 		},
 	}
 	put.Flags().StringVar(&name, "name", "", "the type's display name")
 	put.Flags().StringVar(&charterFile, "charter-file", "", "read the charter from this file, or - for stdin (required)")
-	put.Flags().StringVar(&policy, "policy", "", "the type's policy, a JSON object (default {})")
+	put.Flags().StringVar(&policy, "policy", "", "the type's policy, a JSON object (default {}); it must carry "+starterPromptsKey+" unless --starter gives them")
+	put.Flags().StringArrayVar(&starters, "starter", nil, starterFlagHelp)
 	del := &cobra.Command{
 		Use: "delete <key>", Short: "DELETE " + officerTypeRoute + " — refused while an officer names it", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -252,12 +296,27 @@ default (--enabled=true, --mode live, no escalation recipients besides you).
 	put.Flags().BoolVar(&enabled, "enabled", true, "the officer's switch")
 	put.Flags().StringVar(&mode, "mode", "live", "live, or shadow (escalations recorded, never notified)")
 	put.Flags().StringVar(&escalate, "escalate-to", "", "comma-separated user ids its escalations also reach")
+	var withHistory bool
 	del := &cobra.Command{
-		Use: "delete <type>:<area>", Short: "DELETE " + officerDefRoute + " — refused while it has items or schedules", Args: cobra.ExactArgs(1),
+		Use: "delete <type>:<area>", Short: "DELETE " + officerDefRoute + " — refused while it has items or schedules",
+		Long: `Delete an officer. Refused while it has items or schedules: they are its
+history, and a plain delete never takes them.
+
+--with-history asks to delete a RETIRED officer (switched off, not named by
+MUSTER_OFFICERS, no unfinished items) together with its whole history. That
+cannot be undone, so it needs its owner, recently signed in, in the browser:
+the server refuses it from any token and names the officer's page, where
+"Delete, including its history" does it.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return a.officerCall(cmd, http.MethodDelete, officerDefRoute, map[string]string{"officer": args[0]}, nil, nil)
+			var q url.Values
+			if withHistory {
+				q = url.Values{"with_history": {"true"}}
+			}
+			return a.officerCall(cmd, http.MethodDelete, officerDefRoute, map[string]string{"officer": args[0]}, q, nil)
 		},
 	}
+	del.Flags().BoolVar(&withHistory, "with-history", false, "delete a retired officer with its history (answered with the officer's page: it needs a fresh sign-in there)")
 	cmd.AddCommand(ls, put, del)
 	return cmd
 }

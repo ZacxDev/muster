@@ -188,7 +188,10 @@ type sharedApproval struct {
 // a standing grant that could not be recorded only means the next agent asks.
 func (s *Server) shareApproval(ctx context.Context, g connectors.Grant, via connectors.DecisionSource) sharedApproval {
 	var out sharedApproval
-	if s.ext.Agents == nil || !g.Usable() {
+	// 🔴 AN EXPIRING APPROVAL IS NEVER SHARED (migration 0229): it is a
+	// time-boxed decision about this agent, and a standing grant has no expiry
+	// — sharing it would hand every other agent an approval that never ends.
+	if s.ext.Agents == nil || !g.Usable() || g.ExpiresAt != nil {
 		return out
 	}
 	// Belt and braces for decideConnectorGrant's refusal: never share (and so

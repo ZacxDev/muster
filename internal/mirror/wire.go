@@ -249,6 +249,27 @@ type Msg struct {
 	// Catalog (cataloged) is the answer to catalog request ID; nil with Error
 	// set when the host refused it.
 	Catalog *Catalog `json:"catalog,omitempty"`
+	// CairnReport (hello) is the host ADVERTISING that it answers an arc read
+	// (TypeCairnArc, cairnarc.go). Only a v2 host sets it. Backward-compatible
+	// both ways, like CatalogReport.
+	CairnReport bool `json:"cairnReport,omitempty"`
+	// CairnArc (cairn-arced) is the answer to arc read ID; nil with Error set
+	// when the host refused it.
+	CairnArc *CairnArc `json:"cairnArc,omitempty"`
+	// CairnSearchReport (hello) is the host ADVERTISING that it answers a
+	// search (TypeCairnSearch, cairnsearch.go). Only a v2 host sets it; its own
+	// capability, since a host that reads arcs may predate it.
+	CairnSearchReport bool `json:"cairnSearchReport,omitempty"`
+	// CairnQuery (cairn-search) is the query to search for: one argv element
+	// on the host, never a shell word.
+	CairnQuery string `json:"cairnQuery,omitempty"`
+	// CairnSearch (cairn-searched) is the answer to search ID; nil with Error
+	// set when the host refused it.
+	CairnSearch *CairnSearch `json:"cairnSearch,omitempty"`
+	// CairnArcs (cairn-arcs) is, per window id, the arc the host last read
+	// for the Claude Code session that window runs — the WHOLE map each time
+	// (cairnarcs.go).
+	CairnArcs map[string]WindowArc `json:"cairnArcs,omitempty"`
 	// ID names one terminal stream (open, resize, close, closed).
 	ID uint32 `json:"id,omitempty"`
 	// Session is the tmux session an open attaches to.
@@ -277,10 +298,10 @@ type Msg struct {
 	// Reset (events): drop what was drawn; Events starts the transcript Gen
 	// over (a fresh backfill, a /clear, a rotated or truncated file).
 	Reset bool `json:"reset,omitempty"`
-	// Busy (events): Claude Code reports a turn running (its session status).
+	// Busy (events): the session has a turn running.
 	Busy bool `json:"busy,omitempty"`
-	// StatusSince (events) is the time Claude Code wrote the status Busy was
-	// read from (its statusUpdatedAt, Unix ms on the HOST's clock): the same
+	// StatusSince (events) is the time of the status Busy was read from (Claude Code's
+	// statusUpdatedAt; Unix ms on the HOST's clock): the same
 	// number the host lists as Window.StatusSince. So a turn end on the stream
 	// names the exact status token of the turn's own idle, and muster can tell
 	// it from the idle BEFORE the turn without guessing (suggested replies,
@@ -316,7 +337,8 @@ type Msg struct {
 	// relays it through opencode's API (OpenCodeReply); "" is Claude Code's
 	// picker. A host never trusts it to OPEN anything: it re-checks what runs
 	// in the pane NOW. On a PASTE it names a runtime's gated send
-	// (RuntimeSpec.GatedSend: "opencode", through its API), with Since and
+	// (RuntimeSpec.GatedSend: "opencode", through its API; "codex", through
+	// its queue command), with Since and
 	// MessageID; an older host, which never advertised that send, is never
 	// sent one.
 	Runtime string `json:"runtime,omitempty"`
@@ -326,11 +348,12 @@ type Msg struct {
 	Since int64 `json:"since,omitempty"`
 	// MessageID (paste, with Runtime "opencode") is the id the message is
 	// posted under (OpenCodeMessageID): the same send retried posts the same
-	// id, and opencode admits it once.
+	// id, and opencode admits it once. Codex takes no id from its caller: a
+	// "codex" paste's is ignored, and a repeat is a second message.
 	MessageID string `json:"messageID,omitempty"`
 	// AgentSession (paste, with Runtime) is the session the message was
 	// written for — the sender's view's, or a queued row's — which the hub has
-	// checked is the one its window list names now (ShownSessionCheck); so
+	// checked is the one its window list names now (ShownSessionRefusal); so
 	// the ONLY session the host may post to: it refuses
 	// (PasteRefusalOpenCodeMoved) when the pane resolves to any other now,
 	// and refuses a pane bound by verification (Window.AgentBind) when the
@@ -412,6 +435,22 @@ type Msg struct {
 	// an older muster ignores it; an older host never sets it, so muster sends
 	// it no opencode message and the composer says why.
 	OpenCodeSend bool `json:"openCodeSend,omitempty"`
+	// CodexSend (hello) is the host ADVERTISING that it sends a message to a
+	// Codex conversation through Codex's own queue command (a paste with Runtime
+	// "codex", docs/design/codex-first-class.md): an -interactive v2 host started
+	// with -codex-send. Only to a window it lists as AgentBind verified.
+	// 🔴 NO VERSION BUMP, BACKWARD-COMPATIBLE BOTH WAYS, like OpenCodeSend: an
+	// older muster ignores it and sends Codex nothing; an older host never sets
+	// it, so muster sends it no Codex message and the composer says why.
+	CodexSend bool `json:"codexSend,omitempty"`
+	// CodexAnswer (hello) is the host ADVERTISING that it takes the owner's answer to
+	// a Codex ask (codex_asks.go) and sends its form: an -interactive v2 host.
+	// 🔴 NO VERSION BUMP, BACKWARD-COMPATIBLE BOTH WAYS: an older muster ignores it.
+	CodexAnswer bool `json:"codexAnswer,omitempty"`
+	// CodexAsks (welcome) is muster saying it shows a Codex approval and can answer
+	// it. 🔴 A host holds an approval for the owner only on a connection that said so:
+	// an older muster would show nothing to answer, while Codex's terminal waited.
+	CodexAsks bool `json:"codexAsks,omitempty"`
 	// OpenCodeForms (hello) is the host ADVERTISING that it sends a pending
 	// opencode question's whole form (TypeOpenCodeForm → TypeOpenCodeFormed,
 	// Form) and takes its answer as OpenCodeReply.Picks (opencode_form.go):
@@ -433,6 +472,12 @@ type Msg struct {
 	// BACKWARD-COMPATIBLE BOTH WAYS, like PaneScroll: an older muster ignores
 	// it; an older host never sets it, so muster never asks it to resume.
 	ResumeSpawn bool `json:"resumeSpawn,omitempty"`
+	// ResumeRuntimes (hello) is the OTHER runtimes whose ended sessions this host
+	// resumes ("codex", "opencode"), beside ResumeSpawn's Claude Code and under
+	// the same -resume-spawn: a spawn-resume then names one in Msg.Runtime.
+	// 🔴 An older host names none, so muster never asks it: it would look for a
+	// Claude Code session with that id.
+	ResumeRuntimes []string `json:"resumeRuntimes,omitempty"`
 	// AgentSpawn (hello) is the runtimes this host STARTS for the chief
 	// (TypeAgentSpawn, agentspawn.go): -interactive with -agent-spawn, and
 	// each runtime's binary found. Empty for every other host.
@@ -505,6 +550,15 @@ type Msg struct {
 	QueuedList bool     `json:"queuedList,omitempty"`
 	Queued     []string `json:"queued,omitempty"`
 
+	// ---- the calls still running (running.go) ----
+
+	// RunningList (events) marks a message carrying the session's calls that
+	// have no answer yet: Running is the WHOLE list, oldest first (empty is a
+	// list too). Only from a runtime whose finished calls cannot be matched to
+	// a row drawn earlier (Codex). Backward-compatible both ways.
+	RunningList bool                 `json:"runningList,omitempty"`
+	Running     []cctranscript.Event `json:"running,omitempty"`
+
 	// ---- per-window registration ----
 
 	// Windows (hello, sessions) is EVERY WINDOW of every session on the host,
@@ -529,6 +583,19 @@ type Msg struct {
 	// most MaxTurnErrorWindows of them. nil when none (turnerror.go).
 	// Backward-compatible both ways, like Windows' TurnError.
 	HostLimit *HostLimit `json:"hostLimit,omitempty"`
+	// AgentLimits (hello, sessions) are the usage limits the host's windows of other
+	// runtimes are under, each named by the windows it holds (turnerror.go). An older
+	// muster ignores them, and an older host sends none.
+	AgentLimits []AgentLimit `json:"agentLimits,omitempty"`
+	// TmuxServer (hello, sessions) is the identity of the tmux SERVER the
+	// listing came from, "<pid>:<start time>" (CleanTmuxServer), "" when the
+	// host does not say. 🔴 tmux numbers window ids from @0 again in a new
+	// server (measured on 3.7c after a restart), so a window id names ONE
+	// window only together with this: a session share link is bound to it
+	// (internal/sessionshare), and a host that sends none cannot make one.
+	// Backward-compatible both ways: an older muster ignores it, and an older
+	// host's windows simply cannot be shared.
+	TmuxServer string `json:"tmuxServer,omitempty"`
 	// Window (open, watch, paste) is the tmux window id (Window.ID) the request
 	// is for, within Session. Empty — every request before this field existed,
 	// and every request to a per-session host — is the session's ACTIVE window.
@@ -567,6 +634,20 @@ type Msg struct {
 	JobRun *JobRunReq `json:"jobRun,omitempty"`
 	// JobResult (job-result) is how a run ended.
 	JobResult *JobResult `json:"jobResult,omitempty"`
+
+	// ---- the error log (hosterror.go) ----
+
+	// MirrorVersion (hello) is this host's muster-mirror build; ClaudeVersion
+	// (hello, sessions) its Claude Code version, when it can tell. Recorded
+	// beside the host's errors in muster's error log. Backward-compatible
+	// both ways: an older muster ignores them, an older host sends none.
+	MirrorVersion string `json:"mirrorVersion,omitempty"`
+	ClaudeVersion string `json:"claudeVersion,omitempty"`
+	// ErrorReport (welcome) is muster saying it takes this host's error
+	// reports (TypeHostError); a host sends none to a muster that did not.
+	ErrorReport bool `json:"errorReport,omitempty"`
+	// HostError (host-error) is one report.
+	HostError *HostErrorReport `json:"hostError,omitempty"`
 
 	// ---- tracing (internal/telemetry) ----
 
@@ -666,6 +747,11 @@ type Window struct {
 	// (TestTheLargestWindowListFitsOneFrame encodes it at its bound).
 	// Backward-compatible both ways, like ClaudeSession.
 	OtherClaude []string `json:"otherClaude,omitempty"`
+	// AgentLimit is the usage limit that holds the window, by its place in
+	// Msg.AgentLimits counted from 1; 0 for none, and for a Claude Code window
+	// (Msg.HostLimit is its own). Its name on the wire is short because every window
+	// of a full list can carry it, and that list barely fits a frame.
+	AgentLimit int `json:"lim,omitempty"`
 	// Pending is what a WAITING Claude session waits on (pending.go): nil
 	// unless Claude and StatusWaiting, and on at most MaxPendingWindows windows
 	// of a list. Backward-compatible both ways, like ClaudeSession.
@@ -734,10 +820,11 @@ type Window struct {
 	// (and its pastes, which name no session, are refused by the host); an
 	// older host never sets it.
 	AgentBind string `json:"agentBind,omitempty"`
-	// LastMessage is when the Claude Code conversation in the window last had
+	// LastMessage is when the conversation in the window, of a runtime whose
+	// host reads it (RuntimeSpec.LastMessage), last had
 	// a MESSAGE — the newest timestamp of a user or assistant row in its
 	// transcript that is not meta (mirrorhost's lastMessageReader) — Unix
-	// seconds, floored to ActivityBucket; 0 when the window is not Claude or the
+	// seconds, floored to ActivityBucket; 0 when the window has none or the
 	// host did not say. While the session is WORKING (a turn running, waiting
 	// on the person, a background shell of its own) it is instead the host's
 	// now: Claude Code writes no row then, and a working window must not read
@@ -773,13 +860,18 @@ type Window struct {
 	// @muster-dispatch window option (DispatchOption), 0 for every window the
 	// chief did not start. An older muster ignores it.
 	Dispatch int64 `json:"dispatch,omitempty"`
+	// Started: the agent in this window works in the host's own agents directory, so
+	// muster started its session, also when the window has no Dispatch (a session
+	// reopened) and muster has no record of it. Such a session never has the owner's
+	// powers. Backward-compatible both ways, like Dispatch.
+	Started bool `json:"started,omitempty"`
 }
 
 // CardActivity is the window's activity as the sidebar and the switcher use
-// it — the order, the recency dot and the Idle section, one number: a Claude
-// window's LastMessage when the host reported one, else Activity.
+// it — the order, the recency dot and the Idle section, one number: its
+// LastMessage when the host reported one, else Activity.
 func (w Window) CardActivity() int64 {
-	if w.Claude && w.LastMessage > 0 {
+	if w.LastMessage > 0 {
 		return w.LastMessage
 	}
 	return w.Activity
@@ -794,8 +886,8 @@ const (
 )
 
 // AgentRuntime is the agent CLI in w's active pane: RuntimeClaude, a runtime
-// the wire carries as Window.Runtime (RuntimeSpec.OnWire: RuntimeOpenCode), or
-// "" for none. What the hub's waiting set, AgentState and the gated-send
+// the wire carries as Window.Runtime (RuntimeSpec.OnWire: RuntimeOpenCode,
+// RuntimeCodex), or "" for none. What the hub's waiting set, AgentState and the gated-send
 // switch key on, instead of w.Claude.
 func (w Window) AgentRuntime() string {
 	if w.Claude {
@@ -1242,6 +1334,9 @@ func NormalizeWindows(in []Window, now int64) []Window {
 		if !onWire || !r.GatedSend || w.AgentSession == "" {
 			w.AgentSend = false
 		}
+		if !onWire || w.AgentLimit < 0 || w.AgentLimit > MaxAgentLimits {
+			w.AgentLimit = 0
+		}
 		w.AgentBind = cleanAgentBind(w, onWire && r.GatedSend)
 		// A note says why a window has no rendered view (or what its runtime's
 		// credential needs): a window of a runtime on the wire, or a window
@@ -1288,8 +1383,9 @@ func NormalizeWindows(in []Window, now int64) []Window {
 			w.Activity = now
 		}
 		w.Activity -= w.Activity % ActivityBucket
-		// The same bounds for the last message, which only a Claude window has.
-		if !w.Claude || w.LastMessage < 0 {
+		// The same bounds for the last message, which only a window of a
+		// runtime whose host reads it has.
+		if spec, ok := w.Spec(); !ok || !spec.LastMessage || w.LastMessage < 0 {
 			w.LastMessage = 0
 		}
 		if now > 0 && w.LastMessage > now {
@@ -1500,9 +1596,9 @@ func (w Window) Equal(o Window) bool {
 		w.Activity == o.Activity && w.Claude == o.Claude && w.Command == o.Command && w.Status == o.Status &&
 		w.StatusSince == o.StatusSince && w.ClaudeSession == o.ClaudeSession && slices.Equal(w.OtherClaude, o.OtherClaude) &&
 		pendingEqual(w.Pending, o.Pending) && w.Runtime == o.Runtime && w.AgentSession == o.AgentSession && w.AgentSend == o.AgentSend &&
-		w.AgentBind == o.AgentBind &&
+		w.AgentBind == o.AgentBind && w.AgentLimit == o.AgentLimit &&
 		w.AgentNote == o.AgentNote && w.AgentNoteCode == o.AgentNoteCode && w.LastMessage == o.LastMessage && turnErrorEqual(w.TurnError, o.TurnError) &&
-		w.LiveCopy == o.LiveCopy && w.Dispatch == o.Dispatch
+		w.LiveCopy == o.LiveCopy && w.Dispatch == o.Dispatch && w.Started == o.Started
 }
 
 // AskTyping is an answer to type into an AskUserQuestion picker (Msg.Ask):
@@ -1535,6 +1631,11 @@ const (
 	// gated send, from the Rendered view), so the host types nothing into such
 	// a pane. Nothing was typed.
 	PasteRefusalOpenCode = "opencode"
+	// PasteRefusalCodex: a rendered-view message for a pane the Codex TUI runs
+	// in, sent as keys. muster sends to Codex through its queue command only (the
+	// gated send), never as keys from there; the Terminal view's box still types
+	// into it. Nothing was typed.
+	PasteRefusalCodex = "codex"
 	// PasteRefusalClaudeWaiting: the Claude prompt guard — the Claude Code
 	// pane is waiting on the person (its session status is waiting, or its
 	// screen shows a permission prompt, a picker or a select menu), or the host
@@ -1571,8 +1672,8 @@ const (
 	// muster decided on (busy, waiting on an ask, or newer). A queued message is
 	// decided on again (Hub.PasteWindow turns it into ErrSuperseded).
 	PasteRefusalOpenCodeNotIdle = "opencode-not-idle"
-	// PasteRefusalOpenCodeSlash: the message starts with one of opencode's
-	// slash commands, which a prompt would hand the model as text.
+	// PasteRefusalOpenCodeSlash: the message is one of opencode's slash
+	// commands, or may be, and the host could not run it. Nothing ran.
 	PasteRefusalOpenCodeSlash = "opencode-slash"
 	// PasteRefusalOpenCodeGone: opencode has no such session any more.
 	PasteRefusalOpenCodeGone = "opencode-gone"
@@ -1602,6 +1703,9 @@ const (
 	PasteRefusedOpenCodeText = "Not sent from here: opencode runs in this pane, and muster never types into it, " +
 		"because Enter there can answer a prompt opencode is showing, such as a permission request. Send it from " +
 		"the session's Rendered view (when it was started with `muster-mirror opencode`), or type it in the terminal."
+	PasteRefusedCodexText = "Not sent from here: Codex runs in this pane, and muster does not type into it from " +
+		"this view, because Enter there can answer a prompt Codex is showing, such as an approval. " +
+		"Type it in the terminal."
 	// The opencode gated send's refusals, in the person's words.
 	// No flag in it (the operator rule): the setting is the ⓘ's, for an
 	// admin (OpenCodeSendSetting).
@@ -1612,8 +1716,8 @@ const (
 	PasteRefusedOpenCodeBusyText    = "Not sent: opencode is working. Queue it instead."
 	PasteRefusedOpenCodeWaitingText = "Not sent: opencode is waiting for you (a permission request or a question). Answer it first."
 	PasteRefusedOpenCodeUnknownText = "Not sent: muster cannot tell whether opencode is idle right now. Try again in a moment."
-	PasteRefusedOpenCodeSlashText   = "Not sent: that is an opencode slash command, and muster cannot run opencode's " +
-		"commands yet (sent as a message, the model would read it as text). Type it in the terminal."
+	PasteRefusedOpenCodeSlashText   = "Not sent: this looks like an opencode slash command, and muster could not run it " +
+		"just now. Try again in a moment, or type it in the terminal."
 	PasteRefusedOpenCodeGoneText     = "Not sent: that opencode session no longer exists."
 	PasteRefusedOpenCodeConflictText = "Not sent: opencode already has this message in another session " +
 		"(the pane was started on another session since the first try). Send it again to send it as a new message."

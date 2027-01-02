@@ -111,6 +111,24 @@ func ObjectKeyFor(id string) string { return objectKeyPrefix + id }
 // 🔴 No lifecycle rule may name it (docs/pages.md).
 const PagePrefix = "pages/"
 
+// ContentMediaPrefix begins the object key of every medium bound to an entry
+// of an approved content set (internal/plugins, ContentMediaKeyPrefix):
+// plugin-content/<entry id>/<random id>. Like PagePrefix it is NOT under
+// objectKeyPrefix on purpose: a set is scheduled up to 180 days ahead, and
+// the uploads/ lifecycle rule (8 days in docs/uploads.md's example) deleted
+// every medium of a set bound longer ago than that before its posts went
+// out. muster deletes these objects itself
+// once no entry can still post them (plugins.PGStore.ContentMediaToPurge).
+// 🔴 No lifecycle rule may expire it (docs/uploads.md#content-set-media): a
+// boot that finds one is refused.
+const ContentMediaPrefix = "plugin-content/"
+
+// LegacyContentMediaPrefix is where content-set media were kept before
+// ContentMediaPrefix: under uploads/, so the uploads/ rule expires them.
+// Rows naming such keys are still bound, served and deleted as ever; nothing
+// new is written there, and nothing is moved (they age out with their sets).
+const LegacyContentMediaPrefix = objectKeyPrefix + "plugin-content/"
+
 // PageObjectKeyFor is the object key of upload id sent through page pageID's
 // link: the fixed prefix, the page's number and the random id, nothing else.
 func PageObjectKeyFor(pageID int64, id string) string {

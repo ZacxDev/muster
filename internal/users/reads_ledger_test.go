@@ -38,13 +38,18 @@ import (
 //     mirror token, team sharing 2b.2). Its person arm is EnabledPersonIDs
 //     itself (TestTheTeamArmKeepsThePersonRule), so a disabled person stays
 //     out.
+//   - readSignIn: a user who SIGNS IN — a session being admitted, a sign-in
+//     looked up, an account an admin acts on: a person or a GUEST (migration
+//     0211), never a team, through signInKinds.
 //   - readTeam: it reads teams on purpose (teams.go).
 //   - readByID: it reads one row by an id it was handed (a principal being
 //     built, a row being locked, a disabled check) and returns no new user.
 var usersReads = map[string]string{
 	"internal/apitokens PGStore.Authenticate":              readPerson,
 	"internal/apitokens PGStore.Create":                    readByID,
+	"internal/apitokens PGStore.CreateApproved":            readByID,
 	"internal/chiefnudge PG.Owners":                        readEnabledPerson,
+	"internal/managed PG.Owners":                           readEnabledPerson,
 	"internal/chiefnudge PG.TeamHostOwners":                readTeam, // the session-state pass's team arm (2b.3): teams holding an unrevoked mirror token
 	"internal/devices PGStore.Redeem":                      readByID,
 	"internal/devices PGStore.Authenticate":                readPerson,
@@ -80,9 +85,10 @@ var usersReads = map[string]string{
 	"internal/users PGStore.Role":                          readByID,
 	"internal/users PGStore.FirstAdmin":                    readPerson, // the server pool's marks owner: the lowest-id enabled admin person (its own SQL drops a disabled one)
 	"internal/users PGStore.Account":                       readByID,   // returns the kind; admit refuses a team
-	"internal/users PGStore.BySub":                         readPerson,
-	"internal/users PGStore.ByID":                          readPerson,
-	"internal/users PGStore.IDByEmail":                     readPerson,
+	"internal/users PGStore.BySub":                         readSignIn,
+	"internal/users PGStore.ByID":                          readSignIn,
+	"internal/users PGStore.IDByEmail":                     readSignIn,
+	"internal/users PGStore.CreateGuest":                   readByID, // RedeemInvite's count by GoTrue subject, for a guest (0211)
 	"internal/users PGStore.SessionStateAmong":             readByID,
 	"internal/users PGStore.CreateClaimInvite":             readPerson,
 	"internal/users PGStore.ClaimInviteLive":               readByID,
@@ -98,8 +104,31 @@ var usersReads = map[string]string{
 	// function names) holds u.id IN (users.EnabledPersonIDs), and the redeem's
 	// re-check of the code's person does the same in its own SQL. A team row
 	// (no redeem can make one) is "revoked" / refused.
+	// The public demo's seed (internal/demoseed, `muster server demo-seed`):
+	// which persons get a board, which are asked a question, and whose open
+	// questions are watched. Each acts as the person it yields, so enabled
+	// persons only: a team owns no demo board and a disabled account is
+	// skipped.
+	"internal/demoseed Seeder.Ensure":              readEnabledPerson,
+	"internal/demoseed Seeder.Ask":                 readEnabledPerson,
+	"internal/demoseed Seeder.watch":               readEnabledPerson,
 	"internal/plugins PGStore.LiveServerGrants":    readEnabledPerson,
 	"internal/plugins PGStore.RedeemServerHandoff": readEnabledPerson,
+
+	// Guest removal (0218, internal/sessionshare guests.go): the guests due
+	// for removal, and the one being removed, locked and re-checked. GUESTS
+	// ONLY: a person who redeemed a link with their own account is never one.
+	"internal/sessionshare PGStore.GuestsDue":   readGuest,
+	"internal/sessionshare PGStore.RemoveGuest": readGuest,
+	// A full link's binding holds the redeemer's row FOR KEY SHARE and
+	// refuses a removed guest; it returns no new user.
+	"internal/sessionshare PGStore.BindTx": readByID,
+	// A re-point holds the link's bound account FOR KEY SHARE, as BindTx
+	// does, and refuses a removed one; it returns no user.
+	"internal/sessionshare PGStore.Repoint": readByID,
+	// The re-pointable lists leave out a link whose bound account (the id on
+	// the link) was removed; they return links, never a user.
+	"internal/sessionshare PGStore.repointable": readByID,
 }
 
 const (
@@ -108,7 +137,11 @@ const (
 	// readEnabledPersonOrTeam: see usersReads.
 	readEnabledPersonOrTeam = "enabled persons, or teams"
 	readTeam                = "teams on purpose"
+	readSignIn              = "persons or guests: a sign-in"
 	readByID                = "one row by an id it was handed"
+	// readGuest: it reads GUESTS on purpose (guest removal): its SQL filters
+	// kind = 'guest'.
+	readGuest = "guests on purpose"
 )
 
 var readsUsers = regexp.MustCompile(`(?i)\b(FROM|JOIN)\s+(public\.)?users\b`)
@@ -235,9 +268,17 @@ func TestEveryUsersReadIsLedgered(t *testing.T) {
 			if !strings.Contains(s.body, "users.EnabledPersonIDs") {
 				t.Errorf("%s is ledgered enabled-persons-only but does not filter through users.EnabledPersonIDs", k)
 			}
+		case readSignIn:
+			if !strings.Contains(s.body, "signInKinds") {
+				t.Errorf("%s is ledgered sign-in kinds but does not filter through signInKinds", k)
+			}
 		case readTeam:
 			if !strings.Contains(s.body, "kind = 'team'") {
 				t.Errorf("%s is ledgered teams-only but does not filter kind = 'team'", k)
+			}
+		case readGuest:
+			if !strings.Contains(s.body, "kind = 'guest'") {
+				t.Errorf("%s is ledgered guests-only but does not filter kind = 'guest'", k)
 			}
 		}
 	}

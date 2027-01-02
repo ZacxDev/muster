@@ -101,8 +101,9 @@ type Agent struct {
 	// against took effect (internal/focus DriftOffer's since).
 	DisplayNameAt time.Time `json:"-"`
 	// RunsOnHost is the mirror host a HOST OFFICER INSTANCE's row stands for
-	// (migration 0125, docs/design/officers-on-hosts.md); "" for every other
-	// agent. Such a row is never provisioned: see Provisioned.
+	// (migration 0125, docs/design/officers-on-hosts.md), or a HOST CHIEF's
+	// (docs/design/three-components.md, PR 5a); "" for every other agent.
+	// Such a row is never provisioned: see Provisioned.
 	RunsOnHost string `json:"runsOnHost,omitempty"`
 	Repo       string `json:"repo"` // owner/name
 	RepoBranch string `json:"repoBranch"`
@@ -250,9 +251,44 @@ type Agent struct {
 	// OutcomeToldAt is when a waiting outcome was told (pushed and noted, or
 	// seen by the owner); nil while untold. Every transition clears it.
 	OutcomeToldAt *time.Time `json:"-"`
+	// OutcomeDismissedAt is when the owner dismissed the current failure's
+	// notice (migration 0222); nil while nobody did. Every failed turn's write
+	// clears it, so it only ever names the failure being shown.
+	OutcomeDismissedAt *time.Time `json:"-"`
+	// OutcomeFailureType and OutcomeFailureCode are the current failure's
+	// kind as the runtime typed it (migration 0249): ccd's `type` ("" for an
+	// untyped failure) and `code`. Type nil: a failure recorded before the
+	// columns, whose kind is not known.
+	OutcomeFailureType *string `json:"-"`
+	OutcomeFailureCode string  `json:"-"`
 	// DispatchedBy is the chief agent that started this one (agent_dispatch);
 	// nil for every other start.
 	DispatchedBy *int64 `json:"-"`
+
+	// --- sleep (migration 0274, sleep.go) ---
+	//
+	// AsleepAt is when muster put the agent to sleep (nil: awake, or stopped by
+	// a person); MessageAt and TerminalAt the last message handed to it and the
+	// last heartbeat of an open terminal; WakeWantedAt when something asked for
+	// it to be started again, WakeTriedAt and WakeTries that wake's attempts,
+	// WakeFailedAt when the last one was given up. AwakeToldAt: its chief was
+	// told that only a leftover process keeps it awake; UnkeptToldAt: that files
+	// which cannot be kept do. KeepFails: how many times in a row its container
+	// gave no answer about them, last at KeepTriedAt.
+	AsleepAt     *time.Time `json:"-"`
+	MessageAt    *time.Time `json:"-"`
+	TerminalAt   *time.Time `json:"-"`
+	WakeWantedAt *time.Time `json:"-"`
+	WakeTriedAt  *time.Time `json:"-"`
+	WakeTries    int        `json:"-"`
+	WakeFailedAt *time.Time `json:"-"`
+	AwakeToldAt  *time.Time `json:"-"`
+	UnkeptToldAt *time.Time `json:"-"`
+	KeepFails    int        `json:"-"`
+	KeepTriedAt  *time.Time `json:"-"`
+	// KeptAt: a sleep may have kept its files; its next start, whoever makes it,
+	// puts them back.
+	KeptAt *time.Time `json:"-"`
 }
 
 // ChatMessage is one persisted web-chat message in an agent's transcript.
@@ -272,6 +308,14 @@ type ChatMessage struct {
 	ToolID   string `json:"toolId,omitempty"`   // links a tool_call to its tool_result
 	ToolName string `json:"toolName,omitempty"` // function name (tool_call/tool_result)
 	ToolOK   bool   `json:"toolOk,omitempty"`   // tool_result: dispatch success
+	// ToolMS is a tool_result row's duration in milliseconds (migration 0242,
+	// chat_messages.tool_ms; PartCollector measures it): for a tool the
+	// runtime ran itself (Claude Code), from the call's record to its result's
+	// in its own transcript; for one muster's tool loop dispatched, from the
+	// call's event to its result's by muster's clock. 0 when not measured:
+	// every other row, a runtime that reports no times (opencode), a result
+	// whose call the turn did not carry, and rows from before 0242.
+	ToolMS int64 `json:"toolMs,omitempty"`
 
 	// TypedBy is the user who TYPED this turn into muster's chat (migration
 	// 0081, chat_messages.typed_by), 0 for everything else. 🔴 ONE WRITER SETS
@@ -337,9 +381,11 @@ type ChatMessage struct {
 
 // ChatTxStore runs several AddChatMessage calls as one transaction: fn's
 // calls, with the context it is given, are stored together or not at all.
-// PGStore implements it; the opencode Terminal's ingestion stores a turn's
-// rows through it (internal/api storeTerminalTurn), so a failure half-way
-// leaves no user row to move the cursor past a turn missing its answer.
+// PGStore implements it. A finished turn's parts are stored through it
+// (StoreTurnParts), so no reader sees half a turn; and the opencode Terminal's
+// ingestion stores a turn's rows through it (internal/api storeTerminalTurn),
+// so a failure half-way leaves no user row to move the cursor past a turn
+// missing its answer.
 type ChatTxStore interface {
 	InChatTx(ctx context.Context, fn func(ctx context.Context) error) error
 }

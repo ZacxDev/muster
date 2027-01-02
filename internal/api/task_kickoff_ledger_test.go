@@ -77,7 +77,7 @@ const (
 var expectedTaskTextReaders = map[string]string{
 	// The doors that start an agent on a task — the text goes through the rule.
 	"toolAgentDispatch":    kickoffViaHelper, // the chief's agent_dispatch (it also names the agent from the body)
-	"toolDispatchApprove":  kickoffViaHelper, // a session's dispatch_request, approved (and the agent's name)
+	"approveHold":          kickoffViaHelper, // a held start approved: a session's dispatch_approve or the owner's Start agent (and the agent's name)
 	"autostartStart":       "names the auto-started agent from the body (dispatchDisplayName); its first message is autostartKickoff",
 	"handleAPIAgentCreate": kickoffViaHelper, // POST /api/agents with note_id (and the agent's name)
 	// The rule itself.
@@ -85,13 +85,16 @@ var expectedTaskTextReaders = map[string]string{
 	"taskPluginText":        "the one read rule: takes a plugin's text out of a task and blanks it there",
 	// Text that reaches an agent, but fenced for EVERY task, whoever wrote it.
 	"renderRoutedTask": "a routed task: the session's paste fences every task's title and body (renderRoutedBlock)",
+	"renderJudgedTask": "a task the chief judged to be a session's: the paste fences every task's title and body (renderRoutedBlock)",
 	// Text that never becomes an agent's message or tool answer.
+	"rankFor": "compares the title's and body's words with each session's to order a list; the text itself is never sent",
 	"taskNameRaw": "a task's one-line name: pushes, cards, the attention queue, a host window's name, and the " +
 		"chief's task events (stored as TaskEvent.Title and rendered fenced by plugins.renderTaskEvent)",
 	"approvalQuestionFor":   "the owner's approval card (attention), shown to a person",
 	"handleAgentTaskModal":  "the owner's task modal (HTML)",
 	"handlePluginTaskList":  "GET /plugin/v1/tasks: answers the plugin, never an agent",
 	"taskEventHintText":     "word matching for a task event's session hints; the text itself is never sent",
+	"itemText":              "the title and body as one text, from which exact identifiers are extracted (prHints) and in which a pull request bars a judged route; the text itself is never sent",
 	"refEditRefusal":        "compares an edit with a reference's current text; nothing is sent",
 	"commentRetractAllowed": "reads comment authors to decide whether a retraction is allowed",
 	"apiTasks":              "GET /api/tasks JSON for the CLI and producers: not an agent tool (docs/limits.md)",
@@ -102,16 +105,23 @@ var expectedTaskTextReaders = map[string]string{
 	"notifyTaskCommented":   "a push to the owner's phone about a new comment, shown to a person",
 	"flowTaskOptions":       "the /flows \"Post the result on\" picker: titles shown to a person as <option>s; only the id is submitted",
 	"morningTasksChanged":   "the morning report's task titles: stored for, and drawn escaped on, the owner's own page; never sent to an agent",
+	"officerTaskCreate":     "files the officer's OWN words as a task (its title is the dedupe key); answers the officer only the task's id and status",
+	"auditOfficerTask":      "the officer task's title in the owner's audit_log row; never sent to an agent",
+	"officerTaskFinished":   "reads only muster's own footer for the item number (officerTaskItem); the task.done item carries ids and file metadata, no task text",
+	"renderHandoffTurn":     "an officer's task hand-off to the chief: the task's title is fenced in the turn (fence.Block), as a routed task's is",
+	"officerCardSummary":    "an officer's task's approval card's notification lines and the phone's step-up prompt, shown to a person; never sent to an agent",
+	"stepUpTaskWhere":       "the confirmation card of a write to an outside tracker's task: its title, shown to the owner; the session is answered the card's id only",
+	"handoffTaskHash":       "hashes a hand-off card's task to compare it with the one the card showed; the text is never sent",
 }
 
 // expectedKickoffBuilders is every unit that calls a kickoff helper: the
 // kickoff readers above, plus the host spawn, which reads no text itself.
 var expectedKickoffBuilders = map[string]bool{
 	"toolAgentDispatch":    true,
-	"toolDispatchApprove":  true,
+	"approveHold":          true,
 	"autostartKickoff":     true, // an auto-started agent's first message (plugin_autostart.go)
 	"handleAPIAgentCreate": true,
-	"spawnPromptFor":       true, // host_dispatch.go: a host-spawned session's prompt, cut to fit
+	"spawnPromptWith":      true, // host_dispatch.go: a host-spawned session's prompt, cut to fit (spawnPromptFor's body, and a session's mirrored start's)
 	"taskKickoffText":      true, // the unbudgeted spelling, over taskKickoffTextWithin
 }
 
@@ -125,14 +135,18 @@ var expectedToolAnswerBuilders = map[string]bool{
 	"toolTasksList":         true, // tasks_list: titles
 	"dispatchAgentTool":     true, // agent_get_task and agent_set_task_status (pod agents)
 	"taskToolText":          true, // over taskPluginText
+	// task_get for an officer's OWN dismissed task (officer_task_create.go):
+	// the read rule's answer (taskToolText) under a read-only lead line.
+	"officerDismissedTaskRead": true,
 }
 
 // expectedNoteLiterals is every unit that builds a notes.Note literal setting
 // Body, Title or Comments, and why that is not a plugin task's text laundered
 // out of its CreatedBy.
 var expectedNoteLiterals = map[string]string{
-	"taskWant":         "builds the task createTaskOnce and a server app's ledgered create file, from the creator's own input, with the creator's CreatedBy (a plugin's is CreatedByPlugin)",
-	"handleNoteCreate": "the owner's new-task form: the owner's own text",
+	"taskWant":                 "builds the task createTaskOnce and a server app's ledgered create file, from the creator's own input, with the creator's CreatedBy (a plugin's is CreatedByPlugin)",
+	"handleNoteCreate":         "the owner's new-task form: the owner's own text",
+	"officerDismissedTaskRead": "an officer's OWN dismissed task (created_by officer:<id>, never a plugin's), read back as it is stored and answered through taskToolText",
 }
 
 // expectedWholeNoteAnswers is every unit that hands a whole task to toolJSON,

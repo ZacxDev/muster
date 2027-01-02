@@ -83,11 +83,11 @@ func TestImageSizeHonoursTheEXIFOrientation(t *testing.T) {
 	turned := orientedJPEG(t, 60, 40, 6, true)
 	w, h, _ := ImageSize(turned)
 	want := "plugins: invalid: an instagram image is at most as tall as 4:5 (width:height); this one is 40x60: crop it"
-	if err := CheckVenueMedia(VenueInstagram, "image/jpeg", int64(len(turned)), w, h); err == nil || err.Error() != want {
+	if err := CheckVenueMedia(VenueInstagram, "image/jpeg", int64(len(turned)), w, h, 0); err == nil || err.Error() != want {
 		t.Errorf("a 60x40 JPEG turned a quarter by its EXIF on instagram: %v; want %q", err, want)
 	}
 	w, h, _ = ImageSize(orientedJPEG(t, 60, 40, 1, true))
-	if err := CheckVenueMedia(VenueInstagram, "image/jpeg", 1, w, h); err != nil {
+	if err := CheckVenueMedia(VenueInstagram, "image/jpeg", 1, w, h, 0); err != nil {
 		t.Errorf("control: the same JPEG upright: %v; want accepted", err)
 	}
 }

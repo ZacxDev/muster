@@ -15,7 +15,7 @@ import {
 // browser against a real muster-server.
 //
 // 1. The ADMIN (password mode: the operator, user 1) uploads a logo and a name
-//    on Account → Instance branding (then marks the logo as showing the name,
+//    on Account → Server appearance (then marks the logo as showing the name,
 //    and gives the server an app icon of its own, and removes it). The header draws the logo (and it LOADS:
 //    naturalWidth > 0) and the name; the shell's favicon and the manifest's
 //    icons are the logo's; the sign-in page, opened with no session, draws the
@@ -23,7 +23,8 @@ import {
 //    and the page says why. Reset logo, then an empty name, restore every
 //    default: muster's lockup, its favicon and its manifest icons.
 // 2. A MEMBER (gotrue mode, the real GoTrue) has no branding section on their
-//    Account page, and the write route refuses them.
+//    Account page and no link to Server appearance, that page refuses them,
+//    and the write route refuses them.
 //
 // 🔴 REGRESSION TEST: on origin/main there is no branding section, no
 // /api/instance and no /brand/ route. The branding is the SERVER's row in the
@@ -157,7 +158,7 @@ test.describe('the admin', () => {
     expect(await iconHref(page)).toContain('/static/icons/icon-192.png');
     await expect(page.locator('link[rel="icon"][type="image/svg+xml"]')).toHaveCount(1);
 
-    await page.goto(origin + '/account');
+    await page.goto(origin + '/account/appearance');
     const section = page.locator('[data-testid="branding"]');
     await expect(section).toBeVisible();
     await expect(section.locator('[data-testid="branding-default"]')).toBeVisible();
@@ -167,13 +168,13 @@ test.describe('the admin', () => {
       name: 'logo.png', mimeType: 'image/png',
       buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'),
     });
-    await Promise.all([page.waitForURL(origin + '/account?branding_error=svg_refused#branding'), page.click('#branding-save')]);
+    await Promise.all([page.waitForURL(origin + '/account/appearance?branding_error=svg_refused#branding'), page.click('#branding-save')]);
     await expect(section.getByText('SVG is not accepted')).toBeVisible();
 
     // The real upload.
     await page.fill('#branding-name', 'Team Example');
     await page.setInputFiles('#branding-logo', { name: 'logo.png', mimeType: 'image/png', buffer: makePNG(300, 120) });
-    await Promise.all([page.waitForURL(origin + '/account?branding=saved#branding'), page.click('#branding-save')]);
+    await Promise.all([page.waitForURL(origin + '/account/appearance?branding=saved#branding'), page.click('#branding-save')]);
     await expect(section.getByText('Branding saved.')).toBeVisible();
     await expect(section.locator('[data-testid="branding-preview"] img')).toHaveCount(2);
     expect(await loaded(page, '[data-testid="branding-preview"] img')).toBe(true);
@@ -238,10 +239,10 @@ test.describe('the admin', () => {
     // The logo already shows the name: tick the box, and the header, the
     // sidebar and the sign-in page draw the logo ALONE, its alt the name;
     // GET /api/instance still names the server.
-    await page.goto(origin + '/account');
+    await page.goto(origin + '/account/appearance');
     await expect(page.locator('#branding-logo-shows-name')).not.toBeChecked();
     await page.check('#branding-logo-shows-name');
-    await Promise.all([page.waitForURL(origin + '/account?branding=saved#branding'), page.click('#branding-save')]);
+    await Promise.all([page.waitForURL(origin + '/account/appearance?branding=saved#branding'), page.click('#branding-save')]);
     await expect(page.locator('#branding-logo-shows-name')).toBeChecked();
     await page.goto(origin + '/tasks');
     await expect(page.locator('header [data-brand-logo]').first()).toHaveAttribute('alt', 'Team Example');
@@ -258,9 +259,9 @@ test.describe('the admin', () => {
     await expect(lp2.locator('[data-testid="login-brand"] [data-brand-name]')).toHaveCount(0);
     await anon2.close();
     // Untick it: the name is drawn beside the logo again, and the logo's alt is empty.
-    await page.goto(origin + '/account');
+    await page.goto(origin + '/account/appearance');
     await page.uncheck('#branding-logo-shows-name');
-    await Promise.all([page.waitForURL(origin + '/account?branding=saved#branding'), page.click('#branding-save')]);
+    await Promise.all([page.waitForURL(origin + '/account/appearance?branding=saved#branding'), page.click('#branding-save')]);
     await page.goto(origin + '/tasks');
     await expect(page.locator('header [data-brand-name]').first()).toHaveText('Team Example');
     await expect(page.locator('header [data-brand-logo]').first()).toHaveAttribute('alt', '');
@@ -269,9 +270,9 @@ test.describe('the admin', () => {
     // at the corner, where the wide logo's icon is transparent), the ETag rolls
     // and the favicon follows; removing it brings the logo's icons back.
     const green: [number, number, number] = [20, 200, 60];
-    await page.goto(origin + '/account');
+    await page.goto(origin + '/account/appearance');
     await page.setInputFiles('#branding-app-icon', { name: 'icon.png', mimeType: 'image/png', buffer: makeSolidPNG(512, 512, green) });
-    await Promise.all([page.waitForURL(origin + '/account?branding=saved#branding'), page.click('#branding-save')]);
+    await Promise.all([page.waitForURL(origin + '/account/appearance?branding=saved#branding'), page.click('#branding-save')]);
     const withIcon = await (await page.request.get(origin + '/api/instance')).json();
     const iconEtag: string = withIcon.logo.etag;
     expect(iconEtag).not.toBe(etag);
@@ -281,16 +282,16 @@ test.describe('the admin', () => {
     const corner = await pixel(page, '/brand/icon-192.png?v=' + iconEtag, 0, 0);
     expect(corner[3]).toBe(255);
     expect(Math.abs(corner[0] - green[0]) + Math.abs(corner[1] - green[1]) + Math.abs(corner[2] - green[2])).toBeLessThan(12);
-    await page.goto(origin + '/account');
-    await Promise.all([page.waitForURL(origin + '/account?branding=icon_removed#branding'), page.click('#branding-icon-remove')]);
+    await page.goto(origin + '/account/appearance');
+    await Promise.all([page.waitForURL(origin + '/account/appearance?branding=icon_removed#branding'), page.click('#branding-icon-remove')]);
     await expect(section.getByText('App icon removed')).toBeVisible();
     await expect(page.locator('#branding-icon-remove')).toHaveCount(0);
     expect((await (await page.request.get(origin + '/api/instance')).json()).logo.etag).toBe(etag);
     expect((await pixel(page, '/brand/icon-192.png?v=' + etag, 0, 0))[3]).toBe(0);
 
     // Reset the logo: the name stays, the icons go back to muster's.
-    await page.goto(origin + '/account');
-    await Promise.all([page.waitForURL(origin + '/account?branding=reset#branding'), page.click('#branding-reset')]);
+    await page.goto(origin + '/account/appearance');
+    await Promise.all([page.waitForURL(origin + '/account/appearance?branding=reset#branding'), page.click('#branding-reset')]);
     await expect(section.locator('[data-testid="branding-default"]')).toBeVisible();
     await page.goto(origin + '/tasks');
     await expect(page.locator('header [data-brand-logo]')).toHaveCount(0);
@@ -303,9 +304,9 @@ test.describe('the admin', () => {
     expect((await page.request.get(origin + '/brand/logo.png')).status()).toBe(404);
 
     // Clear the name: muster's lockup is back, and the manifest is muster's own.
-    await page.goto(origin + '/account');
+    await page.goto(origin + '/account/appearance');
     await page.fill('#branding-name', '');
-    await Promise.all([page.waitForURL(origin + '/account?branding=saved#branding'), page.click('#branding-save')]);
+    await Promise.all([page.waitForURL(origin + '/account/appearance?branding=saved#branding'), page.click('#branding-save')]);
     await page.goto(origin + '/tasks');
     await expect(page.locator('header [data-brand-name]')).toHaveCount(0);
     await expect(page.locator('header a[aria-label="muster home"] img[data-brand-mark]').first()).toBeVisible();
@@ -328,10 +329,10 @@ test.describe('the admin', () => {
   // before, the logo kept its 8rem and pushed the chevron out of the button.
   test('a wide logo at 375 px: the switcher button holds its chevron', async ({ page }) => {
     await signIn(page, origin);
-    await page.goto(origin + '/account');
+    await page.goto(origin + '/account/appearance');
     await page.fill('#branding-name', 'Team Example');
     await page.setInputFiles('#branding-logo', { name: 'logo.png', mimeType: 'image/png', buffer: makePNG(600, 100) });
-    await Promise.all([page.waitForURL(origin + '/account?branding=saved#branding'), page.click('#branding-save')]);
+    await Promise.all([page.waitForURL(origin + '/account/appearance?branding=saved#branding'), page.click('#branding-save')]);
     try {
       await page.setViewportSize({ width: 375, height: 812 });
       await page.goto(origin + '/tasks');
@@ -357,10 +358,10 @@ test.describe('the admin', () => {
         expect(inside(b, row), sel).toBe(true);
       }
     } finally {
-      await page.goto(origin + '/account');
-      await Promise.all([page.waitForURL(origin + '/account?branding=reset#branding'), page.click('#branding-reset')]);
+      await page.goto(origin + '/account/appearance');
+      await Promise.all([page.waitForURL(origin + '/account/appearance?branding=reset#branding'), page.click('#branding-reset')]);
       await page.fill('#branding-name', '');
-      await Promise.all([page.waitForURL(origin + '/account?branding=saved#branding'), page.click('#branding-save')]);
+      await Promise.all([page.waitForURL(origin + '/account/appearance?branding=saved#branding'), page.click('#branding-save')]);
     }
   });
 });
@@ -436,6 +437,11 @@ test.describe('a member', () => {
     await expect(page.getByRole('heading', { name: 'Account', exact: true })).toBeVisible();
     await expect(page.locator('[data-testid="branding"]')).toHaveCount(0);
     await expect(page.getByText('Server name and logo')).toHaveCount(0);
+    // Nor a way to the admin's Server appearance page, which refuses them.
+    await expect(page.locator('#account-appearance')).toHaveCount(0);
+    await page.goto(browserURL + '/account/appearance');
+    await expect(page.getByRole('heading', { name: 'Admins only' })).toBeVisible();
+    await expect(page.locator('[data-testid="branding"]')).toHaveCount(0);
 
     // The route refuses the member's own session from muster's own origin.
     const put = await page.request.fetch(browserURL + '/api/instance/branding', {

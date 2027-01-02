@@ -11,7 +11,10 @@ import (
 // Measured (Claude Code 2.1.289, a private tmux server): ONE Escape on the
 // AskUserQuestion picker — on a question screen, with or without previews, or
 // on the review screen — dismisses the whole ask; the CLI records "User
-// declined to answer questions" and returns to its prompt.
+// declined to answer questions" and returns to its prompt. Re-measured on
+// 2.1.353: the same (on a question or the review; the CLI writes "Declined to
+// answer Claude's questions"), and text typed into the picker is put back in
+// the prompt box, unsent.
 const KeyEscape = "\x1b"
 
 // Cancel dismisses the picker in p with ONE Escape — the only key it can

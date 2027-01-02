@@ -30,12 +30,15 @@ const (
 	EventPageShared = "page_shared"
 	// EventMorningReport: the morning report — once a day, only on a day
 	// something happened (internal/morning) — counts only, tapping opens it.
+	// Sent only where the server pushes the report at all
+	// (MUSTER_MORNING_REPORT_PUSH=1); off by default.
 	EventMorningReport = "morning_report"
-	// EventPageUpdated: an agent published a NEW VERSION of one of its
-	// owner's pages (page_update). Its OWN toggle, apart from page_published:
-	// an agent iterating on a page publishes many versions, and an owner who
-	// wants to hear of new pages may not want every revision — muting the
-	// revisions must never also hide a new page (the page_shared precedent).
+	// EventPageUpdated: the owner's own script published a NEW VERSION of one
+	// of their pages and asked for a notification (the publish API's notify).
+	// An agent's page_update sends none (internal/api page_tools.go). Its OWN
+	// toggle, apart from page_published: a script refreshing a page publishes
+	// many versions, and muting them must never also hide a new page (the
+	// page_shared precedent).
 	EventPageUpdated = "page_updated"
 	// EventAgentNotify: one of the owner's agents sent them a notification
 	// of its own (the notify_owner tool, internal/api/notify_owner.go).
@@ -72,8 +75,8 @@ var Events = []Event{
 	{EventPage, "Someone sent a response through one of your pages' links"},
 	{EventPagePublished, "An agent published a page for you"},
 	{EventPageShared, "An agent shared one of your pages without asking (anyone with its link can open it)"},
-	{EventMorningReport, "Your morning report: what happened while you were away"},
-	{EventPageUpdated, "An agent published a new version of one of your pages"},
+	{EventMorningReport, "Your morning report: what happened while you were away (only if this muster is set to send it)"},
+	{EventPageUpdated, "Your own script published a new version of one of your pages"},
 	{EventAgentNotify, "An agent sent you a notification"},
 	{EventApp, "An app needs you"},
 	{EventChiefReply, "Your chief replied while you were away from its chat"},

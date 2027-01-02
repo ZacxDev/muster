@@ -266,9 +266,17 @@ func TestEveryClassOnTheFeaturesPageIsInTheStylesheet(t *testing.T) {
 	}
 	css := string(raw)
 	esc := regexp.MustCompile(`([^a-zA-Z0-9_-])`)
-	has := func(class string) bool { return strings.Contains(css, "."+esc.ReplaceAllString(class, `\$1`)) }
-	if !has("text-accent") || !has("bg-s1/70") || has("scroll-mt-20") {
-		t.Fatal("CONTROL: the class lookup is wrong (text-accent, bg-s1/70 present; scroll-mt-20 absent)")
+	has := func(class string) bool {
+		e := esc.ReplaceAllString(class, `\$1`)
+		// A selector cannot start with a digit: CSS writes the first one as a
+		// hex escape (`2xl:` is `.\32xl\:`).
+		if class != "" && class[0] >= '0' && class[0] <= '9' {
+			e = `\3` + e[:1] + e[1:]
+		}
+		return strings.Contains(css, "."+e)
+	}
+	if !has("text-accent") || !has("bg-s1/70") || has("scroll-mt-20") || !has("2xl:max-w-[110rem]") || has("2xl:scroll-mt-20") {
+		t.Fatal("CONTROL: the class lookup is wrong (text-accent, bg-s1/70, 2xl:max-w-[110rem] present; scroll-mt-20, 2xl:scroll-mt-20 absent)")
 	}
 	s, _ := featureServer(t, Extensions{}, plainFeatureSet(t))
 	classAttr := regexp.MustCompile(`class="([^"]*)"`)

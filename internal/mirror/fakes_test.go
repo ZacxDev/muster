@@ -354,6 +354,8 @@ type rawHost struct {
 	mu   sync.Mutex
 	data []string // binary frames received, "id:hex"
 	text []mirror.Msg
+	// welcome is muster's first message.
+	welcome mirror.Msg
 }
 
 func (r *rig) rawConnect(t *testing.T, token string, hello mirror.Msg) (*rawHost, error) {
@@ -380,7 +382,7 @@ func (r *rig) rawConnect(t *testing.T, token string, hello mirror.Msg) (*rawHost
 	if w.Error != "" {
 		return nil, errors.New(w.Error)
 	}
-	h := &rawHost{ws: ws}
+	h := &rawHost{ws: ws, welcome: w}
 	go func() {
 		for {
 			typ, data, err := ws.Read(context.Background())

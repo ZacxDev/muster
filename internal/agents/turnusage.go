@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"strings"
 	"sync"
 )
 
@@ -35,6 +36,13 @@ type responsesUsage struct {
 	// a runtime that reports one response per model request, where this
 	// response's own input + cache read + cache creation IS that request's.
 	ContextTokens *int64 `json:"context_tokens"`
+	// ContextWindow: the context window, in tokens, the runtime reported the
+	// turn ran on (ccd: the Claude Code CLI's own, from its status line); nil
+	// when it reported none.
+	ContextWindow *int64 `json:"context_window"`
+	// Model: the model id the runtime reported the turn ran on (ccd: the
+	// Claude Code CLI's own, from its status line); nil when it reported none.
+	Model *string `json:"model"`
 }
 
 // split is u as input (uncached), output, cache read and cache creation.
@@ -62,6 +70,12 @@ type TurnUsage struct {
 	known                                   bool
 	// context is the LAST request's context fill (Context).
 	context int64
+	// window is the context window the runtime last reported (Window), 0
+	// when none did.
+	window int64
+	// model is the model id the runtime last reported (Model), "" when none
+	// did.
+	model string
 }
 
 // Snapshot is the tokens so far and whether any request reported usage.
@@ -84,6 +98,31 @@ func (t *TurnUsage) Context() (tokens int64, known bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.context, t.known
+}
+
+// Window is the context window, in tokens, the runtime reported the turn ran
+// on — what Context is a share of — and 0 when it reported none: muster then
+// falls back on its own table (internal/api contextWindow).
+func (t *TurnUsage) Window() int64 {
+	if t == nil {
+		return 0
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.window
+}
+
+// Model is the model id the runtime reported the turn ran on — the CLI's own
+// reading, which names the model of a session on the CLI's default — and ""
+// when it reported none: muster then records the model it started the session
+// on (internal/api chiefTurnUsage).
+func (t *TurnUsage) Model() string {
+	if t == nil {
+		return ""
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.model
 }
 
 type turnUsageKey struct{}
@@ -115,5 +154,11 @@ func addTurnUsage(ctx context.Context, u *responsesUsage) {
 	t.context = in + read + create
 	if u.ContextTokens != nil {
 		t.context = max(*u.ContextTokens, 0)
+	}
+	if u.ContextWindow != nil && *u.ContextWindow > 0 {
+		t.window = *u.ContextWindow
+	}
+	if u.Model != nil && strings.TrimSpace(*u.Model) != "" {
+		t.model = strings.TrimSpace(*u.Model)
 	}
 }

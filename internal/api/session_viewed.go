@@ -113,20 +113,31 @@ func (s *Server) episodeViewed(ctx context.Context, kind, key string, streak fun
 	if !ok || ep.Owner != owner {
 		return
 	}
+	_ = s.endEpisodeViewed(ctx, ep, streak()) // logged there; the page opens either way
+}
+
+// endEpisodeViewed ends open episode ep (its owner's: the caller checked)
+// 'viewed' on streak — the session's streak NOW, "" to keep the stored one —
+// and withdraws its push: opening the session, and a stalled row's Dismiss on
+// the Asks page (handleAsksEpisodeDismiss), which handles the same stop.
+// The store's error, logged, is returned: a Dismiss says it failed.
+func (s *Server) endEpisodeViewed(ctx context.Context, ep sessionstate.Episode, streak string) error {
+	owner := ep.Owner
 	now := s.now()
-	ended, err := s.ext.Episodes.EndViewed(ctx, ep.ID, streak(), now)
+	ended, err := s.ext.Episodes.EndViewed(ctx, ep.ID, streak, now)
 	if err != nil {
 		s.logger.Printf("session state: episode %d: viewed: %v", ep.ID, err)
-		return
+		return err
 	}
 	if !ended {
-		return // a pass ended it this instant; that pass clears it
+		return nil // a pass ended it this instant; that pass clears it
 	}
 	s.ownerChecked.settle(ep.ID)
 	if ep.PushedAt.IsZero() {
 		s.attentionChanged(owner, episodeKey(ep.ID)) // its quiet row goes
-		return
+		return nil
 	}
 	ep.EndedAt, ep.EndReason = now, sessionstate.EndViewed
 	s.clearEpisode(ctx, ep)
+	return nil
 }

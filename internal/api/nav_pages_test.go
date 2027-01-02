@@ -27,26 +27,36 @@ import (
 // apiNavWriters are the functions that write a signed-in page through
 // writeNavDocument — each draws the side nav.
 var apiNavWriters = []string{
-	"handleAccountPage",            // /account
+	"renderAccountPage",            // /account (handleAccountPage, and the Runs on gate's refusal)
 	"handleAppPage",                // /apps/{id}'s one 404 (the page itself is ui.AppPage)
 	"handleFeaturesPage",           // /account/features
+	"handleAppearancePage",         // /account/appearance (the server's name, logo and theme)
 	"renderFeatureOff",             // a route whose feature is off, as a page (always signed in)
+	"refuseSessionLink",            // a tag, pin or title-drift link naming no session, as a page (always signed in)
 	"handleAccountTeams",           // /account/teams (your teams, each one's notify switch)
 	"handleAccountApps",            // /account/apps (the server's apps, Hide and Show)
 	"handleAppSignInDecide",        // POST /auth/qr signed in (sign in with the muster app: approve or deny)
 	"renderAccountTokens",          // /account/tokens
+	"renderAccountHosts",           // /account/hosts (add a machine by its join code)
 	"renderCredentials",            // /account/credentials
 	"renderAccountPasskeys",        // /account/passkeys
-	"renderAsksPage",               // /attention (the Asks page)
-	"renderAskPage",                // /attention/asks/{id} (one ask, an app screen)
+	"renderAsksPage",               // /asks (the Asks page)
+	"renderAsksHistory",            // /asks/history (the Asks page's History: Done, decided drafts, Nudges, Log)
+	"renderAskPageAt",              // /asks/asks/{id} (one ask, an app screen)
 	"renderPluginsPage",            // /plugins
 	"renderFlowsPage",              // /flows
 	"renderRulesPage",              // /rules (the chief's routing rules)
 	"renderPagesList",              // /pages (shareable pages)
 	"renderPageDetail",             // /pages/{id} (one page: versions, links, responses)
+	"writeManaged",                 // /managed-sessions (one session kept going, and the list)
+	"renderSessionSharesStatus",    // /session-shares (one mirrored session's share links)
+	"renderLanderPage",             // /lander (the merge queue)
 	"handleUsagePage",              // /usage (what the chief costs)
 	"handleAnswersPage",            // /answers (how answering question cards went)
+	"handleErrorsPage",             // /errors (the error log, admins)
+	"handleErrorReportsPage",       // /admin/error-reports (the error-report intake, admins)
 	"handleMorningReport",          // /morning, /morning/{date} (the morning report)
+	"handleFleetReportPage",        // /fleet-report (the Work report: the fleet report with no chief turn)
 	"writeAdminDocument",           // /admin/users, /admin/invites
 	"renderNotice",                 // a notice, when its reader is signed in (it is in apiBareWriters too)
 	"renderTeamPage",               // /teams/{id} (a team's manager page)
@@ -55,8 +65,11 @@ var apiNavWriters = []string{
 	"renderTeamConnectors",         // /teams/{id}/connectors (the team agents' connector requests, 4.8)
 	"renderTeamHosts",              // /teams/{id}/hosts (a team's host tokens, phase 2b.2)
 	"renderTeamPlugins",            // /teams/{id}/plugins (a team's viewer plugins, 2b.3b)
+	"renderUpdatePage",             // /account/update (an admin's update page, updates.go)
 	"handleAgentRotateCredentials", // a rotation's outcome page (team_admin.go)
 	"renderOfficerSpawns",          // /officers/spawns (host officer spawns and their team lend)
+	"handleContentEntryDetail",     // /plugins/content-entries/{id} (one content entry, from an officer's Content tab)
+	"renderContentPoliciesPage",    // /plugins/content-policies (the owner's auto-approval policies)
 	"handleOfficersPage",           // /officers (the person's and their teams' officers, O-C)
 	"renderOfficerForm",            // /officers/new and /officers/{officer}/edit (the wizard, the edit form)
 	"renderOfficerDetail",          // /officers/{officer} (one officer)
@@ -65,7 +78,10 @@ var apiNavWriters = []string{
 // apiBareWriters are the functions that write through writeAuthDocument — no
 // navigation — and why each is bare.
 var apiBareWriters = map[string]string{
-	"renderLoginPage": "the password sign-in form: shown to someone who is not signed in",
+	"renderLoginPage":       "the password sign-in form: shown to someone who is not signed in",
+	"handleSessionLinkPage": "a full-access session link's join page: its reader has no account here yet, or is about to use the one they have",
+	"handleSharedJoin":      "the join page again, with what was wrong: no account yet",
+	"handleSharedList":      "a guest's list of the sessions shared with them: a guest has no navigation (guestRoutes)",
 	"beginOIDC": "single sign-on's continue page after a Link or Confirm POST: it only moves the browser to the " +
 		"provider, at once (a form POST may not redirect there under form-action 'self'); drawn keepSignedIn, so it " +
 		"purges nothing of the signed-in reader's",
@@ -83,6 +99,9 @@ var apiBareWriters = map[string]string{
 		"(TestANoticeHasTheNavOnlyForASignedInReader)",
 	"refuseLoopbackSignIn": "the sign-in-at-the-public-URL page a loopback http sign-in gets on a __Host- " +
 		"deployment: its reader cannot be signed in here (cookie_names.go)",
+	"writeNavDocument": "a signed-in page drawn for a GUEST (a session-share account): every link the side nav " +
+		"draws is a 404 to them (refuseGuestElsewhere), so theirs is bare, like their other pages " +
+		"(TestAGuestIsNeverDrawnTheAppsNavigation)",
 	"plainNotFound": "the not-found page, swapped in for Go's bare 404 text: it runs outside every route's sign-in " +
 		"check, so it cannot know who is reading, and names nothing a signed-out visitor should not see " +
 		"(TestABrowserNeverSeesGosBareNotFoundText)",
@@ -223,7 +242,7 @@ func TestEverySignedInPageDrawsTheSideNav(t *testing.T) {
 		path, current string
 		faro          bool
 	}{
-		{"/attention", "sidebar-attention", true},
+		{"/asks", "sidebar-attention", true},
 		{"/account", "sidebar-account", true},
 		{"/account/tokens", "sidebar-account", false},
 		{ui.CredentialsPath, "sidebar-account", false},
@@ -251,9 +270,9 @@ func TestEverySignedInPageDrawsTheSideNav(t *testing.T) {
 		} else if got {
 			faroSeen++
 		}
-		// The nav opens no stream: /attention holds exactly the one its own
+		// The nav opens no stream: /asks holds exactly the one its own
 		// list script opens, every other page none — as before the nav.
-		if n, want := streamCount(body), map[bool]int{true: 1, false: 0}[p.path == "/attention"]; n != want {
+		if n, want := streamCount(body), map[bool]int{true: 1, false: 0}[p.path == "/asks"]; n != want {
 			t.Errorf("GET %s opens %d /events stream(s), want %d", p.path, n, want)
 		}
 		nav := body[strings.Index(body, `id="sidebar"`):]
@@ -395,27 +414,40 @@ var apiNavSecret = map[string]bool{
 	"renderPluginsPage":            true,  // shows a minted plugin token once
 	"renderFlowsPage":              true,  // shows a minted runner token once
 	"renderTeamHosts":              true,  // shows a minted team host token once
+	"renderAccountHosts":           true,  // takes a join code, which with its machine's binding collects a host token
 	"renderTeamPlugins":            true,  // shows a minted team viewer plugin token once
+	"renderUpdatePage":             false, // versions and commands, no secret
 	"writeAdminDocument":           true,  // shows reset and invite links once
 	"renderCredentials":            true,  // takes a Claude OAuth token / an OpenRouter key
 	"renderAccountPasskeys":        true,  // runs passkey ceremonies
-	"handleAccountPage":            false, // sign-out forms only
+	"renderAccountPage":            false, // sign-out forms only
 	"handleAppPage":                false, // the app page's 404: no secret
 	"handleFeaturesPage":           false, // variable names and states, never a value
+	"handleAppearancePage":         false, // the server's name, logo and theme: no secret
 	"renderFeatureOff":             false, // the feature's plain name; an admin's ⓘ holds variable names, never a value
 	"renderAsksPage":               false, // the queue; the shell beside it has Faro already
-	"renderAskPage":                false, // one ask and its answer box
+	"renderAsksHistory":            false, // closed asks, decided drafts, nudge decisions, the ask log: no secret
+	"renderAskPageAt":              false, // one ask and its answer box
 	"renderNotice":                 false, // one sentence
+	"refuseSessionLink":            false, // the bad-link card: two sentences and the way back
 	"renderRulesPage":              false, // the owner's rules: matches, actions, counts; no secret
 	"renderPagesList":              true,  // each row's Share button carries its live link: a bearer capability
 	"renderPageDetail":             true,  // shows each live share link: a bearer capability
+	"writeManaged":                 true,  // shows a prompt its owner saved: their words, which no RUM script records
+	"renderSessionSharesStatus":    true,  // shows a new session share link once: a bearer capability
+	"renderLanderPage":             true,  // change titles and reviewers' findings about code, which no RUM script records
 	"handleUsagePage":              false, // token counts and senders the owner already sees; no secret
 	"handleAnswersPage":            false, // reason codes, shapes and redacted pane snapshots the owner's own terminal showed; no secret
+	"handleErrorsPage":             false, // error kinds, redacted messages, code locations and versions; no secret
+	"handleErrorReportsPage":       false, // other installs' normalised error reports; no secret
 	"handleMorningReport":          false, // the owner's own questions, done and stuck lines, usage; no secret
+	"handleFleetReportPage":        false, // the owner's sessions' names, projects, focus titles and pull requests; no secret
 	"renderTeamPage":               false, // members, roles and activity; no secret shown or taken
 	"handleAccountTeams":           false, // your teams, roles and notify switches; no secret shown or taken
 	"handleAccountApps":            false, // the server's apps and your own state under each; no secret shown or taken
 	"handleAppSignInDecide":        true,  // carries a sign-in code in its Approve / Deny forms
+	"handleContentEntryDetail":     false, // a post's text, venue, state and schedule; no secret shown or taken
+	"renderContentPoliciesPage":    false, // a policy's officers, venues, caps and expiry; no secret shown or taken
 	"renderTeamOfficers":           false, // officer types, charters and definitions; no secret shown or taken (a charter holds none: officers-builtin.md)
 	"renderTeamChief":              false, // the team chief's status and account name; no secret shown or taken
 	"renderTeamConnectors":         false, // agent names, connector names, repositories; the App's token is never shown or taken

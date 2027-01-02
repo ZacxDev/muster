@@ -35,6 +35,9 @@ type Backend struct {
 	// faultSpendRead is a test fault (export_test.go): the daily budget's
 	// spend read fails.
 	faultSpendRead bool
+	// faultCapRead is a test fault (export_test.go): the stored daily limit
+	// and raise read fails.
+	faultCapRead bool
 }
 
 // NewBackend is officer o's backend over store. now is the clock every lease
@@ -116,8 +119,12 @@ func scanItem(row pgx.Row) (itemRow, error) {
 }
 
 // live reports whether it is held under an unexpired lease at now.
-func (it itemRow) live(now time.Time) bool {
-	return it.Status == officers.StatusClaimed && it.LeaseExpiresAt != nil && it.LeaseExpiresAt.After(now)
+func (it itemRow) live(now time.Time) bool { return leaseLive(it.Status, it.LeaseExpiresAt, now) }
+
+// leaseLive is THE rule of a live claim: claimed, under a lease that has not
+// run out at now (claimable's `lease_expires_at <= $3` is its negation).
+func leaseLive(status string, leaseExpiresAt *time.Time, now time.Time) bool {
+	return status == officers.StatusClaimed && leaseExpiresAt != nil && leaseExpiresAt.After(now)
 }
 
 // refuse is the contract's decision: status, with body {error, code, …extra}.
@@ -204,7 +211,7 @@ func (b *Backend) Claim(ctx context.Context, item officers.ItemID, instance stri
 	if tier != "" && !validTier(tier) {
 		return nil, refuse(http.StatusBadRequest, "bad_request", "tier must be routine or judgement", nil)
 	}
-	held, unreadable, spent := b.budgetGate(ctx, b.now())
+	hold := b.budgetGate(ctx, b.now())
 	return b.tx(ctx, "claim", func(tx pgx.Tx) ([]byte, error) {
 		it, err := b.lockItem(ctx, tx, item)
 		if err != nil {
@@ -228,11 +235,11 @@ func (b *Backend) Claim(ctx context.Context, item officers.ItemID, instance stri
 		case it.Status == "waiting":
 			return nil, refuse(http.StatusConflict, "waiting", waitingWhy(it), nil)
 		}
-		if held && !b.officer.BypassesBudget(it.asItem()) {
-			return nil, overBudgetRefusal(b.officer, unreadable, spent, now)
+		if hold.held && !b.officer.BypassesBudget(it.asItem()) {
+			return nil, overBudgetRefusal(hold, now)
 		}
 		exp := now.Add(time.Duration(officers.ClampLease(leaseSeconds)) * time.Second)
-		it, err = scanItem(tx.QueryRow(ctx, `UPDATE officer_items SET status = 'claimed', claimed_by = $2, claimed_at = $3, lease_expires_at = $4,
+		it, err = scanItem(tx.QueryRow(ctx, `UPDATE officer_items SET status = 'claimed', claimed_by = $2, ran_by = $2, claimed_at = $3, lease_expires_at = $4,
 			attempts = attempts + 1, updated_at = $3 WHERE id = $1 RETURNING `+itemCols, it.ID, instance, now, exp))
 		if err != nil {
 			return nil, err
@@ -266,7 +273,7 @@ func (b *Backend) ClaimNext(ctx context.Context, instance string, leaseSeconds i
 	// outage, never hands over an item without its person.
 	// Over its daily budget, or with its spend unreadable, claim-next takes
 	// only an item that bypasses the budget (overBudgetClaimable).
-	held, _, _ := b.budgetGate(ctx, now)
+	held := b.budgetGate(ctx, now).held
 	return b.tx(ctx, "claim-next", func(tx pgx.Tx) ([]byte, error) {
 		where, args := claimable, []any{b.officer.Owner, b.officer.ID, now, tier, instance, exp}
 		if held {
@@ -276,7 +283,7 @@ func (b *Backend) ClaimNext(ctx context.Context, instance string, leaseSeconds i
 			}
 			where, args = where+overBudgetClaimable, append(args, kinds)
 		}
-		it, err := scanItem(tx.QueryRow(b.scope(ctx), `UPDATE officer_items SET status = 'claimed', claimed_by = $5, claimed_at = $3,
+		it, err := scanItem(tx.QueryRow(b.scope(ctx), `UPDATE officer_items SET status = 'claimed', claimed_by = $5, ran_by = $5, claimed_at = $3,
 			lease_expires_at = $6, attempts = attempts + 1, updated_at = $3
 			WHERE id = (SELECT id FROM officer_items WHERE `+where+` ORDER BY `+queueOrder+` FOR UPDATE SKIP LOCKED LIMIT 1)
 			RETURNING `+itemCols, args...))
@@ -359,6 +366,29 @@ func (b *Backend) Complete(ctx context.Context, item officers.ItemID, instance s
 	if links == nil {
 		links = []string{}
 	}
+	// An escalation's question, why, options and refs (officers.
+	// CheckEscalationAsk, checked by the tool's dispatcher): kept on the item
+	// for the ask its notices raise (DueNotices). Only on outcome escalated.
+	var escalation any
+	if done.Escalation != nil && done.Outcome == "escalated" {
+		raw, err := json.Marshal(done.Escalation)
+		if err != nil {
+			return nil, err
+		}
+		escalation = raw
+	}
+	// The officer's headline and sections (officers.CheckItemReport, checked
+	// by the tool's dispatcher), kept for its owner's activity feed: written on
+	// every finishing complete, NULL for each one it did not send (a re-opened
+	// item finished again carries only its newest report).
+	var report [5]*string
+	if r := done.Report; r != nil && done.Outcome != officers.OutcomeNeedsJudgement {
+		for i, v := range []string{r.Headline, r.Checked, r.Did, r.Proposes, r.NeedsYou} {
+			if v != "" {
+				report[i] = &v
+			}
+		}
+	}
 	return b.tx(ctx, "complete", func(tx pgx.Tx) ([]byte, error) {
 		it, err := b.lockItem(ctx, tx, item)
 		if err != nil {
@@ -387,6 +417,12 @@ func (b *Backend) Complete(ctx context.Context, item officers.ItemID, instance s
 		status := officers.StatusDone
 		notices := json.RawMessage(`[]`)
 		if done.Outcome == "escalated" {
+			// its question lapsed and was asked again unanswered (lapse.go)
+			var asks []askEntry
+			_ = json.Unmarshal(it.Asks, &asks)
+			if err := askedAgainRefusal(asks); err != nil {
+				return nil, err
+			}
 			status = officers.StatusEscalated
 			// 🔴 WHO IS NOTIFIED IS WRITTEN IN THIS TRANSACTION: an escalation
 			// that commits has its notices, and one that does not has none.
@@ -397,8 +433,11 @@ func (b *Backend) Complete(ctx context.Context, item officers.ItemID, instance s
 		it, err = scanItem(tx.QueryRow(ctx, `UPDATE officer_items SET status = $2, outcome = $3, summary = $4, links = $5, claimed_by = NULL,
 			lease_expires_at = NULL, investigation = coalesce($6, investigation), cost_usd = coalesce($7, cost_usd),
 			cost_from = coalesce($8, cost_from), updated_at = $9,
-			notices = CASE WHEN $2 = 'escalated' THEN $10::jsonb ELSE notices END
-			WHERE id = $1 RETURNING `+itemCols, it.ID, status, done.Outcome, done.Summary, links, inv, costUSD, costFrom, now, notices))
+			notices = CASE WHEN $2 = 'escalated' THEN $10::jsonb ELSE notices END,
+			escalation = CASE WHEN $2 = 'escalated' THEN $11::jsonb ELSE NULL END,
+			headline = $12, report_checked = $13, report_did = $14, report_proposes = $15, report_needs_you = $16
+			WHERE id = $1 RETURNING `+itemCols, it.ID, status, done.Outcome, done.Summary, links, inv, costUSD, costFrom, now, notices, escalation,
+			report[0], report[1], report[2], report[3], report[4]))
 		if err != nil {
 			return nil, err
 		}

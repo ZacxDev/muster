@@ -5,7 +5,7 @@
 #
 # 🔴 IT NEEDS A VOLUME AT /data, as an agent's pod has one, and refuses to run
 # without it (step 0). The `legacy` shape (a volume an image up to 0.49.0 left a
-# root-owned /data/workspace on) is in .github/workflows/ci.yml's ccd-image job.
+# root-owned /data/workspace on) is in .github/workflows/ci.yml's compose job.
 #
 # It asserts, INSIDE the built image:
 #   0. on that volume, an agent's FIRST start with a repository (the old step 11,
@@ -58,6 +58,12 @@
 #      why, and no CLI session is started.
 #  13. the pinned opencode is on PATH with ripgrep, and `ccd opencode-check`
 #      runs an opencode lane end to end against a FAKE muster in ccd itself.
+#  15. the pinned Codex app-server is on PATH, there is no `codex` command to
+#      sign in with, and `ccd codex-check` runs a Codex session end to end
+#      against a FAKE muster in ccd itself, in a repository whose own .codex is
+#      hostile.
+#  14. (runs early, after step 2) the pinned Nix runs as uid 1000 and owns its
+#      store, evaluates a flake, and builds a derivation unsandboxed.
 #
 # ⚠ IT NEEDS NO REAL CREDENTIAL AND MUST NEVER BE GIVEN ONE, AND IT SENDS NO TURN TO
 # A REAL MODEL (step 13's turns go to a fake muster inside ccd):
@@ -77,23 +83,39 @@ got="$(claude --version 2>/dev/null || true)"
 [[ "$got" == "$want "* ]] || fail "claude --version is '$got', expected '$want …'"
 echo "cc-smoke: claude $got ok"
 
-# The read-only gh shim (cmd/ccd/ghshim.go) is OPT-IN: 🔴 this image puts NO
-# `gh` on PATH (a script that probes `command -v gh` must keep finding none).
-# An officer that wants it runs its own image that links ccd as gh
-# (docs/officers.md "Reading pull requests with gh"); that link is made here in
-# a scratch directory, exactly as such an image makes it, and checked: it
-# answers its version, and a write is refused (exit 1) without sending
-# anything (no proxy environment is set here, so a write that tried would fail
-# differently: the refusal text is what is checked).
-if command -v gh >/dev/null 2>&1; then fail "gh is on PATH ($(command -v gh)): the shim must be opt-in, not in every image"; fi
-mkdir -p /tmp/smoke-gh-bin
-ln -s /usr/local/bin/ccd /tmp/smoke-gh-bin/gh
-ghv="$(/tmp/smoke-gh-bin/gh --version 2>&1 || true)"
-[[ "$ghv" == *"read-only shim"* ]] || fail "a gh link to ccd: --version is '$ghv', expected muster's read-only shim"
-if ghw="$(/tmp/smoke-gh-bin/gh pr merge 1 --repo example-org/example 2>&1)"; then fail "gh pr merge exited 0: $ghw"; fi
+# The gh shim (cmd/ccd/ghshim.go) is the `gh` on PATH, linked to ccd: it
+# answers its version, a write other than `pr create --draft` is refused (exit
+# 1), and `pr create` without --draft is refused — each without sending
+# anything (no proxy environment is set here, so a request that tried would
+# fail differently: the refusal text is what is checked).
+[[ "$(readlink -f "$(command -v gh)")" == /usr/local/bin/ccd ]] || fail "gh on PATH is '$(command -v gh || true)', not ccd's shim"
+ghv="$(gh --version 2>&1 || true)"
+[[ "$ghv" == *"read-only shim"*"gh pr create --draft"* ]] || fail "gh --version is '$ghv', expected muster's shim"
+if ghw="$(gh pr merge 1 --repo example-org/example 2>&1)"; then fail "gh pr merge exited 0: $ghw"; fi
 [[ "$ghw" == *"refused, nothing was sent"* ]] || fail "gh pr merge said '$ghw', expected the shim's refusal"
-rm -rf /tmp/smoke-gh-bin
-echo "cc-smoke: no gh on PATH by default; a gh link to ccd is the read-only shim"
+if ghw="$(CCD_REPO=example-org/example gh pr create --title t --head x 2>&1)"; then fail "gh pr create without --draft exited 0: $ghw"; fi
+[[ "$ghw" == *"without --draft"*"refused, nothing was sent"* ]] || fail "gh pr create without --draft said '$ghw', expected the shim's refusal"
+echo "cc-smoke: gh on PATH is ccd's shim; writes other than pr create --draft are refused"
+
+# 14. Nix (the Dockerfile's Nix step): the pinned version runs as uid 1000,
+# owns its store, evaluates a FLAKE (so nix-command and flakes are enabled) and
+# builds a derivation with no sandbox and no build users. Offline: the flake has
+# no inputs and the derivation needs nothing from a cache.
+want_nix="nix (Nix) ${NIX_VERSION:?the image sets NIX_VERSION}"
+got_nix="$(nix --version 2>/tmp/nix.err)" || fail "nix --version: $(cat /tmp/nix.err)"
+[[ "$got_nix" == "$want_nix" ]] || fail "nix --version is '$got_nix', want '$want_nix'"
+[[ "$(stat -c %u /nix/store /nix/var/nix/db | sort -u)" == 1000 ]] || fail "/nix is not owned by uid 1000: $(stat -c '%n %u' /nix/store /nix/var/nix/db)"
+mkdir -p /tmp/smoke-flake
+printf '{\n  outputs = { self }: { answer = 6 * 7; };\n}\n' >/tmp/smoke-flake/flake.nix
+ans="$(nix eval path:/tmp/smoke-flake#answer 2>/tmp/nix.err)" || fail "nix eval of a flake: $(cat /tmp/nix.err)"
+[[ "$ans" == 42 ]] || fail "a flake's eval answered '$ans', want 42"
+built="$(nix build --no-link --print-out-paths --impure --expr \
+  'derivation { name = "cc-smoke"; system = builtins.currentSystem; builder = "/bin/sh"; args = [ "-c" "echo built > $out" ]; }' 2>/tmp/nix.err)" \
+  || fail "nix build: $(cat /tmp/nix.err)"
+[[ "$built" == /nix/store/*-cc-smoke && "$(cat "$built")" == built && "$(stat -c %u "$built")" == 1000 ]] \
+  || fail "nix build gave '$built' ($(cat "$built" 2>&1))"
+rm -rf /tmp/smoke-flake /tmp/nix.err
+echo "cc-smoke: $got_nix as uid 1000; a flake evaluates; a local build ran unsandboxed"
 
 export CLAUDE_CODE_OAUTH_TOKEN="${CLAUDE_CODE_OAUTH_TOKEN:-sk-ant-oat01-SMOKE-DELIBERATELY-INVALID}"
 export HOOKS_TOKEN="${HOOKS_TOKEN:-smoke-hooks-token}"
@@ -472,4 +494,14 @@ if ! out="$(timeout 480 ccd opencode-check 2>&1)"; then
 fi
 printf '%s\n' "$out" | sed 's/^/cc-smoke: opencode: /'
 [[ "$out" == *'ccd opencode-check: PASS'* ]] || fail "ccd opencode-check did not pass: $out"
+
+# 15. Codex sessions (cmd/ccd/codex.go; what is checked is cmd/ccd/codex_check.go's
+# to say). No credential, no real model, nothing off loopback.
+codex-app-server --version | grep -qF "$CODEX_VERSION" || fail "Codex is not the pinned $CODEX_VERSION: $(codex-app-server --version 2>&1)"
+! command -v codex >/dev/null || fail "the image has a codex command, which can be signed in"
+if ! out="$(timeout 400 ccd codex-check 2>&1)"; then
+  fail "ccd codex-check: $out"
+fi
+printf '%s\n' "$out" | sed 's/^/cc-smoke: codex: /'
+[[ "$out" == *'ccd codex-check: PASS'* ]] || fail "ccd codex-check did not pass: $out"
 echo "cc-smoke: PASS"

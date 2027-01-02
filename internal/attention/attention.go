@@ -33,14 +33,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/ZacxDev/muster/internal/askref"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/users"
@@ -150,6 +153,15 @@ const (
 	// MaxOpenPerOwner bounds one owner's open asks: an agent asking in a loop
 	// would otherwise fill the view (and the owner's lock screen) without limit.
 	MaxOpenPerOwner = 50
+	// MaxOpenPerChief bounds a CHIEF's own open asks (New.ChiefAskers): a
+	// chief's asks stay open until answered on their card (internal/api
+	// "Chief: never close"), so they are a pool of their own, never counted
+	// toward MaxOpenPerOwner — a chief asking a lot can never refuse another
+	// asker's question.
+	MaxOpenPerChief = MaxOpenPerOwner
+	// MaxOpenPerKey bounds one owner-asks key's open asks (New.APITokenID):
+	// well under MaxOpenPerOwner, so a runaway job leaves room for the rest.
+	MaxOpenPerKey = 5
 	// DefaultTimeout is how long an ask waits for an answer when the asker
 	// names no timeout; MinTimeout and MaxTimeout clamp one it does name.
 	DefaultTimeout = 24 * time.Hour
@@ -179,6 +191,12 @@ var (
 	// a sibling pane. A per-session "not your own ask" rule would rest on that
 	// claim; a per-host rule rests only on the token.
 	ErrSameHost = errors.New("attention: a mirrored session cannot answer an ask raised by a session on its own host")
+	// ErrTooManyForKey: the owner-asks key already has MaxOpenPerKey open
+	// asks (migration 0226): one looping job cannot fill its owner's queue
+	// and lock every other asker out with ErrTooMany.
+	ErrTooManyForKey = fmt.Errorf("attention: this key already has %d open asks; cancel or wait for one", MaxOpenPerKey)
+	// ErrTooManyForChief: this chief already has MaxOpenPerChief open asks.
+	ErrTooManyForChief = fmt.Errorf("attention: you already have %d open asks waiting on your owner; wait for some to be answered", MaxOpenPerChief)
 	// ErrTooMany: the owner already has MaxOpenPerOwner open asks.
 	ErrTooMany = fmt.Errorf("attention: there are already %d open asks; wait for some to be answered", MaxOpenPerOwner)
 	// ErrNotice: an answer to a notice (KindNotice). A notice points at a
@@ -319,6 +337,54 @@ type Ask struct {
 	// StepUp is a step-up confirmation card's parts (New.StepUp, migration
 	// 0171), nil for every other ask and for a card filed before 0171.
 	StepUp *StepUpCard `json:"-"`
+	// Refs are the ask's references (New.Refs, migration 0206), nil for none.
+	Refs []askref.Ref `json:"-"`
+	// Headline is the asker's own one-line headline (New.Headline, migration
+	// 0220), "" for none; HeadlineSummary muster's one-line summary of the
+	// question, made by a model when the asker gave none (SetHeadlineSummary),
+	// "" for none. Untrusted, and always shown marked as a summary
+	// (headline.go).
+	Headline        string `json:"headline,omitempty"`
+	HeadlineSummary string `json:"-"`
+	// Proposes is the route an owner card proposes and the option approving
+	// it (New.Proposes, migration 0230; proposes.go), nil for none.
+	Proposes *Proposal `json:"-"`
+	// ProposalOutcome is what muster's one use of an approved proposal did
+	// (ClaimProposal, SettleProposal; migration 0230): "" when unused,
+	// ProposalRouting while routing, then "routed:<route id>" or
+	// "refused:<why>".
+	ProposalOutcome string `json:"-"`
+	// PhoneDecision is a phone decision card's binding (New.PhoneDecision,
+	// migration 0235; phone_decision.go), nil for every other ask.
+	PhoneDecision *PhoneDecision `json:"-"`
+	// ChiefSlots: the ask is THE CHIEF'S SLOTS CARD (New.ChiefSlots,
+	// migration 0237; internal/api chief_slots_card.go), false for every
+	// other ask.
+	ChiefSlots bool `json:"-"`
+	// ChiefSlotsAgents are the agents a slots card lists, in the order they
+	// were added (New.ChiefSlotsAgents, AddChiefSlotsAgents); empty for every
+	// other ask.
+	ChiefSlotsAgents []int64 `json:"-"`
+	// PluginMessageID is the plugin message the ask was raised about
+	// (New.PluginMessageID, migration 0051), 0 for none.
+	PluginMessageID int64 `json:"-"`
+	// SaySoMessageID is the owner's typed chat message whose say-so the
+	// chief's turn carried when it filed this ask (migration 0244,
+	// RecordSaySo), 0 for none: its answer may then be the owner's say-so
+	// too (internal/api chief_say_so.go).
+	SaySoMessageID int64 `json:"-"`
+	// Contract is an officer's ask that met the ask contract (New.Contract,
+	// migration 0251; contract.go), nil for every other ask.
+	Contract *Contract `json:"-"`
+}
+
+// NotedMessage reports whether a is a NOTED MESSAGE (New.Closed): muster's
+// record of a plugin message that needed no answer, filed closed. THE one
+// reading of it, for every surface that words a closed ask's state: Clean
+// files a notice about a plugin message only closed, so a notice that names
+// one is such a record.
+func (a Ask) NotedMessage() bool {
+	return a.Kind == KindNotice && a.PluginMessageID > 0
 }
 
 // Delivery is where an answer stands on its way to the asker (migration 0031).
@@ -390,6 +456,13 @@ type New struct {
 	// ("" for unknown), where its answer is delivered.
 	OwnerCard    bool
 	AskedSession string
+	// ChiefAskers are the owner's agents whose asks are a CHIEF's (internal/api
+	// chiefAsker; when nil, the store's UseChiefAskers source is asked): THE
+	// ONE RULE of the two pools. An ask whose asker is one of them counts against that
+	// asker's MaxOpenPerChief (ErrTooManyForChief), never MaxOpenPerOwner;
+	// every other ask counts against MaxOpenPerOwner with the chiefs' left out.
+	// nil: one pool, as before.
+	ChiefAskers []int64
 	// SubjectKey is the session key (chat_messages.about) of the owner's view
 	// line the chief was answering when it raised the ask (migration 0103), ""
 	// for none. Set ONLY by internal/api (chiefAskSubject), never from an
@@ -414,13 +487,66 @@ type New struct {
 	// ask. When set, Clean REPLACES Question with StepUp.Text() — the one
 	// text the card's push, page and phone prompt read.
 	StepUp *StepUpCard
+	// Refs are the drafts, officer items, posts and content entries the ask
+	// is about (migration 0206; internal/askref): pointers only, drawn as
+	// live cards of what they name NOW. Clean checks each (askref.CleanAll).
+	Refs []askref.Ref
+	// Headline is the asker's one-line headline (migration 0220; headline.go):
+	// Clean folds it to one line and cuts it to MaxHeadlineRunes. "" for none
+	// (muster then shows the question's first sentence, or its summary).
+	Headline string
 	// With is an audit row written in Create's OWN transaction, as the
 	// caller's principal, naming the new ask (Detail is called with its id):
 	// nil for none. Set ONLY by internal/api's agent_dispatch, for a held
 	// dispatch's card (its hold): the card and its hold then commit together,
 	// so no reader ever sees the card without its hold.
 	With *WithAudit
+	// APITokenID is the owner-asks key that raised the ask (migration 0226;
+	// internal/api token_asks.go), 0 for none. Set ONLY by that route, from
+	// the authenticated key, never from a request body: it is what scopes
+	// the key's read-back and cancel (GetByToken, CancelByToken) to its own
+	// asks. Clean requires muster's own asker and a question.
+	APITokenID int64
+	// Proposes is the one route an agent's owner card proposes — a session
+	// and the exact text — and the option that approves it (migration 0230;
+	// proposes.go), nil for none. Set ONLY by internal/api's ask_owner, from
+	// the asker's structured arguments; Clean checks the card can carry it.
+	Proposes *Proposal
+	// PhoneDecision makes the ask a PHONE DECISION CARD (migration 0235;
+	// phone_decision.go): the one decision its options take, bound to what
+	// its notification showed. Set ONLY by internal/api's phone decision
+	// cards, never from a request; Clean requires muster's own asker.
+	PhoneDecision *PhoneDecision
+	// ChiefSlots files THE CHIEF'S SLOTS CARD (migration 0237; internal/api
+	// chief_slots_card.go): muster's own notice listing the agents that hold
+	// the chief's live slots, each with a Stop the owner taps. Set ONLY by
+	// internal/api raiseChiefSlotsCard; Clean requires a notice. At most one
+	// is open per owner (0237's unique index): a second Create is refused
+	// with a unique violation (ErrChiefSlotsOpen), which the caller reads as
+	// "refresh the open one" (AddChiefSlotsAgents).
+	ChiefSlots bool
+	// ChiefSlotsAgents are the agents a new slots card lists (its occupants
+	// when raised); Clean refuses them on any other ask.
+	ChiefSlotsAgents []int64
+	// Closed files the row ALREADY SETTLED (status cancelled, resolved at
+	// once): a record for the owner's Done tab that never waited on anyone.
+	// Set ONLY by internal/api noteMessage, for a plugin message that needs
+	// no answer (Ask.NotedMessage). Clean allows it on a notice about a
+	// plugin message only, and a notice may name a plugin message only when
+	// it is closed. Like every notice it is not counted toward the caps; it
+	// is never open, so it is never pushed, listed on the Open tab or counted
+	// as open.
+	Closed bool
+	// Contract is an officer's ask's contract when it met it (migration
+	// 0251; contract.go). Set ONLY by muster's officer paths, never from an
+	// asker's arguments; Clean checks it against the ask's headline, why and
+	// options.
+	Contract *Contract
 }
+
+// ErrChiefSlotsOpen: Create of a slots card (New.ChiefSlots) while the owner
+// already has one open (migration 0237's attention_asks_one_open_chief_slots).
+var ErrChiefSlotsOpen = errors.New("attention: the owner already has an open slots card")
 
 // WithAudit is New.With: the audit row's action and object, and its detail
 // for the new ask's id.
@@ -436,6 +562,7 @@ func Clean(n New) (New, error) {
 		return n, err
 	}
 	n.Asker.Label = truncateRunes(strings.TrimSpace(n.Asker.Label), MaxLabelRunes)
+	n.Headline = CleanHeadline(n.Headline)
 	if n.StepUp != nil {
 		if !n.Asker.System || n.Notice {
 			return n, fmt.Errorf("%w: a step-up card is muster's own question", ErrInvalid)
@@ -492,25 +619,58 @@ func Clean(n New) (New, error) {
 	if n.Why, err = CleanWhy(n.Why); err != nil {
 		return n, err
 	}
+	if n.Refs, err = askref.CleanAll(n.Refs); err != nil {
+		return n, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	if err := cleanContract(n); err != nil {
+		return n, err
+	}
+	if n.Proposes, err = cleanProposal(n); err != nil {
+		return n, err
+	}
+	if n.PhoneDecision, err = cleanPhoneDecision(n); err != nil {
+		return n, err
+	}
+	if n.APITokenID > 0 && (!n.Asker.System || n.Notice || n.StepUp != nil || n.ToChief || n.TaskID > 0 || n.PluginMessageID > 0 || n.OwnerCard) {
+		return n, fmt.Errorf("%w: a key's ask is muster's own question to its owner, and nothing else", ErrInvalid)
+	}
+	if n.ChiefSlots && (!n.Notice || !n.Asker.System) {
+		return n, fmt.Errorf("%w: a slots card is muster's own notice", ErrInvalid)
+	}
+	if len(n.ChiefSlotsAgents) > 0 && !n.ChiefSlots {
+		return n, fmt.Errorf("%w: only a slots card lists agents", ErrInvalid)
+	}
 	if n.Notice {
 		switch {
 		case !n.Asker.System:
 			return n, fmt.Errorf("%w: a notice is muster's own", ErrInvalid)
 		case len(n.Options) > 0:
 			return n, fmt.Errorf("%w: a notice has no options", ErrInvalid)
-		case n.ToChief || n.TaskID > 0 || n.PluginMessageID > 0 || n.RouteID != "":
+		case n.ToChief || n.TaskID > 0 || n.RouteID != "" || (n.PluginMessageID > 0 && !n.Closed):
 			return n, fmt.Errorf("%w: a notice is about a session only", ErrInvalid)
 		}
 	}
-	switch {
-	case n.Timeout <= 0:
-		n.Timeout = DefaultTimeout
-	case n.Timeout < MinTimeout:
-		n.Timeout = MinTimeout
-	case n.Timeout > MaxTimeout:
-		n.Timeout = MaxTimeout
+	if n.Closed && (!n.Notice || n.PluginMessageID <= 0 || n.ChiefSlots) {
+		return n, fmt.Errorf("%w: only a notice about a plugin message is filed closed", ErrInvalid)
 	}
+	n.Timeout = EffectiveTimeout(n.Timeout)
 	return n, nil
+}
+
+// EffectiveTimeout is how long an ask with timeout d stays open: 0 (or
+// less) is DefaultTimeout, anything else clamped to [MinTimeout,
+// MaxTimeout]. THE one rule (Clean): what an officer's no-answer snapshot
+// reads its deadline from before the ask is filed.
+func EffectiveTimeout(d time.Duration) time.Duration {
+	switch {
+	case d <= 0:
+		return DefaultTimeout
+	case d < MinTimeout:
+		return MinTimeout
+	case d > MaxTimeout:
+		return MaxTimeout
+	}
+	return d
 }
 
 // MaxSuggestions and MaxSuggestionRunes bound an ask's stored suggested
@@ -612,11 +772,24 @@ type Store interface {
 	// session): the same transition as Answer, plus its provenance (ViaMCP).
 	// ErrSameHost when a mirrored session on host raised the (open) ask.
 	AnswerFromSession(ctx context.Context, id int64, answer, host, session string) (Ask, error)
+	// DeclineCardFromSession records, as AnswerFromSession, the refusal option
+	// of an open OWNER card (which AnswerFromSession refuses: ErrNotOwnerDoor).
+	// option must be one of the card's own stored options; the caller
+	// establishes it is the refusal.
+	DeclineCardFromSession(ctx context.Context, id int64, option, host, session string) (Ask, error)
 	// OpenForTask is the caller's open, unexpired asks linked to taskID
 	// (migration 0032), oldest first.
 	OpenForTask(ctx context.Context, taskID int64) ([]Ask, error)
 	// Cancel withdraws an open ask.
 	Cancel(ctx context.Context, id int64) (Ask, error)
+	// GetByToken is ask id when owner-asks key tokenID raised it, and
+	// ErrNotFound otherwise — another key's ask, an ask no key raised, and
+	// one that does not exist read the same (migration 0226).
+	GetByToken(ctx context.Context, id, tokenID int64) (Ask, error)
+	// CancelByToken withdraws ask id when key tokenID raised it and it is
+	// open: ErrNotFound as GetByToken, ErrNotOpen (with the row) once it has
+	// left open.
+	CancelByToken(ctx context.Context, id, tokenID int64) (Ask, error)
 	// WithdrawAbout withdraws (Cancelled) every open, unexpired question agent
 	// agentID raised about session key (SubjectKey, migration 0103) — never
 	// ask except, and never an ask with no SubjectKey — and returns them.
@@ -629,6 +802,11 @@ type Store interface {
 	// although they qualify — they stay open, and they still count as the
 	// oldest owner card (no younger card is settled in a kept one's place).
 	AnswerInSession(ctx context.Context, asker Asker, message string, queueID int64, keep func(Ask) bool) ([]Ask, error)
+	// AnswerCardInSession settles ONE open owner card of asker's, id, as
+	// answered_in_session with message: the message the card itself sent as
+	// its answer (a chief's ask_owner card tapped in its chat). ErrNotOpen
+	// (with the card as it stands, when readable) for any other row.
+	AnswerCardInSession(ctx context.Context, asker Asker, id int64, message string) (Ask, error)
 	// AnsweredByQueue is, for each of ids that answered asks in session, the
 	// label of the asker it answered.
 	AnsweredByQueue(ctx context.Context, ids []int64) (map[int64]string, error)
@@ -642,6 +820,12 @@ type Store interface {
 	// suggested, or left with no suggestion once cleaned (CleanSuggestions);
 	// ErrNotFound for another owner's or a missing one.
 	SetSuggestions(ctx context.Context, id int64, suggestions []string) (a Ask, ok bool, err error)
+	// SetHeadlineSummary stores muster's one-line summary of the caller's ask
+	// id (migration 0220; headline.go) and returns the ask — ONLY while it is
+	// open, unexpired and has no headline of either kind: ok is false, with
+	// nothing written, otherwise; ErrNotFound for another owner's or a missing
+	// one.
+	SetHeadlineSummary(ctx context.Context, id int64, summary string) (a Ask, ok bool, err error)
 
 	// --- the answer's delivery (migration 0031) ---
 
@@ -717,10 +901,20 @@ type Store interface {
 }
 
 // PGStore is Store on Postgres.
-type PGStore struct{ pool *pgxpool.Pool }
+type PGStore struct {
+	pool *pgxpool.Pool
+	// chiefAskers names, under the caller's principal, the owner's agents whose
+	// asks are a chief's (New.ChiefAskers when an ask names none); nil: none.
+	chiefAskers func(context.Context) []int64
+}
 
 // NewPG builds a PGStore.
 func NewPG(pool *pgxpool.Pool) *PGStore { return &PGStore{pool: pool} }
+
+// UseChiefAskers sets the source of the owner's chief askers every Create asks
+// when its New names none (internal/api chiefAskerIDs). Set once, before the
+// store serves.
+func (s *PGStore) UseChiefAskers(f func(context.Context) []int64) { s.chiefAskers = f }
 
 // sys is the system scope: ExpireDue's, DueDeliveries' and RecoverDeliveries'
 // (one helper, ledgered in internal/authz).
@@ -736,18 +930,22 @@ const cols = `id, owner_id, coalesce(agent_id, 0), coalesce(mirror_host, ''), co
 	coalesce(task_id, 0),
 	coalesce(answered_via, ''), coalesce(answered_via_host, ''), coalesce(answered_via_session, ''),
 	to_chief, coalesce(route_id, ''), suggestions, kind, owner_card, coalesce(asked_session, ''),
-	coalesce(about_key, ''), item_context, coalesce(answered_by_user, 0), attachments, why, step_up, multi`
+	coalesce(about_key, ''), item_context, coalesce(answered_by_user, 0), attachments, why, step_up, multi, refs,
+	headline, headline_summary, proposes, coalesce(proposal_outcome, ''), phone_decision, chief_slots, chief_slots_agents,
+	coalesce(plugin_message_id, 0), coalesce(say_so_message_id, 0), contract`
 
 func scan(row pgx.Row) (Ask, error) {
 	var a Ask
-	var opts, sugg, ictx, files, why, stepUp []byte
+	var opts, sugg, ictx, files, why, stepUp, refs, proposes, phone, contract []byte
 	var resolved, queued *time.Time
 	var status, delivery, kind string
 	if err := row.Scan(&a.ID, &a.Owner, &a.Asker.AgentID, &a.Asker.MirrorHost, &a.Asker.MirrorSession, &a.Asker.System, &a.Asker.Label,
 		&a.Question, &opts, &status, &a.Answer, &a.AnsweredBy, &a.CreatedAt, &a.ExpiresAt, &resolved,
 		&delivery, &a.DeliveryDetail, &a.DeliveryAttempts, &a.DeliveredSession, &queued, &a.TaskID,
 		&a.AnsweredVia.Via, &a.AnsweredVia.Host, &a.AnsweredVia.Session, &a.ToChief, &a.RouteID, &sugg, &kind, &a.OwnerCard, &a.AskedSession,
-		&a.SubjectKey, &ictx, &a.AnsweredByUser, &files, &why, &stepUp, &a.Multi); err != nil {
+		&a.SubjectKey, &ictx, &a.AnsweredByUser, &files, &why, &stepUp, &a.Multi, &refs,
+		&a.Headline, &a.HeadlineSummary, &proposes, &a.ProposalOutcome, &phone, &a.ChiefSlots, &a.ChiefSlotsAgents, &a.PluginMessageID, &a.SaySoMessageID,
+		&contract); err != nil {
 		return Ask{}, err
 	}
 	if queued != nil {
@@ -788,6 +986,26 @@ func scan(row pgx.Row) (Ask, error) {
 	if len(stepUp) > 0 {
 		if err := json.Unmarshal(stepUp, &a.StepUp); err != nil {
 			return Ask{}, fmt.Errorf("attention: step-up card of ask %d: %w", a.ID, err)
+		}
+	}
+	if len(refs) > 0 {
+		if err := json.Unmarshal(refs, &a.Refs); err != nil {
+			return Ask{}, fmt.Errorf("attention: references of ask %d: %w", a.ID, err)
+		}
+	}
+	if len(proposes) > 0 {
+		if err := json.Unmarshal(proposes, &a.Proposes); err != nil {
+			return Ask{}, fmt.Errorf("attention: proposal of ask %d: %w", a.ID, err)
+		}
+	}
+	if len(phone) > 0 {
+		if err := json.Unmarshal(phone, &a.PhoneDecision); err != nil {
+			return Ask{}, fmt.Errorf("attention: phone decision of ask %d: %w", a.ID, err)
+		}
+	}
+	if len(contract) > 0 {
+		if err := json.Unmarshal(contract, &a.Contract); err != nil {
+			return Ask{}, fmt.Errorf("attention: contract of ask %d: %w", a.ID, err)
 		}
 	}
 	return a, nil
@@ -848,6 +1066,14 @@ func (s *PGStore) Create(ctx context.Context, n New) (Ask, error) {
 	// neither counted (kind = 'ask') nor refused at it, so a burst of notices
 	// can never hold a real ask back — the 6 nudges once suppressed because
 	// the cap was full of nudge asks.
+	//
+	// 🔴 PHONE DECISION CARDS ARE NOT COUNTED either (phone_decision IS NOT
+	// NULL, migration 0235): muster files one per undecided draft, batch,
+	// budget or held restart, each open up to its subject's expiry (a draft's
+	// 7 days), and the Asks page hides them (its subject is listed instead) —
+	// so counting them would let a backlog of undecided drafts refuse every
+	// real ask while the owner sees nothing filling the cap. They are bounded
+	// by their subjects (one open card per subject: settlePhoneDecisions).
 	kind := KindAsk
 	if n.Notice {
 		kind = KindNotice
@@ -855,13 +1081,44 @@ func (s *PGStore) Create(ctx context.Context, n New) (Ask, error) {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('attention_asks:' || current_setting('muster.uid', true), 0))`); err != nil {
 			return Ask{}, err
 		}
-		var open int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM attention_asks WHERE owner_id = nullif(current_setting('muster.uid', true), '')::bigint
-			AND status = 'open' AND expires_at > now() AND kind = 'ask'`).Scan(&open); err != nil {
-			return Ask{}, err
+		// 🔴 TWO POOLS (New.ChiefAskers): a chief's own asks against its own
+		// cap; everyone else's against the owner's, the chiefs' left out.
+		chiefs := n.ChiefAskers
+		if chiefs == nil && s.chiefAskers != nil {
+			chiefs = s.chiefAskers(ctx)
 		}
-		if open >= MaxOpenPerOwner {
-			return Ask{}, ErrTooMany
+		if chiefs == nil {
+			chiefs = []int64{}
+		}
+		if n.Asker.AgentID > 0 && slices.Contains(chiefs, n.Asker.AgentID) {
+			var mine int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM attention_asks WHERE owner_id = nullif(current_setting('muster.uid', true), '')::bigint
+				AND status = 'open' AND expires_at > now() AND kind = 'ask' AND agent_id = $1`, n.Asker.AgentID).Scan(&mine); err != nil {
+				return Ask{}, err
+			}
+			if mine >= MaxOpenPerChief {
+				return Ask{}, ErrTooManyForChief
+			}
+		} else {
+			var open int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM attention_asks WHERE owner_id = nullif(current_setting('muster.uid', true), '')::bigint
+				AND status = 'open' AND expires_at > now() AND kind = 'ask' AND phone_decision IS NULL
+				AND (agent_id IS NULL OR NOT agent_id = ANY($1::bigint[]))`, chiefs).Scan(&open); err != nil {
+				return Ask{}, err
+			}
+			if open >= MaxOpenPerOwner {
+				return Ask{}, ErrTooMany
+			}
+		}
+		if n.APITokenID > 0 {
+			var mine int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM attention_asks WHERE api_token_id = $1
+				AND status = 'open' AND expires_at > now()`, n.APITokenID).Scan(&mine); err != nil {
+				return Ask{}, err
+			}
+			if mine >= MaxOpenPerKey {
+				return Ask{}, ErrTooManyForKey
+			}
 		}
 	}
 	var task, message any
@@ -902,12 +1159,55 @@ func (s *PGStore) Create(ctx context.Context, n New) (Ask, error) {
 		}
 		stepUp = raw
 	}
+	var refs any
+	if len(n.Refs) > 0 {
+		raw, err := json.Marshal(n.Refs)
+		if err != nil {
+			return Ask{}, err
+		}
+		refs = raw
+	}
+	var apiToken any
+	if n.APITokenID > 0 {
+		apiToken = n.APITokenID
+	}
+	var proposes any
+	if n.Proposes != nil {
+		raw, err := json.Marshal(n.Proposes)
+		if err != nil {
+			return Ask{}, err
+		}
+		proposes = raw
+	}
+	var phone any
+	if n.PhoneDecision != nil {
+		raw, err := json.Marshal(n.PhoneDecision)
+		if err != nil {
+			return Ask{}, err
+		}
+		phone = raw
+	}
+	var contract any
+	if n.Contract != nil {
+		raw, err := json.Marshal(n.Contract)
+		if err != nil {
+			return Ask{}, err
+		}
+		contract = raw
+	}
 	a, err := scan(tx.QueryRow(ctx, `INSERT INTO attention_asks (agent_id, mirror_host, mirror_session, system_asker, asker_label, question, options, expires_at, task_id,
-			to_chief, route_id, plugin_message_id, kind, owner_card, asked_session, about_key, item_context, attachments, why, step_up, multi)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8), $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18::jsonb, $19::jsonb, $20::jsonb, $21)
+			to_chief, route_id, plugin_message_id, kind, owner_card, asked_session, about_key, item_context, attachments, why, step_up, multi, refs, headline, api_token_id, proposes, phone_decision, chief_slots, chief_slots_agents,
+			status, resolved_at, contract)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8), $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18::jsonb, $19::jsonb, $20::jsonb, $21, $22::jsonb, $23, $24, $25::jsonb, $26::jsonb, $27, $28::bigint[],
+			CASE WHEN $29::boolean THEN 'cancelled' ELSE 'open' END, CASE WHEN $29::boolean THEN now() END, $30::jsonb)
 		RETURNING `+cols, agent, nullable(n.Asker.MirrorHost), nullable(n.Asker.MirrorSession), n.Asker.System, n.Asker.Label, n.Question, opts, n.Timeout.Seconds(), task,
-		n.ToChief, nullable(n.RouteID), message, string(kind), n.OwnerCard, nullable(n.AskedSession), nullable(n.SubjectKey), ictx, files, why, stepUp, n.Multi))
+		n.ToChief, nullable(n.RouteID), message, string(kind), n.OwnerCard, nullable(n.AskedSession), nullable(n.SubjectKey), ictx, files, why, stepUp, n.Multi, refs, n.Headline, apiToken, proposes, phone, n.ChiefSlots, chiefSlotsAgents(n.ChiefSlotsAgents), n.Closed,
+		contract))
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if n.ChiefSlots && errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "attention_asks_one_open_chief_slots" {
+			return Ask{}, ErrChiefSlotsOpen
+		}
 		return Ask{}, err
 	}
 	if n.ToChief {
@@ -931,6 +1231,29 @@ func (s *PGStore) Create(ctx context.Context, n New) (Ask, error) {
 	return a, tx.Commit(ctx)
 }
 
+// chiefSlotsAgents is a slots card's agents for the insert, never NULL.
+func chiefSlotsAgents(ids []int64) []int64 {
+	if ids == nil {
+		return []int64{}
+	}
+	return ids
+}
+
+// AddChiefSlotsAgents adds ids (those it does not list yet, in order) to the
+// caller's OPEN slots card id: the card's one update (a later live-cap
+// refusal's occupants). ErrNotFound when id is no open slots card of the
+// caller's (row-level security).
+func (s *PGStore) AddChiefSlotsAgents(ctx context.Context, id int64, ids []int64) (Ask, error) {
+	a, err := scan(s.pool.QueryRow(ctx, `UPDATE attention_asks
+		SET chief_slots_agents = chief_slots_agents || ARRAY(SELECT x FROM unnest($2::bigint[]) WITH ORDINALITY AS u(x, i)
+		                                                     WHERE x <> ALL(chief_slots_agents) ORDER BY i)
+		WHERE id = $1 AND chief_slots AND status = 'open' AND expires_at > now() RETURNING `+cols, id, chiefSlotsAgents(ids)))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Ask{}, ErrNotFound
+	}
+	return a, err
+}
+
 // AskObject is the audit_log `object` naming an ask.
 func AskObject(id int64) string { return "attention_ask:" + strconv.FormatInt(id, 10) }
 
@@ -942,6 +1265,15 @@ func auditAsk(ctx context.Context, tx pgx.Tx, action string, id int64, detail ma
 		return errors.New("attention: an audited write needs a user principal")
 	}
 	return users.AuditTx(ctx, tx, users.Actor{UserID: p.UserID, Via: p.Via}, action, AskObject(id), detail)
+}
+
+// AsksByIDs is Get for each of ids, in one read: the caller's asks among
+// them (row-level security), in no order; an id it cannot read is absent.
+func (s *PGStore) AsksByIDs(ctx context.Context, ids []int64) ([]Ask, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return collect(s.pool.Query(ctx, `SELECT `+cols+` FROM attention_asks WHERE id = ANY($1)`, ids))
 }
 
 func (s *PGStore) Get(ctx context.Context, id int64) (Ask, error) {
@@ -1012,13 +1344,27 @@ func (s *PGStore) settle(ctx context.Context, id int64, q string, args ...any) (
 // STATEMENT ($4 'browser' or 'device', which answerVia stamps from the
 // principal): attention_answer ('mcp') and any other principal (NULL) leave it
 // open, and the caller names why (ErrNotOwnerDoor).
-const answerSQL = `UPDATE attention_asks SET status = 'answered', answer = $2, answered_by = $3, resolved_at = now(),
+const answerSQL = answerTransition + `
+	  AND (NOT owner_card OR $4::text IN ('browser', 'device'))
+	RETURNING ` + cols
+
+// answerTransition is the answer's UPDATE up to its door rule: answerSQL's,
+// and declineCardSQL's, so the two cannot drift apart in anything else (the
+// delivery owed, the same-host refusal, open and unexpired questions only).
+const answerTransition = `UPDATE attention_asks SET status = 'answered', answer = $2, answered_by = $3, resolved_at = now(),
 	  delivery = CASE WHEN agent_id IS NOT NULL THEN 'queued' WHEN mirror_session IS NOT NULL THEN 'pull' END,
 	  delivery_queued_at = CASE WHEN agent_id IS NOT NULL THEN now() END,
-	  answered_via = $4::text, answered_via_host = $5::text, answered_via_session = $6::text
+	  answered_via = $4::text, answered_via_host = $5::text, answered_via_session = $6::text,
+	  answered_channel = $7::text
 	WHERE id = $1 AND status = 'open' AND expires_at > now() AND kind = 'ask'
-	  AND ($4::text IS DISTINCT FROM 'mcp' OR mirror_host IS DISTINCT FROM $5::text)
-	  AND (NOT owner_card OR $4::text IN ('browser', 'device'))
+	  AND ($4::text IS DISTINCT FROM 'mcp' OR mirror_host IS DISTINCT FROM $5::text)`
+
+// declineCardSQL is DeclineCardFromSession's transition: answerSQL's, with the
+// owner-card door rule replaced by its one exception — an OPEN OWNER CARD
+// answered with one of its OWN stored options ($2 is in options), which the
+// caller has established is the card's refusal (DeclineCardFromSession).
+const declineCardSQL = answerTransition + `
+	  AND owner_card AND options @> jsonb_build_array($2::text)
 	RETURNING ` + cols
 
 // Answer records the owner's answer from the Attention view or their phone,
@@ -1028,7 +1374,8 @@ func (s *PGStore) Answer(ctx context.Context, id int64, answer string) (Ask, err
 	if err != nil {
 		return Ask{}, err
 	}
-	return ownerDoorRefused(noticeRefused(s.settle(ctx, id, answerSQL, id, answer, ByOperator, nullable(answerVia(ctx)), nil, nil)))
+	return ownerDoorRefused(noticeRefused(s.settle(ctx, id, answerSQL, id, answer, ByOperator, nullable(answerVia(ctx)), nil, nil,
+		nullable(answerChannel(ctx)))))
 }
 
 // AnswerTeamPageCard records a team MEMBER's answer to a team agent's page
@@ -1085,10 +1432,19 @@ func (s *PGStore) CancelTeamPageCard(ctx context.Context, id int64) (Ask, error)
 // owner's own (answerSQL); the card stays open.
 var ErrNotOwnerDoor = errors.New("attention: this question is your owner's to answer, in muster or on their phone")
 
+// OwnerDoorOnly reports whether a is an OPEN owner card: one answerSQL moves
+// only through the owner's own doors ('browser' or 'device'), so any other
+// answer — attention_answer's 'mcp' included — is refused (ErrNotOwnerDoor).
+// THE ONE predicate for that rule: the store's refusal (ownerDoorRefused) and
+// the step-up gate's "could only be refused" check both read it.
+func (a Ask) OwnerDoorOnly() bool {
+	return a.OwnerCard && a.Status == Open
+}
+
 // ownerDoorRefused names a still-open owner card that answerSQL left unmoved:
 // the door was not the owner's.
 func ownerDoorRefused(a Ask, err error) (Ask, error) {
-	if errors.Is(err, ErrNotOpen) && a.OwnerCard && a.Status == Open {
+	if errors.Is(err, ErrNotOpen) && a.OwnerDoorOnly() {
 		return a, ErrNotOwnerDoor
 	}
 	return a, err
@@ -1131,6 +1487,25 @@ func noticeRefused(a Ask, err error) (Ask, error) {
 // security keeps it to the caller's own asks, so another owner's ask is
 // ErrNotFound exactly as a missing one is.
 func (s *PGStore) AnswerFromSession(ctx context.Context, id int64, answer, host, session string) (Ask, error) {
+	return s.answerFromSession(ctx, answerSQL, id, answer, host, session)
+}
+
+// DeclineCardFromSession records, through attention_answer (ViaMCP, host,
+// session), the REFUSAL of an open owner card: the one MCP answer an owner
+// card takes (declineCardSQL). The store checks the card is an open owner
+// card and option one of its own stored options; WHICH option is the card's
+// refusal is the caller's to establish from the card's own record (internal/api
+// startCardDecline: the dispatch hold's option values). ErrNotOpen (with the
+// row) for any other ask or a card no longer open; ErrNotOwnerDoor for an open
+// owner card answered with a text that is not one of its options (it stays
+// open); ErrSameHost as AnswerFromSession.
+func (s *PGStore) DeclineCardFromSession(ctx context.Context, id int64, option, host, session string) (Ask, error) {
+	return s.answerFromSession(ctx, declineCardSQL, id, option, host, session)
+}
+
+// answerFromSession is AnswerFromSession's and DeclineCardFromSession's one
+// body: q is the transition.
+func (s *PGStore) answerFromSession(ctx context.Context, q string, id int64, answer, host, session string) (Ask, error) {
 	answer, err := CleanAnswer(answer)
 	if err != nil {
 		return Ask{}, err
@@ -1138,10 +1513,10 @@ func (s *PGStore) AnswerFromSession(ctx context.Context, id int64, answer, host,
 	if err := mirror.ValidHost(host); err != nil {
 		return Ask{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
-	if !mirror.ValidClaudeSession(session) {
-		return Ask{}, fmt.Errorf("%w: not a Claude session id", ErrInvalid)
+	if !mirror.ValidMCPCaller(session) {
+		return Ask{}, fmt.Errorf("%w: not a mirrored session", ErrInvalid)
 	}
-	a, err := ownerDoorRefused(noticeRefused(s.settle(ctx, id, answerSQL, id, answer, ByOperator, ViaMCP, host, session)))
+	a, err := ownerDoorRefused(noticeRefused(s.settle(ctx, id, q, id, answer, ByOperator, ViaMCP, host, session, ChannelMCP)))
 	// Only a STILL-OPEN ask is refused for its host: one already answered,
 	// cancelled or expired says so (ErrNotOpen), whoever asked.
 	if errors.Is(err, ErrNotOpen) && a.Status == Open && a.Asker.MirrorHost == host {
@@ -1320,9 +1695,46 @@ func (s *PGStore) RecoverDeliveries(ctx context.Context) ([]Ask, error) {
 		WHERE delivery = 'delivering' AND delivery_lease_until < now() RETURNING `+cols, DeliveryLapsedDetail))
 }
 
+// Cancel records who withdrew it (cancelledBy: the actor ctx is marked with,
+// else the owner's own door, else the system).
 func (s *PGStore) Cancel(ctx context.Context, id int64) (Ask, error) {
-	return s.settle(ctx, id, `UPDATE attention_asks SET status = 'cancelled', resolved_at = now()
-		WHERE id = $1 AND status = 'open' AND expires_at > now() RETURNING `+cols, id)
+	return s.settle(ctx, id, `UPDATE attention_asks SET status = 'cancelled', resolved_at = now(), cancelled_by = $2
+		WHERE id = $1 AND status = 'open' AND expires_at > now() RETURNING `+cols, id, cancelledBy(ctx, ""))
+}
+
+// GetByToken runs under the caller's principal (row-level security keeps it
+// to the owner's asks) AND names the key: 🔴 THE KEY IS THE SCOPE, in the
+// statement itself, so one key of an owner never reads another key's ask.
+func (s *PGStore) GetByToken(ctx context.Context, id, tokenID int64) (Ask, error) {
+	if tokenID <= 0 {
+		return Ask{}, ErrNotFound
+	}
+	a, err := scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM attention_asks WHERE id = $1 AND api_token_id = $2`, id, tokenID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Ask{}, ErrNotFound
+	}
+	return a, err
+}
+
+// CancelByToken is Cancel's one conditional UPDATE with the key in it.
+func (s *PGStore) CancelByToken(ctx context.Context, id, tokenID int64) (Ask, error) {
+	if tokenID <= 0 {
+		return Ask{}, ErrNotFound
+	}
+	// The asker's own key withdrew it: the statement knows who.
+	a, err := scan(s.pool.QueryRow(ctx, `UPDATE attention_asks SET status = 'cancelled', resolved_at = now(), cancelled_by = $3
+		WHERE id = $1 AND api_token_id = $2 AND status = 'open' AND expires_at > now() RETURNING `+cols, id, tokenID, cancelledBy(ctx, CancelledByAsker)))
+	if err == nil {
+		return a, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return Ask{}, err
+	}
+	cur, gerr := s.GetByToken(ctx, id, tokenID)
+	if gerr != nil {
+		return Ask{}, gerr
+	}
+	return cur, ErrNotOpen
 }
 
 // WithdrawAbout runs under the caller's principal: row-level security keeps
@@ -1335,10 +1747,40 @@ func (s *PGStore) WithdrawAbout(ctx context.Context, agentID int64, key string, 
 	if agentID <= 0 || strings.TrimSpace(key) == "" {
 		return nil, nil
 	}
-	return collect(s.pool.Query(ctx, `UPDATE attention_asks SET status = 'cancelled', resolved_at = now()
+	// The asker asked again about the same subject: superseded, whoever's
+	// context it runs on.
+	return collect(s.pool.Query(ctx, `UPDATE attention_asks SET status = 'cancelled', resolved_at = now(), cancelled_by = $4
 		WHERE status = 'open' AND expires_at > now() AND kind = 'ask' AND NOT to_chief
 		  AND agent_id = $1 AND about_key = $2 AND id <> $3
-		RETURNING `+cols, agentID, key, except))
+		RETURNING `+cols, agentID, key, except, cancelledBy(ctx, CancelledBySuperseded)))
+}
+
+// AnswerCardInSession runs under the caller's principal, like AnswerInSession
+// (row-level security keeps it to the caller's own asks); unlike it, it names
+// the card, so the card answered is the one its own message names, whichever
+// of the asker's open cards is oldest.
+func (s *PGStore) AnswerCardInSession(ctx context.Context, asker Asker, id int64, message string) (Ask, error) {
+	message = truncateRunes(strings.TrimSpace(message), MaxAnswerRunes)
+	if message == "" || id <= 0 || asker.Valid() != nil {
+		return Ask{}, ErrNotOpen
+	}
+	var agent any
+	if asker.AgentID > 0 {
+		agent = asker.AgentID
+	}
+	got, err := collect(s.pool.Query(ctx, `UPDATE attention_asks SET status = 'answered_in_session', answer = $5, answered_by = $6, resolved_at = now(),
+		  answered_channel = 'in_session'
+		WHERE id = $4 AND owner_card AND status = 'open' AND expires_at > now()
+		  AND agent_id IS NOT DISTINCT FROM $1::bigint AND mirror_host IS NOT DISTINCT FROM $2::text AND mirror_session IS NOT DISTINCT FROM $3::text
+		RETURNING `+cols, agent, nullable(asker.MirrorHost), nullable(asker.MirrorSession), id, message, ByOperator))
+	if err != nil {
+		return Ask{}, err
+	}
+	if len(got) == 0 {
+		cur, _ := s.Get(ctx, id)
+		return cur, ErrNotOpen
+	}
+	return got[0], nil
 }
 
 // AnswerInSession runs under the caller's principal, like Answer: row-level
@@ -1375,7 +1817,7 @@ func (s *PGStore) AnswerInSession(ctx context.Context, asker Asker, message stri
 	host, session := nullable(asker.MirrorHost), nullable(asker.MirrorSession)
 	if keep == nil {
 		return collect(s.pool.Query(ctx, `UPDATE attention_asks SET status = 'answered_in_session', answer = $4, answered_by = $5, resolved_at = now(),
-		  answer_queue_id = $6::bigint WHERE `+settles+` RETURNING `+cols, agent, host, session, message, ByOperator, queue))
+		  answer_queue_id = $6::bigint, answered_channel = 'in_session' WHERE `+settles+` RETURNING `+cols, agent, host, session, message, ByOperator, queue))
 	}
 	// With keep: the candidates first, then ONLY those not kept, by id — and
 	// still only while they settle (an ask answered in between is not).
@@ -1393,7 +1835,7 @@ func (s *PGStore) AnswerInSession(ctx context.Context, asker Asker, message stri
 		return nil, nil
 	}
 	return collect(s.pool.Query(ctx, `UPDATE attention_asks SET status = 'answered_in_session', answer = $4, answered_by = $5, resolved_at = now(),
-		  answer_queue_id = $6::bigint WHERE id = ANY($7) AND `+settles+` RETURNING `+cols, agent, host, session, message, ByOperator, queue, ids))
+		  answer_queue_id = $6::bigint, answered_channel = 'in_session' WHERE id = ANY($7) AND `+settles+` RETURNING `+cols, agent, host, session, message, ByOperator, queue, ids))
 }
 
 // AnsweredByQueue runs under the caller's principal (row-level security keeps

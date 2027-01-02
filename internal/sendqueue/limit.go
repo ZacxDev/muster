@@ -1,6 +1,7 @@
 package sendqueue
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -70,12 +71,16 @@ var BreakerBackoff = []time.Duration{time.Minute, 2 * time.Minute, 5 * time.Minu
 const (
 	// LimitHeldText: a usage limit that names its reset.
 	LimitHeldText = "Held — usage limit, resumes"
-	// LimitHeldNoReset: a usage limit that names no reset time this can place.
-	LimitHeldNoReset = "Held — usage limit; no reset time given. Resumes once Claude Code answers a message, or tap Send now."
+	// limitHeldNoReset: a usage limit that names no reset time this can place.
+	limitHeldNoReset = "Held — usage limit; no reset time given. Resumes once %s answers a message, or tap Send now."
 	// RejectedLimitDetail is the detail of a sent message a usage limit
 	// refused, marked failed (Reject).
 	RejectedLimitDetail = "Rejected: usage limit — Claude Code refused it before working on it. Retry it once the limit resets."
 )
+
+// LimitHeldNoReset is what a queue held by a usage limit with no reset time says of the
+// agent it sends to.
+func LimitHeldNoReset(agent string) string { return fmt.Sprintf(limitHeldNoReset, agent) }
 
 // RejectedDetail is the detail of a sent message Claude Code refused with a
 // turn error of kind (Reject): RejectedLimitDetail for a usage limit.
@@ -103,14 +108,9 @@ func breakerBackoff(quick int) time.Duration {
 	return BreakerBackoff[min(max(quick-BreakerAfter, 0), len(BreakerBackoff)-1)]
 }
 
-// holdFor is the hold st's latest turn error — or its host's limit — puts on
-// its queue at now: a usage limit until it resets (plus LimitMargin), or until
-// a real answer when it names no reset; the breaker on BreakerAfter quick
-// failures in a row, until its back-off has run from st.Observed. false: no
-// hold — no error, a limit that has reset, a back-off that has run, or fewer
-// quick failures. A limit that has reset is NOT then held by the breaker: the
-// quick turns it counted were the limit's.
-func holdFor(st AgentState, now time.Time) (Decision, bool) {
+// newestError is the error that holds st: its last turn's, or its computer's
+// usage limit when that is the newer limit.
+func newestError(st AgentState) *mirror.TurnError {
 	e := st.TurnError
 	if l := st.HostLimit; l != nil && (e == nil || e.Kind != mirror.TurnErrorLimit || l.At > e.At) {
 		// The account is limited and this window's own latest turn does not
@@ -120,11 +120,41 @@ func holdFor(st AgentState, now time.Time) (Decision, bool) {
 		// the window list's bound).
 		e = &mirror.TurnError{Kind: mirror.TurnErrorLimit, At: l.At, ResetsAt: l.ResetsAt}
 	}
+	return e
+}
+
+// LimitOn is the usage limit that holds st at now, by the queue's own rule
+// (holdFor): ok false for none, or one that is over. at is when it was hit, and
+// until when the queue sends again, zero when the limit names no reset.
+func LimitOn(st AgentState, now time.Time) (at int64, until time.Time, ok bool) {
+	e := newestError(st)
+	if e == nil || e.Kind != mirror.TurnErrorLimit {
+		return 0, time.Time{}, false
+	}
+	d, held := holdFor(st, now)
+	if !held {
+		return 0, time.Time{}, false
+	}
+	if !d.ResumeAt.IsZero() {
+		until = d.ResumeAt.Add(LimitMargin)
+	}
+	return e.At, until, true
+}
+
+// holdFor is the hold st's latest turn error — or its host's limit — puts on
+// its queue at now: a usage limit until it resets (plus LimitMargin), or until
+// a real answer when it names no reset; the breaker on BreakerAfter quick
+// failures in a row, until its back-off has run from st.Observed. false: no
+// hold — no error, a limit that has reset or that an answer since has lifted, a back-off that has run, or fewer
+// quick failures. A limit that has reset is NOT then held by the breaker: the
+// quick turns it counted were the limit's.
+func holdFor(st AgentState, now time.Time) (Decision, bool) {
+	e := newestError(st)
 	switch {
-	case e == nil:
+	case e == nil || e.Lifted:
 		return Decision{}, false
 	case e.Kind == mirror.TurnErrorLimit && e.ResetsAt <= 0:
-		return Decision{Why: LimitHeldNoReset, Held: true}, true
+		return Decision{Why: LimitHeldNoReset(cmp.Or(st.Agent, mirror.KindClaudeCode)), Held: true}, true
 	case e.Kind == mirror.TurnErrorLimit:
 		reset := time.UnixMilli(e.ResetsAt)
 		if now.Before(reset.Add(LimitMargin)) {

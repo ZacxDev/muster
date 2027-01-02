@@ -54,8 +54,9 @@ import (
 // 🔴 THE CHIEF IS NOT SET TO `error` BY A FAILED TURN. Its status gates every
 // delivery muster makes to it (agentCanBeSent: answers, task events, nudges), so
 // one failed turn would cut its owner's whole interface off until a restart. Its
-// failure is still pushed once and shown as its outcome; its next good turn
-// clears it.
+// failure is still pushed once and shown as its outcome; the next chief turn
+// that began after it and answered clears it (chiefTurnAnswered, its one
+// recovery point).
 // ---------------------------------------------------------------------------
 
 // outcomeActivityEvery bounds how often one agent's activity is WRITTEN: a stream
@@ -306,8 +307,8 @@ func (s *Server) outcomeTurnEnded(ctx context.Context, a agents.Agent, reply str
 	}
 	s.agentOutcomes.open(a.ID, -1)
 	if err != nil {
-		if why, counts := turnFailureCounts(ctx, err); counts {
-			s.outcomeFailed(ctx, a, why)
+		if why, counts := turnFailureCounts(ctx, err); counts && !s.goesToNewAccount(ctx, a, err) {
+			s.outcomeFailedAs(ctx, a, why, failureKindOf(err))
 		}
 		return
 	}
@@ -336,12 +337,10 @@ func (s *Server) outcomeAnswered(ctx context.Context, a agents.Agent, reply stri
 			s.logger.Printf("outcomes: agent %d: record reply: %v", a.ID, err)
 		}
 	}
-	// A failure is cleared by the next good turn (only the chief, whose status a
-	// failure leaves alone, can have one).
-	if cleared, err := s.ext.Outcomes.Clear(octx, a.ID, []string{agentoutcome.Failed}); err == nil && cleared {
-		s.outcomeChanged(a)
-		return
-	}
+	// 🔴 A CHIEF'S FAILURE IS NOT CLEARED HERE: only the chief can have one
+	// (its status is left alone), and its ONE recovery point is chiefTurnAnswered
+	// (agent_outcome_dismiss.go), which the chief's turn recorder calls for every
+	// door — this chat door included, before this judgement runs.
 	// A reply while its pod still reports subagents or background shells is a
 	// progress report mid-work: it is not waiting yet (outcomeWorkReported).
 	if !s.AgentWork(a.ID).IsZero() {
@@ -482,6 +481,22 @@ func (s *Server) outcomeDone(octx context.Context, a agents.Agent, verb, detail 
 // (not for the chief, see the header), outcome failed, and — once per failure —
 // the push and the chief's note.
 func (s *Server) outcomeFailed(ctx context.Context, a agents.Agent, reason string) {
+	s.outcomeFailedAs(ctx, a, reason, agentoutcome.FailureKind{})
+}
+
+// failureKindOf is err's kind as the runtime typed it (agents.RuntimeError's
+// type and code): stored with the outcome, so the notice says it in words
+// without reading the reason's text. Zero for an untyped failure.
+func failureKindOf(err error) agentoutcome.FailureKind {
+	var rt *agents.RuntimeError
+	if errors.As(err, &rt) {
+		return agentoutcome.FailureKind{Type: rt.Type, Code: rt.Code}
+	}
+	return agentoutcome.FailureKind{}
+}
+
+// outcomeFailedAs is outcomeFailed with the failure's kind (failureKindOf).
+func (s *Server) outcomeFailedAs(ctx context.Context, a agents.Agent, reason string, kind agentoutcome.FailureKind) {
 	if !s.outcomesOn() {
 		return
 	}
@@ -496,7 +511,7 @@ func (s *Server) outcomeFailed(ctx context.Context, a agents.Agent, reason strin
 	if a.Outcome == "" && !chief {
 		return
 	}
-	applied, err := s.ext.Outcomes.Fail(octx, a.ID, reason, !chief, s.now())
+	applied, err := s.ext.Outcomes.Fail(octx, a.ID, reason, kind, !chief, s.now())
 	if err != nil {
 		s.logger.Printf("outcomes: agent %d: record failure: %v", a.ID, err)
 		return
@@ -653,6 +668,11 @@ func turnFailureCounts(ctx context.Context, err error) (string, bool) {
 		return "", false
 	}
 	if errors.Is(err, ErrAgentBeingReplaced) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return "", false
+	}
+	// A turn to an OpenRouter primary re-queued for the Claude primary
+	// (chief_primary_model.go): delivered there, not failed.
+	if isPrimaryRequeued(err) {
 		return "", false
 	}
 	var rt *agents.RuntimeError

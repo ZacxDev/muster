@@ -96,7 +96,7 @@ func TestAQuestionAnsweredInsideItsGraceNeverPushes(t *testing.T) {
 	if got := f.buzzes(); len(got) != 0 {
 		t.Fatalf("pushed when the question registered: %v", got)
 	}
-	body := f.page(t, "/attention")
+	body := f.page(t, "/asks")
 	if !strings.Contains(body, "Which database?") || !strings.Contains(body, `data-kind="question"`) {
 		t.Fatalf("the question's card is not on the Asks list at once:\n%s", body)
 	}
@@ -145,7 +145,7 @@ func TestAQuestionStillOpenAfterItsGracePushesOnceWithItsText(t *testing.T) {
 	if p.Title != "Gold:1 · tmux main:1 @ ws is asking" || p.Body != "Which database?\nOptions: postgres · sqlite" {
 		t.Fatalf("payload: title %q body %q, want the ask's own", p.Title, p.Body)
 	}
-	if p.Data["url"] != "/attention/open/episode-"+strconv.FormatInt(e.ID, 10) {
+	if p.Data["url"] != "/asks/open/episode-"+strconv.FormatInt(e.ID, 10) {
 		t.Fatalf("url %q", p.Data["url"])
 	}
 	for i := 0; i < 3; i++ {

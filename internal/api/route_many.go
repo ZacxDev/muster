@@ -15,7 +15,6 @@ import (
 	"github.com/ZacxDev/muster/internal/agentspec"
 	"github.com/ZacxDev/muster/internal/fence"
 	"github.com/ZacxDev/muster/internal/focus"
-	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/plugins"
 )
 
@@ -63,7 +62,7 @@ func routeManyReconcileText() string { return agentspec.ReconcileRequestText(tra
 
 func routeManyToolDef() agents.ToolDef {
 	return agents.ToolDef{Type: "function", Name: routeManyToolName,
-		Description: "Send ONE request your owner typed to you in this chat to several of their mirrored Claude Code sessions " +
+		Description: "Send ONE request your owner typed to you in this chat to several of their mirrored sessions " +
 			"at once (subjects: \"mirror:<claude session id>\", as fleet_list returns them; at most " + strconv.Itoa(routeManyMaxTargets) +
 			"; a dispatched agent or an opencode session is skipped, not routed, and listed in skipped" +
 			"), with text in your words and owner_asked: true — route_to_session's text route, with the same owner check, made " +
@@ -123,10 +122,6 @@ func (s *Server) toolRouteMany(ctx context.Context, chief agents.Agent, argument
 	// owner_asked check (ownerTurnFor), unchanged: refused, nothing is routed.
 	msg, why := s.ownerTurnFor(ctx, chief)
 	if why != "" {
-		// 🔴 OUTSIDE AN OWNER TURN, ONE CARD PER SESSION (fleet proposals on).
-		if out, ok := s.fleetRouteManyCards(ctx, chief, in.Subjects, text); ok {
-			return out
-		}
 		s.logger.Printf("routes: agent %d: a route_many REFUSED: %s", chief.ID, why)
 		return s.routeOwnerAskedRefusal(ctx, chief, why)
 	}
@@ -134,9 +129,9 @@ func (s *Server) toolRouteMany(ctx context.Context, chief agents.Agent, argument
 	routed := []map[string]any{}
 	var routeIDs []string
 	refused := []routeManyRefused{}
-	// skipped: subjects that are not a mirrored CLAUDE CODE session (an agent,
-	// an opencode session) — never a route target (resolveRouteTarget), so
-	// they are left out up front rather than routed and refused one by one.
+	// skipped: subjects that are not a mirrored session (an agent) — never a
+	// route target (resolveRouteTarget), so they are left out up front rather
+	// than routed and refused one by one.
 	skipped := []routeManyRefused{}
 	seen := map[string]bool{}
 	deadline := time.Time{}
@@ -152,9 +147,9 @@ func (s *Server) toolRouteMany(ctx context.Context, chief agents.Agent, argument
 			continue
 		}
 		seen[sub.String()] = true
-		if sub.Kind != focus.KindMirror || !mirror.ValidClaudeSession(sub.Key) {
+		if sub.Kind != focus.KindMirror {
 			skipped = append(skipped, routeManyRefused{Subject: sub.String(), Refused: RefusedUnsupported,
-				Error: "not a mirrored Claude Code session: route_many reaches those alone"})
+				Error: "not a mirrored session: route_many reaches those alone"})
 			continue
 		}
 		it := routedItem{req: &routedRequest{text: text, owner: msg, batchID: batch, timeout: time.Duration(minutes) * time.Minute}}
@@ -465,6 +460,17 @@ func renderBatchDigest(batchID string, members []plugins.Route) string {
 	head := routeBatchHead(batchID) + " (your owner's request, their chat message " + strconv.FormatInt(members[0].RequestMessageID, 10) +
 		", sent to " + strconv.Itoa(len(members)) + " sessions): " + strconv.Itoa(answered) + " answered, " +
 		strconv.Itoa(len(members)-answered) + " no reply. This is the whole batch: no answer comes separately."
+	return renderBatchDigestWith(head, members)
+}
+
+// renderBatchDigestWith is a batch's digest under muster's head line: each
+// member's answer fenced under its own nonce (routeBatchAnswerPreface), or
+// muster's line for a member without one — "no reply (<why>)" for one that
+// ended, "no answer yet" for one still open (only a session's own read of its
+// batch, session_route_answers, renders a batch before every member ended) —
+// capped at routeBatchDigestMaxBytes. route_many's digest and
+// session_route_answers' answers are this one function.
+func renderBatchDigestWith(head string, members []plugins.Route) string {
 	parts := []string{head}
 	size := len(head)
 	var cut []string
@@ -474,6 +480,8 @@ func renderBatchDigest(batchID string, members []plugins.Route) string {
 		if routeBatchAnswered(m) {
 			part = fence.Block{Preface: routeBatchAnswerPreface(who), Marker: routeBatchDigestMarker, Count: 1,
 				Lines: []string{"  answer: " + fence.Sanitize(fence.Cut(m.ReplyBody, routeManyAnswerRunes))}}.Render(fence.NewNonce())
+		} else if m.State == plugins.RouteRouted || m.State == plugins.RouteAnswered {
+			part = who + " no answer yet."
 		} else {
 			why := m.Error
 			if why == "" {

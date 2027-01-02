@@ -22,7 +22,8 @@ import { withMCPSession } from '../lib/localmcp';
 // e2emirror`: only tmux is played) started -interactive.
 //
 // The Interactive switch attaches rw at once on a FRESH sign-in (within the
-// step-up window — 30 minutes, the server's default, which this spec runs with —
+// step-up window — one hour, the server's default, which this spec runs with,
+// restarted by each step-up action the session performs (internal/stepup) —
 // read from the access token's `amr`), and on a STALE one asks "Confirm it's
 // you" first: a PASSKEY (a WebAuthn assertion with user verification, verified
 // by GoTrue and bound by muster to the signed-in user) or the password again.
@@ -244,7 +245,9 @@ function amrOf(token: string): number {
 const STALE_SECONDS = 13 * 3600;
 
 // makeStale replaces the access cookie with the same session signed in `ago`
-// seconds ago — by default 13 hours, far past the 30-minute window (see the header).
+// seconds ago — by default 13 hours, far past the one-hour window and the 12-hour
+// cap (see the header). The re-signed token has a new sign-in time, so the
+// session's earlier step-up actions (recorded under its old one) no longer slide it.
 async function makeStale(ctx: BrowserContext, ago = STALE_SECONDS) {
   const real = await accessToken(ctx);
   const claims = b64urlJSON(real.split('.')[1]);
@@ -617,14 +620,14 @@ async function openView(page: Page) {
 test.describe('the window and the passkey confirm on a phone (390×844)', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-  test('a sign-in from ten minutes ago still sends; one from past the 30-minute window is asked — by password alone when the account has no passkey (real GoTrue)', async ({ page, context }) => {
+  test('a sign-in from ten minutes ago still sends, and a send slides the window; one from past the one-hour window is asked — by password alone when the account has no passkey (real GoTrue)', async ({ page, context }) => {
     test.setTimeout(120_000);
     await signIn(page);
     const { input, send, sends } = await openView(page);
     const before = pasted();
 
     // Ten minutes: stale under the old five-minute window, FRESH under the
-    // 30-minute default.
+    // one-hour default.
     await makeStale(context, 600);
     await input.tap();
     await page.keyboard.type('ten minutes in');
@@ -634,22 +637,25 @@ test.describe('the window and the passkey confirm on a phone (390×844)', () => 
     expect(sends, 'sent at once, no step-up').toEqual([204]);
     await expect(dialog(page)).toBeHidden();
 
-    // Twenty minutes: still inside the window, ten minutes of it left.
-    await makeStale(context, 30 * 60 - 600);
+    // Fifty minutes: still inside the window, ten minutes of it left — and the
+    // send, a step-up action that succeeded, restarts it: the page drawn next
+    // says a full hour of freshness is left, not ten minutes.
+    await makeStale(context, 60 * 60 - 600);
     await input.tap();
-    await page.keyboard.type('twenty minutes in');
+    await page.keyboard.type('fifty minutes in');
     await send.tap();
-    await expect.poll(pasted).toBe(before + '%9 ten minutes in\n%9 twenty minutes in\n');
+    await expect.poll(pasted).toBe(before + '%9 ten minutes in\n%9 fifty minutes in\n');
     await expect(input).toHaveValue('');
     expect(sends).toEqual([204, 204]);
     await page.goto(browserURL + termPath);
     const freshFor = Number(await page.locator('#term').getAttribute('data-fresh-for'));
-    expect(freshFor, 'about ten minutes of freshness left').toBeGreaterThan(8 * 60_000);
-    expect(freshFor).toBeLessThanOrEqual(10 * 60_000);
+    expect(freshFor, 'about a full hour of freshness left: the send slid the window').toBeGreaterThan(58 * 60_000);
+    expect(freshFor).toBeLessThanOrEqual(60 * 60_000);
 
-    // Forty minutes: past the window by ten: asked, and the dialog names the window.
+    // Seventy minutes after a (new) sign-in, with nothing done since: past the
+    // window by ten: asked, and the dialog names the window.
     const v = await openView(page);
-    await makeStale(context, 30 * 60 + 600);
+    await makeStale(context, 60 * 60 + 600);
     await v.input.tap();
     await page.keyboard.type('past the window');
     // Listened for BEFORE the send: the dialog asks for the options the moment
@@ -667,7 +673,7 @@ test.describe('the window and the passkey confirm on a phone (390×844)', () => 
     await v.send.tap();
     await expect(dialog(page)).toBeVisible();
     expect(v.sends, 'refused by the server').toEqual([403]);
-    await expect(dialog(page)).toContainText('needs a sign-in from the last 30 minutes.');
+    await expect(dialog(page)).toContainText('needs a sign-in from the last 1 hour.');
     await expect(dialog(page)).not.toContainText('5 minutes');
     await expect(passkeyBtn(page)).toHaveAttribute('aria-disabled', 'true');
     await passkeyBtn(page).dispatchEvent('click');
@@ -692,7 +698,7 @@ test.describe('the window and the passkey confirm on a phone (390×844)', () => 
     await page.fill('#term-confirm-password', adminPW);
     await page.locator('#term-confirm-submit').tap();
     await expect(dialog(page)).toBeHidden();
-    await expect.poll(pasted).toBe(before + '%9 ten minutes in\n%9 twenty minutes in\n%9 past the window\n');
+    await expect.poll(pasted).toBe(before + '%9 ten minutes in\n%9 fifty minutes in\n%9 past the window\n');
     await expect(v.input).toHaveValue('');
     expect(v.sends).toEqual([403, 204]);
   });
@@ -866,7 +872,7 @@ test.describe('the passkey confirm at a desktop width (1280px)', () => {
     await expect(screen(page)).toContainText('FAKE-MIRROR session=main mode=ro');
     await page.locator('#term-keys [data-key="up"]').click();
     await expect(dialog(page)).toBeVisible();
-    await expect(dialog(page)).toContainText('needs a sign-in from the last 30 minutes.');
+    await expect(dialog(page)).toContainText('needs a sign-in from the last 1 hour.');
     await expect(passkeyBtn(page)).toBeVisible();
     await expect(passkeyBtn(page)).toBeFocused();
     // Offered: no reason recorded, none shown.
@@ -1917,7 +1923,7 @@ test.describe('with no script at all (390×844)', () => {
 
       // Not delivered: the plain confirm page, in the send route's place.
       await expect(plain.locator('#stepup-form')).toBeVisible();
-      await expect(plain.locator('#stepup-form')).toContainText('from the last 30 minutes');
+      await expect(plain.locator('#stepup-form')).toContainText('from the last 1 hour');
       expect(pasted(), 'nothing is delivered before the confirm').toBe(before);
       const box = (await plain.locator('#stepup-form').boundingBox())!;
       expect(box.x + box.width, 'the confirm page fits 390px').toBeLessThanOrEqual(390);
@@ -2139,7 +2145,7 @@ test.describe('a step-up card confirmed in the browser with a passkey (390×844)
   // press fetches the card's passkey options, and the tap — once they are
   // here — runs the prompt in the gesture (stepUpCardScript).
   async function reachAndTap(page: Page, btn: import('@playwright/test').Locator, card: number) {
-    const options = page.waitForResponse((r) => new URL(r.url()).pathname === `/attention/asks/${card}/stepup/passkey/options`);
+    const options = page.waitForResponse((r) => new URL(r.url()).pathname === `/asks/asks/${card}/stepup/passkey/options`);
     await btn.dispatchEvent('pointerdown');
     await options;
     await btn.tap();
@@ -2181,9 +2187,9 @@ test.describe('a step-up card confirmed in the browser with a passkey (390×844)
     expect(fix('status', '1', String(x)), 'nothing ran yet').toBe('open');
     const verifies: number[] = [];
     page.on('response', (r) => {
-      if (new URL(r.url()).pathname === `/attention/asks/${card}/stepup/passkey/verify`) verifies.push(r.status());
+      if (new URL(r.url()).pathname === `/asks/asks/${card}/stepup/passkey/verify`) verifies.push(r.status());
     });
-    await page.goto(`${browserURL}/attention/asks/${card}`);
+    await page.goto(`${browserURL}/asks/asks/${card}`);
     const box = page.locator('[data-ask-stepup-web]');
     await expect(box.locator('[data-ask-stepup-phone]')).toHaveText('Confirm here with your passkey, or on your phone.');
     const confirm = box.getByRole('button', { name: 'Confirm', exact: true });
@@ -2197,7 +2203,7 @@ test.describe('a step-up card confirmed in the browser with a passkey (390×844)
     // relaxed in flight so the authenticator answers at all; muster's own UV
     // guard is what refuses it).
     await setUserVerified(auth, false);
-    await page.route(`**/attention/asks/${card}/stepup/passkey/options`, async (route) => {
+    await page.route(`**/asks/asks/${card}/stepup/passkey/options`, async (route) => {
       const resp = await route.fetch();
       const body = await resp.json();
       if (body.options) body.options.userVerification = 'discouraged';
@@ -2207,7 +2213,7 @@ test.describe('a step-up card confirmed in the browser with a passkey (390×844)
     await expect(box.locator('[data-stepup-error]')).toContainText('did not verify you');
     expect(fix('status', '1', String(x)), 'a ceremony without user verification ran the call').toBe('open');
     expect(fix('status', '1', String(card))).toBe('open');
-    await page.unroute(`**/attention/asks/${card}/stepup/passkey/options`);
+    await page.unroute(`**/asks/asks/${card}/stepup/passkey/options`);
     await setUserVerified(auth, true);
 
     // A tap before the options are here asks for another, and prompts nothing.
@@ -2223,7 +2229,7 @@ test.describe('a step-up card confirmed in the browser with a passkey (390×844)
     // 2. Refuse, on the Asks feed: the card closes refused, its call never runs.
     const y = Number(fix('ask', '1'));
     const card2 = await gatedAnswer(token, y);
-    await page.goto(browserURL + '/attention');
+    await page.goto(browserURL + '/asks');
     const feed = page.locator(`#ask-${card2} [data-ask-stepup-web]`);
     await expect(feed.locator('[data-ask-stepup-phone]')).toHaveText('Confirm here with your passkey, or on your phone.');
     await reachAndTap(page, feed.getByRole('button', { name: 'Refuse', exact: true }), card2);

@@ -395,7 +395,7 @@ func newAdapter(t *testing.T, tune func(*recordingStore, *flakyDriver)) (*Adapte
 
 // newAdapterWithNoKickoffDelivery builds an adapter for THE CONFIGURATION THIS
 // REFUSAL EXISTS FOR: a provisioner wired and nothing in the process that could hand
-// a note to a model gateway, because MUSTER_AGENT_GATEWAY is unset (buildGateway
+// a note to a model gateway, because MUSTER_AGENT_GATEWAY is unset (buildGatewayWith
 // returns nil). (Before internal/agentkickoff it was every deployment, because no
 // call site invoked a gateway that was built — see [KickoffDeliveryWired].)
 func newAdapterWithNoKickoffDelivery(t *testing.T, tune func(*recordingStore, *flakyDriver)) (*Adapter, *recordingStore, *flakyDriver) {

@@ -55,9 +55,18 @@ type fakeSystem struct {
 	tmux      bool
 	tmuxV     string // `tmux -V`'s stdout; "" = "tmux 3.4\n"
 	qrencode  bool
-	claude    bool   // a `claude` on PATH
-	who       string // `who`'s stdout (this user is "me")
-	whoErr    bool   // ... and whether it fails
+	codex     string // `codex --version`'s stdout; "" = no `codex` on PATH
+	codexMCP  string // `codex mcp list --json`'s; "" = it fails
+	// codexHooks is Codex's answer to hooks/list; "" = it gives none. noMirrorBin: no
+	// `muster-mirror` on PATH.
+	codexHooks  string
+	codexPolicy string // its approval policy
+	noMirrorBin bool
+	codexSees   int    // how many tools the local endpoint gives Codex
+	claude      bool   // a `claude` on PATH
+	opencode    string // `opencode --version`'s stdout; "" = no `opencode` on PATH
+	who         string // `who`'s stdout (this user is "me")
+	whoErr      bool   // ... and whether it fails
 
 	// noSystemctl: no systemctl on PATH; notBooted: systemd installed but not
 	// PID 1 (doctorSystem.systemdBooted answers false).
@@ -88,12 +97,37 @@ func (f *fakeSystem) sys() doctorSystem {
 				return "/usr/bin/qrencode", nil
 			case name == "claude" && f.claude:
 				return "/usr/bin/claude", nil
+			case name == "opencode" && f.opencode != "":
+				return "/usr/bin/opencode", nil
+			case name == "codex" && f.codex != "":
+				return "/usr/bin/codex", nil
+			case filepath.Base(name) == "muster-mirror" && f.codexHooks != "" && !f.noMirrorBin:
+				return "/usr/bin/muster-mirror", nil
 			case name == "systemctl" && !f.noSystemctl:
 				return "/usr/bin/systemctl", nil
 			}
 			return "", errors.New("not found")
 		},
 		systemdBooted: func() bool { return !f.notBooted },
+		mcpTools: func(_ context.Context, listen, _, client string) (int, error) {
+			f.mu.Lock()
+			f.runs = append(f.runs, "tools/list "+listen+" as "+client)
+			f.mu.Unlock()
+			if f.codexSees < 0 {
+				return 0, errors.New("connection refused")
+			}
+			return f.codexSees, nil
+		},
+		codexHooks: func(context.Context, string, string) (codexSays, error) {
+			f.mu.Lock()
+			f.runs = append(f.runs, "codex hooks/list")
+			f.mu.Unlock()
+			if f.codexHooks == "" {
+				return codexSays{}, errNoHooks
+			}
+			h, _, err := codexHooksIn([]byte(f.codexHooks))
+			return codexSays{hooks: h, policy: f.codexPolicy}, err
+		},
 		run: func(_ context.Context, name string, args ...string) (string, error) {
 			f.mu.Lock()
 			f.runs = append(f.runs, name+" "+strings.Join(args, " "))
@@ -109,6 +143,8 @@ func (f *fakeSystem) sys() doctorSystem {
 					return "", errors.New("exit status 113")
 				}
 				return f.launchctl, nil
+			case "/usr/bin/opencode":
+				return f.opencode + "\n", nil
 			case "/usr/bin/tmux":
 				if f.tmuxV != "" {
 					return f.tmuxV, nil
@@ -116,6 +152,14 @@ func (f *fakeSystem) sys() doctorSystem {
 				return "tmux 3.4\n", nil
 			case "/usr/bin/qrencode":
 				return "QRBLOCKS:" + args[len(args)-1] + "\n", nil
+			case "/usr/bin/codex":
+				if args[0] == "--version" {
+					return f.codex + "\n", nil
+				}
+				if f.codexMCP == "" {
+					return "", errors.New("exit status 1")
+				}
+				return f.codexMCP, nil
 			case "who":
 				if f.whoErr { // realRun hands back what the command printed, with the error
 					return f.who, errors.New("exit status 1")
@@ -170,6 +214,9 @@ type fakeMuster struct {
 	heldUnknown bool
 	// browserPort: /mirror/host answers muster's browser-listener refusal.
 	browserPort bool
+	// doctorBrowserPort: /api/doctor answers it too (the whole run is pointed
+	// at the browser listener); doctorForbidden: a plain 403 with no marker.
+	doctorBrowserPort, doctorForbidden bool
 }
 
 // fakeMirrorToken is the mirror token runDoctorAgainst writes for the machine.
@@ -203,6 +250,8 @@ func healthyMuster() *fakeMuster {
 			"officers": []any{
 				map[string]any{"id": "sentinel:sessions", "managed_by": "db", "runtime": "auto", "runs_on": "host", "host": "alpha", "problems": []any{}},
 			},
+			// Error reports off: the default, and a PASS that offers them.
+			"error_reports": map[string]any{"on": false},
 		},
 		transcribeCode: http.StatusOK,
 		transcribeText: "testing muster dictation",
@@ -234,6 +283,14 @@ func (f *fakeMuster) handler() http.Handler {
 		}
 		if f.unarmed {
 			writeJSON(w, http.StatusServiceUnavailable, `{"error":"not armed","unarmed":true}`)
+			return
+		}
+		if f.doctorBrowserPort {
+			writeJSON(w, http.StatusForbidden, `{"browser_listener_refused":true,"error":"this is muster's browser port"}`)
+			return
+		}
+		if f.doctorForbidden {
+			writeJSON(w, http.StatusForbidden, `{"error":"forbidden"}`)
 			return
 		}
 		if r.Header.Get("Authorization") != "Bearer "+f.hookToken {
@@ -411,7 +468,9 @@ type doctorOpts struct {
 	// attemptCode, when set, is written where muster-mirror leaves its
 	// attempt code (internal/mirrorpath's default, under XDG_CONFIG_HOME).
 	attemptCode string
-	extra       []string
+	// prepare, when set, adds to the test's home directory before the run.
+	prepare func(home string)
+	extra   []string
 	// stdout and stderr, when set, are the streams instead of buffers (the
 	// result's stdout/stderr are then empty: the caller reads its files).
 	stdout, stderr io.Writer
@@ -538,6 +597,9 @@ func runDoctorAgainst(t *testing.T, m *fakeMuster, fs *fakeSystem, o doctorOpts)
 				[]byte(`{"hooks":{"PreToolUse":[{"matcher":`+strconv.Quote(m)+`,"hooks":[{"type":"command","command":"muster-mirror ask","timeout":10}]}]}}`), 0o600)
 		}
 	}
+	if o.prepare != nil {
+		o.prepare(dir)
+	}
 	args = append(args, "--mirror-env", mirrorEnv)
 	args = append(args, o.extra...)
 
@@ -604,7 +666,7 @@ func TestDoctorHealthyIsAllPass(t *testing.T) {
 	if !strings.Contains(r.check("dictation").Detail, "testing muster dictation") {
 		t.Fatalf("dictation detail %q does not carry the transcript", r.check("dictation").Detail)
 	}
-	if !strings.Contains(r.stderr, "17 passed, 0 failed, 0 skipped") {
+	if !strings.Contains(r.stderr, "18 passed, 0 failed, 0 skipped") {
 		t.Fatalf("stderr summary missing:\n%s", r.stderr)
 	}
 	// The human report is on stderr and nowhere on stdout.
@@ -639,6 +701,8 @@ func TestDoctorEachCheckGoesRedWhenBroken(t *testing.T) {
 		}, detail: "incomplete"},
 		{check: "hook-token", why: "unarmed", breakM: func(m *fakeMuster) { m.unarmed = true }, detail: "no MUSTER_HOOK_TOKEN"},
 		{check: "hook-token", why: "wrong token", opts: doctorOpts{token: "not-the-servers-token"}, detail: "refused this machine's token"},
+		{check: "hook-token", why: "the browser listener", breakM: func(m *fakeMuster) { m.doctorBrowserPort = true }, detail: "is muster's browser listener"},
+		{check: "hook-token", why: "a plain 403 is still the token", breakM: func(m *fakeMuster) { m.doctorForbidden = true }, detail: "refused this machine's token (403)"},
 		{check: "hook-token", why: "old server", breakM: func(m *fakeMuster) { m.noDoctorRoute = true }, detail: "older than this CLI"},
 		{check: "hook-token", why: "personal token on an unarmed server", breakM: func(m *fakeMuster) { m.report["hook_token_armed"] = false }, detail: "no MUSTER_HOOK_TOKEN"},
 		{check: "mirror-hosts", why: "a host offline", breakM: func(m *fakeMuster) {
@@ -705,6 +769,41 @@ func TestDoctorEachCheckGoesRedWhenBroken(t *testing.T) {
 				t.Errorf("stderr does not show the FAIL and its fix:\n%s", r.stderr)
 			}
 		})
+	}
+}
+
+// TestDoctorOnTheBrowserListenerNamesTheAddressNotTheToken: run against the
+// browser listener (a public URL or tunnel in front of MUSTER_BROWSER_PORT),
+// GET /api/doctor meets the listener's marked 403. The hook-token line says the
+// ADDRESS is the browser listener and names the main port's setting to run
+// against — not "the server refused this machine's token" — and the checks
+// that need the report say why they skip. Still a FAIL (exit 1): the
+// server-side checks were not made.
+//
+// Regression: origin/main printed "the server refused this machine's token
+// (403)" with the fix "use the server's MUSTER_HOOK_TOKEN", which read like a
+// bad token on a broken server.
+func TestDoctorOnTheBrowserListenerNamesTheAddressNotTheToken(t *testing.T) {
+	m := healthyMuster()
+	m.doctorBrowserPort = true
+	r := runDoctorAgainst(t, m, healthySystem(), doctorOpts{})
+	ht := r.check("hook-token")
+	if ht.Status != statusFail || strings.Contains(ht.Detail, "refused this machine's token") ||
+		!strings.Contains(ht.Detail, "is muster's browser listener (MUSTER_BROWSER_PORT)") ||
+		!strings.Contains(ht.Detail, "not a token problem") {
+		t.Fatalf("hook-token = %+v", ht)
+	}
+	if !strings.Contains(ht.Fix, "MUSTER_PORT") || !strings.Contains(ht.Fix, "--api-url") {
+		t.Fatalf("hook-token fix %q does not name the main port's setting and --api-url", ht.Fix)
+	}
+	for _, name := range []string{"database", "mirror-hosts", "features", "officers"} {
+		c := r.check(name)
+		if c.Status != statusSkip || !strings.Contains(c.Detail, "the browser listener does not serve") {
+			t.Errorf("%s = %+v, want a SKIP naming the browser listener", name, c)
+		}
+	}
+	if r.code != exitServerError || r.doc.OK {
+		t.Errorf("exit %d ok=%v, want 1 and ok=false", r.code, r.doc.OK)
 	}
 }
 
@@ -1084,7 +1183,7 @@ func TestDoctorStdoutIsOneJSONDocumentWhateverTheStreams(t *testing.T) {
 		t.Cleanup(func() { f.Close() })
 		return f
 	}
-	const report, doc = "17 passed, 0 failed, 0 skipped", `"checks": [`
+	const report, doc = "18 passed, 0 failed, 0 skipped", `"checks": [`
 
 	both := open("both")
 	r := runDoctorAgainst(t, healthyMuster(), healthySystem(), doctorOpts{stdout: both, stderr: both})
@@ -1619,5 +1718,45 @@ func TestDoctorReportsWhichDatabaseLoginTheServerUsed(t *testing.T) {
 		if got.Status != c.want || !strings.Contains(got.Detail, c.says) {
 			t.Errorf("database %v: %+v, want %s saying %q", c.source, got, c.want, c.says)
 		}
+	}
+}
+
+// TestDoctorOffersErrorReportsAndSaysHowTheyWent: off, the line offers them
+// with exactly what is sent (the same sentence deploy/install.sh prints;
+// tests/install-error-reports-test.sh pins the installer's copy to this
+// file's, since the package's own build sees no deploy/ directory); on, it
+// names the intake's host and the last success, or the last failure.
+func TestDoctorOffersErrorReportsAndSaysHowTheyWent(t *testing.T) {
+	const sent = "each new error's kind, where in muster's code, how many times and when, the muster, muster-mirror and Claude Code versions, its message with ids, paths and addresses removed, and a random install id — never names, addresses, prompts, messages or keys"
+	if !strings.Contains(ErrorReportsOffer, sent) {
+		t.Fatalf("the offer does not carry the sentence of what is sent: %q", ErrorReportsOffer)
+	}
+	for _, c := range []struct {
+		name   string
+		report any
+		status doctorStatus
+		detail string
+	}{
+		{"off", map[string]any{"on": false}, statusPass, "off — the error log stays on the server. The muster project does not take error reports yet; to send them to an intake you run or were given, set MUSTER_ERROR_REPORT_URL"},
+		{"on, never sent", map[string]any{"on": true, "target": "intake.example.test"}, statusPass, "ON — to intake.example.test; nothing sent yet"},
+		{"on, sent", map[string]any{"on": true, "target": "intake.example.test", "last_success": "2000-01-02T03:04:05Z"}, statusPass,
+			"ON — to intake.example.test; the last report succeeded at 2000-01-02T03:04:05Z"},
+		{"on, failing", map[string]any{"on": true, "target": "intake.example.test", "last_success": "2000-01-02T03:04:05Z", "last_error": "it answered 403"}, statusPass,
+			"the last report FAILED: it answered 403 (the last success was 2000-01-02T03:04:05Z)"},
+		{"an older server", nil, statusSkip, "predates error reports"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := healthyMuster()
+			if c.report != nil {
+				m.report["error_reports"] = c.report
+			} else {
+				delete(m.report, "error_reports")
+			}
+			r := runDoctorAgainst(t, m, healthySystem(), doctorOpts{})
+			got := r.check("error-reports")
+			if got.Status != c.status || !strings.Contains(got.Detail, c.detail) {
+				t.Fatalf("error-reports = %+v, want %s with %q", got, c.status, c.detail)
+			}
+		})
 	}
 }

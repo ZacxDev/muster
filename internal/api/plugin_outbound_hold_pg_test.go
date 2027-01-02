@@ -87,7 +87,7 @@ func TestARejectionPastTheBoundIsHeldAndDeliveredLater(t *testing.T) {
 	if out, ok := w.claimItem(prior); !ok {
 		t.Fatalf("claim prior: %s", out)
 	}
-	if out := w.srv.dispatchAgentTool(w.ctx, w.agent, officers.ToolComplete, `{"item_id":"`+strconv.FormatInt(prior, 10)+`","outcome":"done","summary":"redrafted"}`); isToolErr(out) {
+	if out := w.srv.dispatchAgentTool(w.ctx, w.agent, officers.ToolComplete, `{"item_id":"`+strconv.FormatInt(prior, 10)+`","headline":"Finished the item","outcome":"done","summary":"redrafted"}`); isToolErr(out) {
 		t.Fatalf("complete prior: %s", out)
 	}
 

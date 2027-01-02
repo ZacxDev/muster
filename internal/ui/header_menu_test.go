@@ -37,9 +37,13 @@ func rowControl(n *html.Node) string {
 			return "nav"
 		case id == "preview-slot":
 			return "open"
-		case id == "mv-context":
-			// The mirrored view's context readout, in the title's status line.
+		case id == "mv-context" || id == "chief-context-chip":
+			// The context readout: the mirrored view's, in the title's status
+			// line; a chief chat's (once its answer has filled its slot).
 			return "context"
+		case id == MirrorPlaceSheetID+"-open" || id == chiefChatInfoID+"-open":
+			// The ⓘ: a mirrored session's place, a chief chat's model and ids.
+			return "info"
 		case id == AgentMenuID+"-open" || id == MirrorMenuID+"-open":
 			return "menu"
 		}
@@ -112,7 +116,11 @@ func foldedCase(t *testing.T, chief bool) headerCase {
 	v.FocusHistory = FocusHistoryPath("agent:7", "")
 	want := []string{HeaderEntrySearch, HeaderEntryNewChat, HeaderEntryHistory, HeaderEntryWorkedOn, HeaderEntryTerminal}
 	name := "a dispatched agent"
+	row := []string{"nav", "title", "asks", "open", "menu"}
 	if chief {
+		// A chief's chat: its ⓘ after the title (chief_header_info.go); its
+		// context chip is loaded into its slot after the page, so not here.
+		row = []string{"nav", "title", "info", "asks", "open", "menu"}
 		bar := ChiefChatBar{SessionID: 3, Primary: true, AgentID: 7, AgentName: "chief-cc"}
 		v.ChiefChat, v.Surface = &bar, ChatSurfacePage
 		v.Sessions = []SessionView{{ID: 3, Active: true}, {ID: 4, Unread: true}}
@@ -122,13 +130,13 @@ func foldedCase(t *testing.T, chief bool) headerCase {
 	doc := ccParse(t, renderString(t, AgentDetailPage(v, Features{})))
 	header := ccFirst(t, doc, "data-folded-header", "")
 	return headerCase{name: name, doc: doc, row: header.FirstChild, menu: ccFirst(t, doc, "id", AgentMenuID),
-		row_: []string{"nav", "title", "asks", "open", "menu"}, entries: want, status: "agent-status"}
+		row_: row, entries: want, status: "agent-status"}
 }
 
 func mirrorCase(t *testing.T) headerCase {
 	t.Helper()
 	v := MirrorViewView{Host: "host-a", Session: "main", Window: "@1", Interactive: true,
-		AsksSrc: "/attention/asker?from=x", Asks: AskerAsksBadgeHTML(2, "/attention?from=x", true), Plugins: headerOpen()}
+		AsksSrc: "/asks/asker?from=x", Asks: AskerAsksBadgeHTML(2, "/asks?from=x", true), Plugins: headerOpen()}
 	doc := ccParse(t, renderString(t, MirrorViewPage(v)))
 	menu := ccFirst(t, doc, "id", MirrorMenuID)
 	var row *html.Node
@@ -237,16 +245,29 @@ func TestTheMovedEntriesKeepTheirWiring(t *testing.T) {
 	ci := entry(t, chief, HeaderEntryIndex)
 	wantAttrs(t, "chief index", ci, map[string]string{
 		"id": "chat-index-open", chatIndexOpenAttr: "", "data-chat-index-log": "chat-log", "aria-controls": "chat-index",
-		"aria-label": chiefIndexLabel + chiefIndexUnreadName, "data-menu-close": ""})
-	// The chief's unread dot: on its entry and over the ⋯.
-	if len(ccWithAttr(ci, chiefSessionsUnreadAttr, "")) != 1 {
-		t.Error("the chief's index entry lost its unread dot")
+		"aria-label": "Your messages and what it worked on", "data-menu-close": ""})
+	// The chief's sessions are the bar's dropdown now, not this sheet's: the
+	// entry says nothing of them (its words are the mirrored view's), and
+	// neither it nor the ⋯ carries the unread mark — with chat 4 unread, the
+	// count is on the dropdown's trigger, outside the header's row and menu.
+	if got := focusNodeText(ci); got != "Your messages and what it worked on" {
+		t.Errorf("the chief's index entry reads %q", got)
 	}
-	if dots := ccWithAttr(chief.doc, "data-header-menu-unread", ""); len(dots) != 1 || !ccInside(dots[0], chief.row) {
-		t.Errorf("%d unread dots over the chief's ⋯ in the row, want 1", len(dots))
+	if n := len(ccWithAttr(chief.row, "data-chief-sessions-count", "")) + len(ccWithAttr(chief.menu, "data-chief-sessions-count", "")); n != 0 {
+		t.Errorf("the chief's header carries %d unread counts", n)
 	}
-	if n := len(ccWithAttr(worker.doc, "data-header-menu-unread", "")); n != 0 {
-		t.Errorf("a worker's ⋯ carries %d unread dots", n)
+	// The ⋯ slot holds the menu's own parts and nothing laid over them.
+	if slot := byID(chief.doc, AgentMenuSlot); slot == nil {
+		t.Error("control: no ⋯ slot in the chief's header")
+	} else {
+		for k := slot.FirstChild; k != nil; k = k.NextSibling {
+			if k.Type == html.ElementNode && k.Data == "span" {
+				t.Errorf("the chief's ⋯ slot carries an extra <span> (%v)", k.Attr)
+			}
+		}
+	}
+	if trig := byID(chief.doc, "chief-sessions-picker-open"); trig == nil || len(ccWithAttr(trig, "data-chief-sessions-count", "")) != 1 {
+		t.Error("control: the chief's unread chat is not counted on the sessions dropdown's trigger")
 	}
 	for _, hc := range []headerCase{chief, mirror} {
 		if byID(hc.doc, "chat-index") == nil {

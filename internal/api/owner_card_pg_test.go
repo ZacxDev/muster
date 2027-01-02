@@ -96,7 +96,7 @@ func TestAskOwnerFilesAStoredCardOnTheAttentionViewAndPhone(t *testing.T) {
 	if want := "attention-ask-" + strconv.FormatInt(id, 10); !strings.Contains(strings.Join(f.pushes(), "\n"), want) {
 		t.Errorf("no push %s reached the owner's phone: %v", want, f.pushes())
 	}
-	if page := f.page(t, "/attention"); !strings.Contains(page, "Which host?") {
+	if page := f.page(t, "/asks"); !strings.Contains(page, "Which host?") {
 		t.Error("the card is not on the owner's Attention view")
 	}
 }
@@ -155,13 +155,14 @@ func TestAStoredCardTakesAFreeTextAnswerThatBindsNoOption(t *testing.T) {
 }
 
 // TestTheOwnersTypedMessageAnswersAStoredCardInTheChat: a tap in the chat is
-// the owner's next typed message (#496's behaviour, kept), and that message
-// settles the stored card in session, so the Attention view and the chat agree.
+// sent as the owner's next message (#496's behaviour, kept), naming its card
+// (ui.OwnerCardField), and that message settles the stored card in session,
+// so the Attention view and the chat agree.
 func TestTheOwnersTypedMessageAnswersAStoredCardInTheChat(t *testing.T) {
 	f := newDeliveryFixture(t)
 	id := f.askOwnerAs(t, ownerCardArgs)
 	f.seedCardTranscript(t, id)
-	f.srv.askerAddressed(asUser(1), attention.Asker{AgentID: f.chief.ID}, "host-bravo")
+	f.srv.askerAddressedCard(asUser(1), attention.Asker{AgentID: f.chief.ID}, "host-bravo", id)
 	a, err := f.attn.Get(asUser(1), id)
 	if err != nil {
 		t.Fatal(err)

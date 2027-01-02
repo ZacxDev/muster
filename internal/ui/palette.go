@@ -53,7 +53,7 @@ import (
 // A row of TYPE PILLS (All, Sessions, Screens, Asks, Pages — a radio group,
 // All each time it opens) narrows the list to one kind. "Screens" and
 // "Pages" are the app's word for each: muster calls its shareable documents
-// Pages (the sidebar's Pages link), so an app page is a screen.
+// Pages (the sidebar's Pages tab), so an app page is a screen.
 //
 // 🔴 A POPOVER (the top layer), so opening it moves nothing on the page. It
 // sits in #sidebar-root, OUTSIDE the sliding #sidebar panel: the panel is
@@ -136,8 +136,10 @@ var paletteTypes = []struct{ Key, Label string }{
 // match just above the pills. One markup, so the combobox, the radio group and
 // the listbox are the same elements at every width.
 //
-// pages are the screens it searches (navPages: the sidebar's own list).
-func paletteBox(pages []navPage) g.Node {
+// pages are the screens it searches (navPages: the sidebar's own list);
+// settings the settings pages this viewer is offered (SettingsFor: the
+// settings registry, settings.go), found among the screens as "Setting".
+func paletteBox(pages []navPage, settings []SettingsPage) g.Node {
 	return Div(
 		ID(paletteID),
 		g.Attr("popover", ""),
@@ -200,15 +202,36 @@ func paletteBox(pages []navPage) g.Node {
 			),
 			P(g.Attr("data-switcher-search-empty", ""), g.Attr("hidden", ""), Class("px-4 py-3 text-sm text-muted"), g.Text("No matches")),
 		),
-		palettePagesTemplate(pages),
+		palettePagesTemplate(pages, settings),
 	)
 }
 
+// settingsNotScreens is settings without the ones a screen already opens: a
+// setting whose href is a screen's (Features, the admin's Users) is found
+// ONCE, as the screen, never twice.
+func settingsNotScreens(pages []navPage, settings []SettingsPage) []SettingsPage {
+	screen := map[string]bool{}
+	for _, p := range pages {
+		screen[p.Href] = true
+	}
+	var out []SettingsPage
+	for _, p := range settings {
+		if !screen[p.Href] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // palettePagesTemplate is the screens the palette searches, inert: one link
-// per nav page — its route, label, icon and words — read by paletteJS.
-func palettePagesTemplate(pages []navPage) g.Node {
+// per nav page — its route, label, icon and words — then one per settings
+// page the viewer is offered (data-palette-setting: its title, its words and
+// its plain line, drawn under it instead of the route) — read by paletteJS.
+func palettePagesTemplate(pages []navPage, settings []SettingsPage) g.Node {
 	return Template(g.Attr(palettePagesAttr, ""), g.Map(pages, func(p navPage) g.Node {
 		return A(Href(p.Href), g.Attr("data-palette-page", p.Entry), g.Attr("data-palette-icon", p.Icon), g.Attr("data-palette-words", p.Words), g.Text(p.Label))
+	}), g.Map(settingsNotScreens(pages, settings), func(p SettingsPage) g.Node {
+		return A(Href(p.Href), g.Attr("data-palette-setting", p.ID), g.Attr("data-palette-words", p.Words), g.Attr("data-palette-line", p.Description), g.Text(p.Title))
 	}))
 }
 
@@ -277,6 +300,10 @@ const paletteMatchJS = `  window.musterPaletteMatch = function (e, q) {
       title: a.getAttribute('data-switcher-title') || '', words: a.getAttribute('data-switcher-words') || '',
       prev: (a.getAttribute('data-switcher-prev') || '').split('\n').filter(Boolean),
       age: a.getAttribute('data-switcher-focus-age') || '', stale: a.hasAttribute('data-switcher-focus-stale'),
+      // The repo chip the row draws (entryRepoAttrs); not matched as its own
+      // field — the server put the chip's repository among the words
+      // (switcherItems' chipRepoWord), so typing what the chip says finds it.
+      repo: a.getAttribute('data-switcher-repo') || '', repoFull: a.getAttribute('data-switcher-repo-full') || '',
       kind: a.getAttribute('data-switcher-entry') || a.getAttribute('data-nav-agent') || (a.hasAttribute('data-nav-officer') ? 'officer' : ''), n: n, mark: window.musterWaitMark(a),
       // "Show tmux sessions": the place the server set (entryTmuxAttr), drawn
       // by the palette's row; never searched (the codename is, as code).
@@ -407,8 +434,9 @@ const paletteJS = `
   function hide(p) { try { if (isOpen(p)) p.hidePopover(); } catch (e) {} }
   // The entries searched: the switcher's All row when the page has a
   // SESSION's bar (a bfcache restore redraws it: restore.go), else the
-  // sidebar's agent rows and its Officers rows (an officer's row stands in
-  // for its instance there, nav_officers.go); the page's own session left out
+  // sidebar's agent rows, then its Officers rows — the Officers section's
+  // list, open or shut (an officer's row stands in for its instance,
+  // nav_officers.go); the page's own session left out
   // of both. 🔴 THE GLOBAL BAR (switcher_global.go) DEFERS TO THE SIDEBAR:
   // on its pages the sidebar's rows come from the same build, carry the
   // Officers rows the bar has none of, and follow the list's live refreshes,
@@ -416,10 +444,15 @@ const paletteJS = `
   // the global bar's All row only while the sidebar holds none.
   function entries() {
     var bar = '#` + SwitcherID + ` [data-switcher-list="all"] a[data-switcher-entry]';
-    var side = '#` + NavAgentsListID + ` a[data-nav-agent]:not([data-nav-current]), #` + NavAgentsListID + ` a[data-nav-officer]:not([data-nav-current])';
+    // Agents first, as they were when the officers came after them in the
+    // document: the section is above the list now.
+    var side = ['#` + NavAgentsListID + ` a[data-nav-agent]:not([data-nav-current])', '#` + NavOfficersListID + ` a[data-nav-officer]:not([data-nav-current])'];
+    function all(sels) {
+      return [].concat(sels).reduce(function (a, s) { return a.concat(Array.prototype.slice.call(document.querySelectorAll(s))); }, []);
+    }
     var global = !!document.querySelector('#` + GlobalSwitcherID + ` #` + SwitcherID + `');
-    var es = global ? document.querySelectorAll(side) : document.querySelectorAll(bar);
-    if (!es.length) es = document.querySelectorAll(global ? bar : side);
+    var es = all(global ? side : bar);
+    if (!es.length) es = all(global ? bar : side);
     var out = [];
     for (var i = 0; i < es.length; i++) out.push(window.musterPaletteEntry(es[i], i));
     return out;
@@ -430,10 +463,10 @@ const paletteJS = `
   function screens() {
     var t = document.querySelector('#' + PAL + ' template[` + palettePagesAttr + `]'), out = [];
     if (!t) return out;
-    var as = t.content.querySelectorAll('a[data-palette-page]');
+    var as = t.content.querySelectorAll('a[data-palette-page], a[data-palette-setting]');
     for (var i = 0; i < as.length; i++) {
       out.push({ href: as[i].getAttribute('href'), label: as[i].textContent, icon: as[i].getAttribute('data-palette-icon') || '',
-        words: as[i].getAttribute('data-palette-words') || '' });
+        words: as[i].getAttribute('data-palette-words') || '', line: as[i].getAttribute('data-palette-line') || '' });
     }
     return out;
   }
@@ -537,7 +570,7 @@ const paletteJS = `
       // A screen, an ask or a page: its name, and its kind with what
       // identifies it ("Screen · /pages", "Ask #12 · Open", "Page #7").
       var label = it.t === 'screen' ? it.p.label : it.t === 'ask' ? it.a.title : it.d.title;
-      var line = it.t === 'screen' ? 'Screen · ' + it.p.href : it.t === 'ask' ? 'Ask #' + it.a.id + ' · ' + it.a.state : 'Page #' + it.d.id;
+      var line = it.t === 'screen' ? (it.p.line ? 'Setting · ' + it.p.line : 'Screen · ' + it.p.href) : it.t === 'ask' ? 'Ask #' + it.a.id + ' · ' + it.a.state : 'Page #' + it.d.id;
       li.setAttribute('data-kind', it.t);
       if (it.t === 'ask') li.setAttribute('data-ask-id', String(it.a.id));
       if (it.t === 'page') li.setAttribute('data-page-id', String(it.d.id));
@@ -569,7 +602,10 @@ const paletteJS = `
       // With a tmux line (below) the bare codename is not drawn as well: the
       // tmux line starts with it.
       var sub = isTitle ? e.title : (e.code !== e.label && !e.tmux ? e.code : '');
-      if (sub) li.appendChild(focusAgeLine(isTitle ? e.age : '', e.stale, el('span', 'truncate text-xs text-muted', sub)));
+      // The repo chip before it (repoLine; the server named the repository:
+      // entryRepoAttrs), on its own when there is nothing else to say.
+      var sl = repoLine(e.repo, e.repoFull, sub ? focusAgeLine(isTitle ? e.age : '', e.stale, el('span', 'truncate text-xs text-muted', sub)) : null);
+      if (sl) li.appendChild(sl);
     }
     // "Show tmux sessions" on: the window's place, one muted line under the
     // rest ("mango:1 @ atlas", as the server set it on the pill or sidebar
@@ -621,7 +657,7 @@ const paletteJS = `
     var href = shown[i] && shown[i].href;
     if (!href) return;
     hide(byId(PAL));
-    window.location.assign(href);
+    ` + navTopJS + `.location.assign(href);
   }
   function expanded(on) {
     var bs = document.querySelectorAll(OPEN);

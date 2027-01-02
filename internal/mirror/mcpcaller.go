@@ -9,46 +9,125 @@ import (
 // A CALLER OF muster-mirror's LOOPBACK MCP ENDPOINT, AS BOTH ENDS NAME IT
 // (internal/mirrorhost's MCPProxy, internal/api's mirrored sessions' door).
 //
-// A Claude Code caller is named by its Claude session id. An opencode caller —
-// whose one shared service cannot name a pane — is named by the session its
-// tools/call carries (OpenCodeCallSession) and, once its host has bound that
-// to a window, by that session's KEY (RuntimeSpec.AgentKey: "opencode:<id>"),
-// so an opencode id can never be read as a Claude one.
+// A Claude Code caller is named by its Claude session id, found from its pane.
+// opencode's and Codex's MCP clients name no pane, so each of their requests
+// carries the static header X-Muster-Client with the runtime's name
+// (MCPClientRuntime), each tools/call names its session in its params
+// (RuntimeSpec.CallSession), and once its host has bound that to a window the
+// caller is that session's KEY (RuntimeSpec.AgentKey: "opencode:<id>",
+// "codex:<id>"), which can never be read as a Claude session id.
+
+// MCPClientHeader is the header that marks a request as an MCP client's whose
+// calls name their own session.
+//
+// A HEADER IN THE CONFIG, NOT THE CLIENT'S OWN NAME: only initialize carries a
+// client's name, and tools/list, which must already be the runtime's own, says
+// nothing about who asks. The header is on every request, so nothing has to be
+// remembered between them.
+const MCPClientHeader = "X-Muster-Client"
+
+// MCPUnprovenHeader marks a tools/call that names a Claude Code session by its pane,
+// or a Codex one by its thread, and did not come from that session's process, as its host's kernel tells it
+// (internal/mirrorhost's mcpproxy_peer.go). muster then asks the owner where it
+// would not ask for Claude Code. A host that cannot check sends nothing.
+const MCPUnprovenHeader = "X-Muster-Caller-Unproven"
+
+// NamedCallRuntime is the runtime whose own MCP client a tools/call's params show it
+// came from, whatever its headers say: one naming a session in them.
+func NamedCallRuntime(params json.RawMessage) (RuntimeSpec, bool) {
+	for _, r := range runtimes {
+		if r.CallSession != nil && r.CallSession(params) != "" {
+			return r, true
+		}
+	}
+	return RuntimeSpec{}, false
+}
 
 // OpenCodeSessionMeta is the key opencode puts the calling session's id under
 // in every tools/call's params._meta (packages/core/src/mcp/client.ts at
 // 6ec5682): the one per-session signal it sends.
 const OpenCodeSessionMeta = "ai.opencode/sessionID"
 
-// OpenCodeCallSession is the session a tools/call's params name under
-// OpenCodeSessionMeta, trimmed; "" when they name none, or name it as anything
-// but a JSON string. Whether it is believed is the caller resolver's decision.
-func OpenCodeCallSession(params json.RawMessage) string {
+// CodexThreadMeta and CodexTurnMeta are where Codex names the calling thread
+// in every tools/call's params._meta (measured on codex-cli 0.180.0):
+// _meta.threadId, and _meta["x-codex-turn-metadata"].thread_id. A subagent
+// calls with its own thread's id. _meta.sessionId is not read.
+const (
+	CodexThreadMeta = "threadId"
+	CodexTurnMeta   = "x-codex-turn-metadata"
+)
+
+// callMeta is a tools/call's params._meta, nil when it has none.
+func callMeta(params json.RawMessage) map[string]json.RawMessage {
 	var p struct {
 		Meta map[string]json.RawMessage `json:"_meta"`
 	}
 	if json.Unmarshal(params, &p) != nil {
-		return ""
+		return nil
 	}
-	var sid string
-	_ = json.Unmarshal(p.Meta[OpenCodeSessionMeta], &sid)
-	return strings.TrimSpace(sid)
+	return p.Meta
 }
 
-// OpenCodeCallerKey is the session key an opencode MCP caller is named by
-// (opencode:<id>), "" for an id the wire would not carry.
-func OpenCodeCallerKey(id string) string {
+// jsonString is raw's value, trimmed; "" when it is anything but a string.
+func jsonString(raw json.RawMessage) string {
+	var s string
+	_ = json.Unmarshal(raw, &s)
+	return strings.TrimSpace(s)
+}
+
+// OpenCodeCallSession is the session a tools/call's params name under
+// OpenCodeSessionMeta; "" when they name none. Whether it is believed is the
+// caller resolver's decision.
+func OpenCodeCallSession(params json.RawMessage) string {
+	return jsonString(callMeta(params)[OpenCodeSessionMeta])
+}
+
+// CodexCallSession is the thread a tools/call's params name; "" when they name
+// none, or name two different ones.
+func CodexCallSession(params json.RawMessage) string {
+	meta := callMeta(params)
+	var turn struct {
+		ThreadID json.RawMessage `json:"thread_id"`
+	}
+	_ = json.Unmarshal(meta[CodexTurnMeta], &turn)
+	id, inTurn := jsonString(meta[CodexThreadMeta]), jsonString(turn.ThreadID)
+	switch {
+	case id == "":
+		return inTurn
+	case inTurn != "" && inTurn != id:
+		return ""
+	}
+	return id
+}
+
+// MCPClientRuntime is the runtime an X-Muster-Client value marks a request as:
+// one whose calls name their own session (RuntimeSpec.CallSession).
+func MCPClientRuntime(client string) (RuntimeSpec, bool) {
+	r, ok := LookupRuntime(strings.ToLower(strings.TrimSpace(client)))
+	return r, ok && r.CallSession != nil
+}
+
+// MCPCallerKey is the key an MCP caller of runtime r on session id is named by,
+// "" for an id the wire would not carry.
+func (r RuntimeSpec) MCPCallerKey(id string) string {
 	if !ValidAgentSession(id) {
 		return ""
 	}
-	return openCodeSpec().AgentKey(id)
+	return r.AgentKey(id)
 }
 
-// openCodeSpec is the opencode runtime's row: its KeyPrefix is what an
-// opencode caller's key starts with.
-func openCodeSpec() RuntimeSpec {
-	r, _ := LookupRuntime(RuntimeOpenCode)
-	return r
+// AgentMCPCaller is the runtime and the bare session id of an MCP caller named
+// by a runtime's session key; ok false for a Claude session id.
+func AgentMCPCaller(key string) (r RuntimeSpec, id string, ok bool) {
+	for _, r := range runtimes {
+		if r.CallSession == nil || r.KeyPrefix == "" {
+			continue
+		}
+		if id, ok := strings.CutPrefix(key, r.KeyPrefix); ok {
+			return r, id, true
+		}
+	}
+	return RuntimeSpec{}, "", false
 }
 
 // RunsMCPCaller reports whether w runs the mirrored session an MCP caller is
@@ -56,28 +135,23 @@ func openCodeSpec() RuntimeSpec {
 //
 //   - a Claude Code session id: in the window's active pane or another of its
 //     panes (a split);
-//   - an opencode caller's key (OpenCodeCallerKey): the session in the
-//     window's active pane, and only while its host SENDS to it — bound by the
-//     launcher (AgentSend) or by a verified title binding (AgentBind). A title
-//     match the host does not send to binds no call either: it is the binding
-//     muster-mirror resolved the call by.
+//   - a runtime's session key: the session in the window's active pane, and
+//     only while the runtime's binding is one a call may use (BindsCalls).
 func (w Window) RunsMCPCaller(key string) bool {
 	if key == "" {
 		return false
 	}
-	if id, ok := strings.CutPrefix(key, openCodeSpec().KeyPrefix); ok {
-		return w.Runtime == RuntimeOpenCode && !w.Claude && w.AgentSession == id &&
-			(w.AgentSend || w.AgentBind == AgentBindVerified)
+	if r, id, ok := AgentMCPCaller(key); ok {
+		return w.Runtime == r.Name && !w.Claude && w.AgentSession == id && (r.BindsCalls == nil || r.BindsCalls(w))
 	}
 	return (w.Claude && w.ClaudeSession == key) || slices.Contains(w.OtherClaude, key)
 }
 
 // MCPCallerKeys is every MCP caller key w runs NOW — exactly the keys
 // RunsMCPCaller accepts for w, enumerated (TestMCPCallerKeysAreRunsMCPCaller's
-// relationship): its Claude session, its other panes' Claude sessions, and its
-// opencode session's key while the host sends to it. What a page made from w
-// recorded as its session (pages.Creator.MirrorSession) is one of these, so
-// they are what w's pages are listed by (pages.SessionRef).
+// relationship). What a page made from w recorded as its session
+// (pages.Creator.MirrorSession) is one of these, so they are what w's pages are
+// listed by (pages.SessionRef).
 func (w Window) MCPCallerKeys() []string {
 	var out []string
 	add := func(k string) {
@@ -91,8 +165,6 @@ func (w Window) MCPCallerKeys() []string {
 	for _, k := range w.OtherClaude {
 		add(k)
 	}
-	// Its agent runtime's session's key (Window.SessionKey's rule): kept only
-	// while RunsMCPCaller binds it (an opencode window its host sends to).
 	if r, ok := w.Spec(); ok && w.AgentSession != "" {
 		add(r.AgentKey(w.AgentSession))
 	}
@@ -100,15 +172,10 @@ func (w Window) MCPCallerKeys() []string {
 }
 
 // ValidMCPCaller reports whether key can name an MCP caller at all: a Claude
-// session id, or an opencode caller's key.
+// session id, or another runtime's session key.
 func ValidMCPCaller(key string) bool {
-	if id, ok := strings.CutPrefix(key, openCodeSpec().KeyPrefix); ok {
+	if _, id, ok := AgentMCPCaller(key); ok {
 		return ValidAgentSession(id)
 	}
 	return ValidClaudeSession(key)
-}
-
-// OpenCodeMCPCaller reports whether key is an opencode caller's.
-func OpenCodeMCPCaller(key string) bool {
-	return strings.HasPrefix(key, openCodeSpec().KeyPrefix)
 }

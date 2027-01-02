@@ -51,7 +51,7 @@ func TestTheChiefChatHasNoChatBar(t *testing.T) {
 		for _, c := range chiefKinds {
 			html := renderPane(t, chiefChatView(surface, c.bar, []SessionView{{ID: c.bar.SessionID, Active: true}}))
 			for _, banned := range []string{"data-chief-chat-bar", chiefChatsAttr, chiefSideChatAttr, chiefFreshPrimaryAttr,
-				chiefArchiveAttr, chiefUnarchiveAttr, `id="` + chiefContextID + `"`} {
+				chiefArchiveAttr, chiefUnarchiveAttr} {
 				if strings.Contains(html, banned) {
 					t.Errorf("%s %s: the chat pane carries %s", surface, c.kind, banned)
 				}
@@ -67,27 +67,23 @@ func TestTheChiefChatHasNoChatBar(t *testing.T) {
 	}
 }
 
-// TestThePanelsSessionsTabIsAnsweredIntoItsBody: the chief PANEL's sheet has
-// the page's Sessions tab — a row switches with an hx-get of the panel body
-// (never a navigation), the "+" and every ⋯ action post with
-// ?surface=chief-panel into #chief-panel-body — and its thread list keeps no
-// chat action but "Continue in a new session"; its title bar carries no
-// context chip.
-func TestThePanelsSessionsTabIsAnsweredIntoItsBody(t *testing.T) {
+// TestThePanelsSessionsDropdownIsAnsweredIntoItsBody: the chief PANEL's bar
+// has the page's sessions dropdown — a row switches with an hx-get of the panel
+// body (never a navigation), the "+" and the open row's ⋯ actions post with
+// ?surface=chief-panel into #chief-panel-body — and its title bar carries no
+// context slot (the context chip is on the dropdown's trigger, with the
+// panel's own ids: the panel has no header to hold it).
+func TestThePanelsSessionsDropdownIsAnsweredIntoItsBody(t *testing.T) {
 	for _, c := range chiefKinds {
 		chat := chiefChatView(ChatSurfaceChiefPanel, c.bar, chiefSheetSessions(c.bar.SessionID))
 		p := ChiefPanelView{Configured: true, Chat: chat}
 		body := renderString(t, chiefPanelBody(p))
-		// The Sessions tab: from its panel to the next tab's.
-		strip := ""
-		if i := strings.Index(body, `id="chief-panel-index-tabs-panel-sessions"`); i >= 0 {
-			if j := strings.Index(body[i:], `id="chief-panel-index-tabs-panel-messages"`); j >= 0 {
-				strip = body[i : i+j]
-			}
+		// The dropdown: the panel's own <details>, whole.
+		dd := byID(parseFragment(t, body), "chief-panel-sessions-picker")
+		if dd == nil {
+			t.Fatalf("%s: the panel body has no sessions dropdown", c.kind)
 		}
-		if strip == "" {
-			t.Fatalf("%s: the panel body has no Sessions tab", c.kind)
-		}
+		strip := htmlOf(t, dd)
 		if !strings.Contains(strip, chiefChatKindAttr+`="`+c.kind+`"`) {
 			t.Errorf("%s: the tab does not name the chat's kind", c.kind)
 		}
@@ -103,39 +99,45 @@ func TestThePanelsSessionsTabIsAnsweredIntoItsBody(t *testing.T) {
 			t.Errorf("%s: the panel's + is not answered into the panel body:\n%s", c.kind, strip)
 		}
 		cur := "&amp;current=" + strconv.FormatInt(c.bar.SessionID, 10)
-		for _, want := range []string{
-			`hx-post="/agents/42/sessions/fresh-primary?surface=chief-panel` + cur + `" hx-target="#chief-panel-body"`,
-			`hx-post="/agents/42/sessions/6/default?surface=chief-panel` + cur + `" hx-target="#chief-panel-body"`,
-			`hx-post="/agents/42/sessions/6/archive?surface=chief-panel` + cur + `" hx-target="#chief-panel-body"`,
-			`hx-post="/agents/42/sessions/7/unarchive?surface=chief-panel` + cur + `" hx-target="#chief-panel-body"`,
-		} {
+		wants := map[string][]string{
+			ChiefChatKindPrimary: {`hx-post="/agents/42/sessions/fresh-primary?primary=5&amp;surface=chief-panel` + cur + `" hx-target="#chief-panel-body"`},
+			ChiefChatKindSide: {`hx-post="/agents/42/sessions/6/default?surface=chief-panel` + cur + `" hx-target="#chief-panel-body"`,
+				`hx-post="/agents/42/sessions/6/archive?surface=chief-panel` + cur + `" hx-target="#chief-panel-body"`},
+			ChiefChatKindArchived: {`hx-post="/agents/42/sessions/7/unarchive?surface=chief-panel` + cur + `" hx-target="#chief-panel-body"`},
+		}
+		for _, want := range wants[c.kind] {
 			if !strings.Contains(strip, want) {
-				t.Errorf("%s: the panel's Sessions tab lacks %s", c.kind, want)
+				t.Errorf("%s: the panel's sessions dropdown lacks %s", c.kind, want)
 			}
 		}
 		if strings.Contains(strip, `hx-swap="none"`) {
 			t.Errorf("%s: a panel action answers with a redirect (hx-swap none)", c.kind)
 		}
-		if !strings.Contains(strip, `popovertarget="chief-panel-chat-menu-6"`) || strings.Contains(strip, `"chief-chat-menu-`) {
+		if !strings.Contains(strip, `popovertarget="chief-panel-chat-menu-`+strconv.FormatInt(c.bar.SessionID, 10)+`"`) || strings.Contains(strip, `"chief-chat-menu-`) {
 			t.Errorf("%s: the panel's menus are not its own ids", c.kind)
+		}
+		// The chip's slot on the trigger; its popover beside the dropdown.
+		if !strings.Contains(strip, `<span id="chief-panel-context"`) || !strings.Contains(body, `<div id="chief-panel-context-detail" popover="auto"`) ||
+			strings.Contains(body, `id="chief-context"`) || strings.Contains(body, `id="chief-context-detail"`) {
+			t.Errorf("%s: the panel's trigger has no context chip slot and popover of its own ids", c.kind)
 		}
 		// The menus are placed: the shell the panel lives in has no
 		// floatingMenuScript of its own.
 		if !strings.Contains(strip, "__musterFloatingMenu") {
-			t.Errorf("%s: the panel's Sessions tab does not bring floatingMenuScript", c.kind)
+			t.Errorf("%s: the panel's sessions dropdown does not bring floatingMenuScript", c.kind)
 		}
 		// One list of the chats: the panel's thread list is gone (folded into
-		// the Sessions tab).
+		// the sessions dropdown).
 		for _, banned := range []string{`for="chief-threads"`, `id="chief-thread-search"`, "data-chief-thread=", "data-session-picker"} {
 			if strings.Contains(body, banned) {
 				t.Errorf("%s: the panel still draws its thread list (%s)", c.kind, banned)
 			}
 		}
-		// No token chip in the panel's title bar (operator decision,
-		// #871): the page says it in its ⋯ menu, when it is high.
+		// No context slot in the panel's title bar: the meter is the
+		// dropdown trigger's.
 		bar := renderString(t, chiefPanelActions(p))
-		if strings.Contains(bar, ChiefContextPath("chiefy", c.bar.SessionID)) || strings.Contains(bar, `id="`+chiefContextID+`"`) {
-			t.Errorf("%s: the panel's title bar still carries the context chip slot: %s", c.kind, bar)
+		if strings.Contains(bar, ChiefContextPath("chiefy", c.bar.SessionID)) {
+			t.Errorf("%s: the panel's title bar carries a context slot: %s", c.kind, bar)
 		}
 	}
 }
@@ -162,7 +164,7 @@ func TestTheChiefHeaderHasTheChatIndexButtonOnly(t *testing.T) {
 	if !strings.Contains(html, `id="chat-index-open"`) || !strings.Contains(html, `data-chat-index-log="chat-log"`) {
 		t.Errorf("the chief's header has no chat index button onto #chat-log:\n%s", html)
 	}
-	if !strings.Contains(html, `aria-label="`+chiefIndexLabel+`"`) || !strings.Contains(html, `aria-controls="chat-index"`) {
+	if !strings.Contains(html, `aria-label="Your messages and what it worked on"`) || !strings.Contains(html, `aria-controls="chat-index"`) {
 		t.Errorf("the chat index button does not name the chief's sheet")
 	}
 	for _, banned := range []string{`aria-label="New chat session"`, `aria-label="Chat history"`, `id="focus-history-open"`, `for="` + sessionDrawerID + `"`} {
@@ -189,16 +191,6 @@ func TestTheChiefHeaderHasTheChatIndexButtonOnly(t *testing.T) {
 	}
 }
 
-// chiefPage renders a chief's whole page with sessions, on chat bar, of kind
-// (a claude-code chief's folded header, or a gateway chief's two rows).
-func chiefPage(t *testing.T, kind string, bar ChiefChatBar, sessions []SessionView) string {
-	t.Helper()
-	v := chiefChatView(ChatSurfacePage, bar, sessions)
-	v.Kind = kind
-	v.FocusHistory = "/ui/focus/history?agent=42"
-	return renderString(t, AgentDetailPage(v, Features{}))
-}
-
 // chiefSheetSessions are a chief's chats: the primary, two side chats (one
 // unread, one the deployment may make primary), and one archived.
 func chiefSheetSessions(active int64) []SessionView {
@@ -213,6 +205,32 @@ func chiefSheetSessions(active int64) []SessionView {
 		s[i].Active = s[i].ID == active
 	}
 	return s
+}
+
+// chipMenuOf is the markup of the ⋯ menu id in html, whole (its own <div>
+// through its closing tag, nested elements included), "" when there is none.
+func chipMenuOf(html, id string) string {
+	i := strings.Index(html, `<div id="`+id+`"`)
+	if i < 0 {
+		return ""
+	}
+	depth := 0
+	for j := i; j < len(html); {
+		switch {
+		case strings.HasPrefix(html[j:], "<div"):
+			depth++
+			j += 4
+		case strings.HasPrefix(html[j:], "</div>"):
+			depth--
+			j += 6
+			if depth == 0 {
+				return html[i:j]
+			}
+		default:
+			j++
+		}
+	}
+	return ""
 }
 
 // chipIDs is the chat ids of html's chips, in document order.
@@ -231,9 +249,10 @@ func chipIDs(html string) []string {
 //     unread dot on the unread side chat alone;
 //   - the archived chats behind "Archived (n)" (hidden until it expands),
 //     unless the archived chat is the one open;
-//   - a ⋯ menu on EVERY chip: Fresh primary (with its confirm) on the
-//     primary; Make primary (when offered) and Archive on a side chat;
-//     Unarchive on an archived one — each naming the open chat (?current=);
+//   - a ⋯ menu on EVERY chip: Fresh primary (two steps in the menu, no native
+//     confirm) on the primary; Make primary (when offered), Archive and Rename
+//     on a side chat; Unarchive and Rename on an archived one — each naming
+//     the open chat (?current=);
 //   - "+" posting to the side chat route, after the chips' scroller.
 func TestTheStripSwitchesAndManagesChats(t *testing.T) {
 	for _, c := range chiefKinds {
@@ -285,16 +304,21 @@ func TestTheStripSwitchesAndManagesChats(t *testing.T) {
 		} else if archived == nil || archived[1] == "" || !toggle {
 			t.Errorf("%s: the archived chat is not hidden behind a collapsed Archived (n) (chip %v, toggle %v)", c.kind, archived, toggle)
 		}
-		// The menus.
+		// The menus: one per row (an owner decision; the lean list drew the
+		// open row's alone), each holding its own chat's actions and naming the
+		// open chat (?current=).
 		cur := "?current=" + strconv.FormatInt(c.bar.SessionID, 10)
 		menus := map[string][]string{
-			"5": {`hx-post="/agents/42/sessions/fresh-primary` + cur + `" hx-swap="none" hx-confirm="` + FreshPrimaryConfirm + `"`},
-			"6": {`hx-post="/agents/42/sessions/6/default` + cur + `" hx-swap="none"`, `hx-post="/agents/42/sessions/6/archive` + cur + `" hx-swap="none"`},
-			"8": {`hx-post="/agents/42/sessions/8/archive` + cur + `" hx-swap="none"`},
-			"7": {`hx-post="/agents/42/sessions/7/unarchive` + cur + `" hx-swap="none"`},
+			"5": {`<form hx-post="/agents/42/sessions/fresh-primary?primary=5&amp;` + strings.TrimPrefix(cur, "?") + `" hx-swap="none" class="contents" method="dialog"><button type="submit" ` + chiefFreshPrimaryAttr + `="" role="menuitem"`},
+			"6": {`hx-post="/agents/42/sessions/6/default` + cur + `" hx-swap="none"`, `hx-post="/agents/42/sessions/6/archive` + cur + `" hx-swap="none"`, chiefRenameAttr + `="6"`},
+			"8": {`hx-post="/agents/42/sessions/8/archive` + cur + `" hx-swap="none"`, chiefRenameAttr + `="8"`},
+			"7": {`hx-post="/agents/42/sessions/7/unarchive` + cur + `" hx-swap="none"`, chiefRenameAttr + `="7"`},
+		}
+		if got := regexp.MustCompile(`popovertarget="chief-chat-menu-(\d+)"`).FindAllStringSubmatch(html, -1); len(got) != 4 {
+			t.Errorf("%s: ⋯ menus on %v, want one on each of the 4 rows", c.kind, got)
 		}
 		for sid, want := range menus {
-			m := regexp.MustCompile(`(?s)<div id="chief-chat-menu-` + sid + `".*?</div>`).FindString(html)
+			m := chipMenuOf(html, "chief-chat-menu-"+sid)
 			if m == "" || !strings.Contains(html, `popovertarget="chief-chat-menu-`+sid+`"`) {
 				t.Errorf("%s: chat %s has no ⋯ menu", c.kind, sid)
 				continue
@@ -307,21 +331,24 @@ func TestTheStripSwitchesAndManagesChats(t *testing.T) {
 					t.Errorf("%s: chat %s's menu lacks %s:\n%s", c.kind, sid, w, m)
 				}
 			}
+			if strings.Contains(m, "hx-confirm") {
+				t.Errorf("%s: chat %s's menu asks a native confirm", c.kind, sid)
+			}
 		}
 		if n := strings.Count(html, chiefFreshPrimaryAttr+`=""`); n != 1 {
-			t.Errorf("%s: %d Fresh primary actions, want 1 (the primary's menu)", c.kind, n)
+			t.Errorf("%s: %d Fresh primary actions, want 1 (the primary's row's menu)", c.kind, n)
 		}
 		if strings.Contains(html, "surface=chief-panel") {
 			t.Errorf("%s: a page action asks for the panel's answer", c.kind)
 		}
-		// "+ New session", at the drawer's top, before the rows.
-		plus := regexp.MustCompile(`<form hx-post="/agents/42/sessions/side" hx-swap="none" class="contents"><button type="submit" ` + chiefSideChatAttr + `="" title="New session"[^>]*>.*?<span>New session</span></button></form><nav aria-label="Chief sessions">`)
+		// "+ New chat", at the drawer's top, before the rows.
+		plus := regexp.MustCompile(`<form hx-post="/agents/42/sessions/side" hx-swap="none" class="contents"><button type="submit" ` + chiefSideChatAttr + `="" title="New chat"[^>]*>.*?<span>New chat</span></button></form></div><nav aria-label="Chief sessions">`)
 		if !plus.MatchString(html) {
 			t.Errorf("%s: no New session posting to the side chat route above the rows", c.kind)
 		}
 	}
 	// Not a chief's chat: no strip.
-	if chiefCurrentChat(nil, nil, ChatSurfacePage) != nil || chiefPageStrip(AgentDetailView{ID: 1, Name: "w"}) != nil || chiefIndexSheet(AgentDetailView{ID: 1, Name: "w"}) != nil {
+	if chiefCurrentChat(AgentDetailView{ID: 1, Name: "w"}) != nil || chiefPageStrip(AgentDetailView{ID: 1, Name: "w"}) != nil || chiefIndexSheet(AgentDetailView{ID: 1, Name: "w"}) != nil {
 		t.Error("a worker's chat has a chief's bar or sheet")
 	}
 }
@@ -332,7 +359,7 @@ func TestTheStripSwitchesAndManagesChats(t *testing.T) {
 func TestTheArchivedChipCountsItsChats(t *testing.T) {
 	bar := &ChiefChatBar{AgentID: 42, AgentName: "chiefy", SessionID: 1, Primary: true}
 	sessions := []SessionView{{ID: 1, IsDefault: true, Active: true}}
-	toggle := regexp.MustCompile(`<button type="button" ` + chiefArchivedAttr + `="" aria-expanded="false"[^>]*>([^<]*)<svg`)
+	toggle := regexp.MustCompile(`<button type="button" ` + chiefArchivedAttr + `="" aria-expanded="false"[^>]*>([^<]*)</button>`)
 	for _, want := range []string{"Archived (1)", "Archived (2)", "Archived (3)"} {
 		sessions = append(sessions, SessionView{ID: int64(len(sessions) + 10), Title: "old " + want, Archived: true})
 		m := toggle.FindStringSubmatch(renderString(t, sessionsPanel(bar, "chiefy", sessions, ChatSurfacePage)))
@@ -356,7 +383,8 @@ func TestTheArchivedChipCountsItsChats(t *testing.T) {
 // (ChiefChatBar.SharedRoom) gets the chips — every chat, switching, the
 // current one marked, Archived (n) to expand — and no "+", no ⋯ and no action
 // at all (the server refuses every one: internal/api teamAgentRoutes). The
-// owner's strip, the same chats, has them (the control).
+// owner's strip, the same chats, has the "+" and the open chat's ⋯ (the
+// control; on the primary that ⋯ holds Fresh primary).
 func TestASharedRoomsStripOnlySwitches(t *testing.T) {
 	sessions := chiefSheetSessions(5)
 	shared := renderString(t, sessionsPanel(&ChiefChatBar{AgentID: 42, SessionID: 5, Primary: true, SharedRoom: true}, "chiefy", sessions, ChatSurfacePage))
@@ -376,59 +404,15 @@ func TestASharedRoomsStripOnlySwitches(t *testing.T) {
 		if strings.Contains(shared, attr) {
 			t.Errorf("the shared room's strip carries %s", attr)
 		}
+	}
+	for _, attr := range []string{chiefSideChatAttr + `=""`, chiefFreshPrimaryAttr + `=""`, chiefChatMenuAttr + `=""`, "popovertarget=", "hx-post="} {
 		if !strings.Contains(owner, attr) {
 			t.Errorf("control: the owner's strip lacks %s", attr)
 		}
 	}
 }
 
-// TestTheChiefHeaderHasNoTokenChipButItsMenuHasTheMemorySlot: the raw
-// token-count chip is gone from the chief page's header (operator decision,
-// #871) — outside the ⋯ menu the header has no slot at all — and the ⋯
-// menu holds the memory line's slot instead: loading its own chat's line,
-// refreshed when a turn of the chief starts or ends or a reply is stored, its
-// own target. Claude-code (folded) and gateway chiefs alike. A worker's header
-// has none.
-func TestTheChiefHeaderHasNoTokenChipButItsMenuHasTheMemorySlot(t *testing.T) {
-	for _, kind := range []string{"claude-code", "gateway"} {
-		for _, c := range chiefKinds {
-			v := chiefChatView(ChatSurfacePage, c.bar, nil)
-			v.Kind = kind
-			v.Card = AgentCardView{ID: 42, Name: "chiefy", IsChief: true}
-			head := renderString(t, agentDetailHeader(v))
-			if !strings.HasPrefix(head, "<header") {
-				t.Fatalf("%s: not a header: %.80s", kind, head)
-			}
-			menu := regexp.MustCompile(`(?s)<div id="` + AgentMenuID + `".*`).FindString(head)
-			if menu == "" {
-				t.Fatalf("%s %s: no ⋯ menu in the header", kind, c.kind)
-			}
-			outside := strings.TrimSuffix(head, menu)
-			for _, banned := range []string{`id="` + chiefContextID + `"`, "data-chief-context-row", "chief-context-chip", "data-ctx-count"} {
-				if strings.Contains(outside, banned) {
-					t.Errorf("%s %s: the header (outside its ⋯ menu) carries %s", kind, c.kind, banned)
-				}
-			}
-			slot := regexp.MustCompile(`<div id="` + chiefContextID + `"[^>]*>`).FindString(menu)
-			if slot == "" {
-				t.Errorf("%s %s: no memory slot in the ⋯ menu", kind, c.kind)
-				continue
-			}
-			for _, want := range []string{`hx-get="` + ChiefContextPath("chiefy", c.bar.SessionID) + `"`, `hx-target="this"`,
-				"sse:chat.turn[", "sse:chat.reply[", "load", "empty:hidden"} {
-				if !strings.Contains(slot, want) {
-					t.Errorf("%s %s: the slot lacks %s: %s", kind, c.kind, want, slot)
-				}
-			}
-		}
-		w := renderString(t, agentDetailHeader(AgentDetailView{ID: 3, Name: "w", Kind: kind, Card: AgentCardView{ID: 3, Name: "w"}}))
-		if strings.Contains(w, chiefContextID) {
-			t.Errorf("%s: a worker's header has the chief's memory slot", kind)
-		}
-	}
-}
-
-// TestTheChiefSwitcherListsThePrimaryFirstWithUnreadDots: the Sessions tab, on
+// TestTheChiefSwitcherListsThePrimaryFirstWithUnreadDots: the sessions dropdown, on
 // both surfaces, draws the chats in the order given — the server's
 // agents.SwitcherOrder — with the primary marked on the primary, an unread dot
 // only on an unread chat, and the archived ones last.
@@ -463,7 +447,7 @@ func TestTheChiefSwitcherListsThePrimaryFirstWithUnreadDots(t *testing.T) {
 	}
 	for _, surface := range []ChatSurface{ChatSurfacePage, ChatSurfaceChiefPanel} {
 		tab := renderString(t, sessionsPanel(&ChiefChatBar{AgentID: 42, SessionID: 9, Primary: true}, "chiefy", sessions, surface))
-		check(string(surface)+" tab", tab, "★", []string{"Primary", "Newest side", "Older side", "Archived (1)", "Put away"})
+		check(string(surface)+" tab", tab, "★", []string{"Archived (1)", "Primary", "Newest side", "Older side", "Put away"})
 	}
 }
 
@@ -490,48 +474,13 @@ func TestTheComposerIsFocusedOnlyWhenTheServerAsks(t *testing.T) {
 	}
 }
 
-// TestTheMemoryLineShowsOnlyAboveTheThreshold: the ⋯ menu's line says
-// "Memory used: <n>k" in plain words only past ChiefMemoryShowAbove (350k):
-// at 350,612 tokens it is there ("351k": rounded, not cut), at 349,876 it is
-// not. Neither fixture equals the threshold or a round thousand, so a mutant
-// moving the threshold, dropping the check or cutting instead of rounding
-// moves one of them.
-func TestTheMemoryLineShowsOnlyAboveTheThreshold(t *testing.T) {
-	for _, c := range []struct {
-		tokens int64
-		want   string // "" = nothing drawn
-	}{
-		{350_612, "Memory used: 351k"},
-		{362_480, "Memory used: 362k"},
-		{349_876, ""},
-		{45_000, ""},
-	} {
-		var b bytes.Buffer
-		if err := RenderChiefMemoryLine(&b, c.tokens); err != nil {
-			t.Fatal(err)
-		}
-		html := b.String()
-		if c.want == "" {
-			if html != "" {
-				t.Errorf("%d tokens: drew %q, want nothing", c.tokens, html)
-			}
-			continue
-		}
-		if !strings.Contains(html, ChiefMemoryAttr+`="`) || !strings.Contains(html, ">"+c.want+"<") {
-			t.Errorf("%d tokens: drew %q, want the line %q", c.tokens, html, c.want)
-		}
-		if strings.Contains(html, "token") || strings.Contains(html, "context") {
-			t.Errorf("%d tokens: the line is not in plain words: %q", c.tokens, html)
-		}
-	}
-}
-
 // TestTheContinuePickerIsOnASideChatOnly: "Continue in a new session" is in the
-// Sessions tab, on BOTH surfaces, when the chat on screen is a SIDE chat — one
+// open row's ⋯ menu (never a button of the list's own: the lean list), on
+// BOTH surfaces, when the chat on screen is a SIDE chat — one
 // form per runtime the bar offers (ChiefChatBar.Runtimes), the Claude Code one
 // with the "+" menu's models (NewChatModels), each posting runtime + model to
 // that chat's continue route the way its surface answers (HX-Redirect on the
-// page; the panel body in the panel), with a confirm and its controls disabled
+// page; the panel body in the panel), behind the inline confirm and its controls disabled
 // while the request runs — and on no other chat, nor anywhere when no runtime
 // is offered, nor in a team's shared room. RED before the fold: Continue was
 // under the panel's thread list, never in the tab, never on the page.
@@ -555,7 +504,7 @@ func TestTheContinuePickerIsOnASideChatOnly(t *testing.T) {
 				continue
 			}
 			for _, rt := range []string{"claude-code", "opencode"} {
-				form := regexp.MustCompile(`<form ` + chiefContinueFormAttr + `="` + rt + `" ` + post + ` hx-confirm="[^"]+" hx-disabled-elt="find button, find select"[^>]*>` +
+				form := regexp.MustCompile(`<form ` + chiefContinueFormAttr + `="` + rt + `" ` + post + ` hx-disabled-elt="find button, find select"[^>]*>` +
 					`<input type="hidden" name="runtime" value="` + rt + `">`)
 				if !form.MatchString(html) {
 					t.Errorf("%s side: no %s continue form posting to the chat's continue route:\n%s", surface, rt, html)
@@ -569,14 +518,22 @@ func TestTheContinuePickerIsOnASideChatOnly(t *testing.T) {
 			if !strings.Contains(html, ">Continue in a new session</summary>") {
 				t.Errorf("%s side: the continue group is not labelled", surface)
 			}
+			menuID := "chief-chat-menu-6"
+			if surface == ChatSurfaceChiefPanel {
+				menuID = "chief-panel-chat-menu-6"
+			}
+			menu := byID(parseFragment(t, html), menuID)
+			if menu == nil || findAttr(menu, chiefContinueAttr) == nil || !nodeHasClass(menu, "w-80") {
+				t.Errorf("%s side: Continue is not in the open chat's (wide) ⋯ menu", surface)
+			}
 			bare := bar
 			bare.Runtimes = nil
-			if strings.Contains(renderString(t, sessionsPanel(&bare, "chiefy", chiefSheetSessions(6), surface)), chiefContinueAttr) {
+			if strings.Contains(renderString(t, sessionsPanel(&bare, "chiefy", chiefSheetSessions(6), surface)), chiefContinueAttr+`=""`) {
 				t.Errorf("%s side: Continue offered with no runtime offered", surface)
 			}
 			shared := bar
 			shared.SharedRoom = true
-			if strings.Contains(renderString(t, sessionsPanel(&shared, "chiefy", chiefSheetSessions(6), surface)), chiefContinueAttr) {
+			if strings.Contains(renderString(t, sessionsPanel(&shared, "chiefy", chiefSheetSessions(6), surface)), chiefContinueAttr+`=""`) {
 				t.Errorf("%s side: Continue offered in a shared room", surface)
 			}
 		}
@@ -621,18 +578,29 @@ func TestContinueOffersExactlyTheNewSessionChoices(t *testing.T) {
 
 // TestEachChipsMenuIsNamedForItsChat: every chip's ⋯ (and its menu) is
 // "Actions for <the chip's label>" — "Primary" on the primary, the chat's title
-// on the others — and "Archived (n)" controls exactly the archived chips it
-// shows and hides, by their ids, on both surfaces.
+// on the others — whichever chat is open; and "Archived (n)" controls
+// exactly the archived chips it shows and hides, by their ids, on both
+// surfaces.
 func TestEachChipsMenuIsNamedForItsChat(t *testing.T) {
 	for _, surface := range []ChatSurface{ChatSurfacePage, ChatSurfaceChiefPanel} {
+		for _, c := range []struct {
+			bar  ChiefChatBar
+			want string
+		}{
+			{ChiefChatBar{AgentID: 42, SessionID: 5, Primary: true}, "Actions for Primary | Actions for Side one | Actions for Side two | Actions for Put away"},
+			{ChiefChatBar{AgentID: 42, SessionID: 8}, "Actions for Primary | Actions for Side one | Actions for Side two | Actions for Put away"},
+			{ChiefChatBar{AgentID: 42, SessionID: 7, Archived: true}, "Actions for Primary | Actions for Side one | Actions for Side two | Actions for Put away"},
+		} {
+			html := renderString(t, sessionsPanel(&c.bar, "chiefy", chiefSheetSessions(c.bar.SessionID), surface))
+			var names []string
+			for _, m := range regexp.MustCompile(`aria-haspopup="menu" aria-expanded="false" aria-label="([^"]*)"`).FindAllStringSubmatch(html, -1) {
+				names = append(names, m[1])
+			}
+			if got := strings.Join(names, " | "); got != c.want {
+				t.Errorf("%s on %d: the ⋯ names are %q, want %q", surface, c.bar.SessionID, got, c.want)
+			}
+		}
 		html := renderString(t, sessionsPanel(&ChiefChatBar{AgentID: 42, SessionID: 5, Primary: true}, "chiefy", chiefSheetSessions(5), surface))
-		var names []string
-		for _, m := range regexp.MustCompile(`aria-haspopup="menu" aria-expanded="false" aria-label="([^"]*)"`).FindAllStringSubmatch(html, -1) {
-			names = append(names, m[1])
-		}
-		if got := strings.Join(names, " | "); got != "Actions for Primary | Actions for Side one | Actions for Side two | Actions for Put away" {
-			t.Errorf("%s: the ⋯ names are %q", surface, got)
-		}
 		prefix := "chief-chip-"
 		if surface == ChatSurfaceChiefPanel {
 			prefix = "chief-panel-chip-"
@@ -659,16 +627,16 @@ func TestThePanelsEscapeStepsAsideForAnOpenPopover(t *testing.T) {
 	}
 }
 
-// sessionsPanel is the Sessions tab's panel for b on surface (in that
-// surface's sheet).
+// sessionsPanel is the sessions dropdown's body for b on surface (in that
+// surface's dropdown).
 func sessionsPanel(b *ChiefChatBar, name string, sessions []SessionView, surface ChatSurface) g.Node {
-	return chiefSessionsTab(b, name, sessions, surface, chiefIndexID(surface)).Panel
+	return chiefSessionsPanel(b, name, sessions, surface, chiefSessionsPickerID(surface))
 }
 
-// TestTheSessionsScriptReadsTextNotMarkup: the Sessions tab's filter reads a
-// row's words by textContent and an attribute's value — never innerHTML or
+// TestTheSessionsScriptReadsTextNotMarkup: the sessions dropdown's filter reads
+// a row's words by textContent and an attribute's value — never innerHTML or
 // innerText's markup-sensitive cousins — and a ⋯ action's answer reopens the
-// sheet the action was in (its closest sheet), on the Sessions tab. A spelled
+// dropdown the action was in (its closest dropdown). A spelled
 // guard on the script's source, paired with e2e's behaviour; a title carrying
 // markup is escaped where it is drawn (TestFocusTextIsEscapedEverywhereItIsDrawn's
 // rule, textplain).
@@ -679,7 +647,7 @@ func TestTheSessionsScriptReadsTextNotMarkup(t *testing.T) {
 			t.Errorf("the Sessions script uses %s", banned)
 		}
 	}
-	for _, want := range []string{"a.textContent", "el.closest('[' + SHEET + ']')", `[data-tab="' + SESSIONS_TAB + '"]`, "window.muIndex.open(d)"} {
+	for _, want := range []string{"a.textContent", "var d = el.closest(PICKER);", "if (!d || !d.matches(PICKER)) return;", "d.open = true;", "if (s) { try { s.focus({ preventScroll: true }); } catch (e) {} }"} {
 		if !strings.Contains(js, want) {
 			t.Errorf("the Sessions script lacks %s", want)
 		}

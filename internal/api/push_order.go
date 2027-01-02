@@ -96,7 +96,9 @@ func (s *Server) goNotifyOrdered(owner int64, event string, n RouterNotification
 // gone (gone answers on octx's principal), the withdrawal is sent again. key
 // names the re-check (one pending per key).
 func (s *Server) withdrawSettled(octx context.Context, owner int64, id, tag string, gone func(rctx context.Context) bool) {
-	n := RouterNotification{Type: push.TypeResolved, ID: id, Tag: tag}
+	// Never muted: the `resolved` toggle is a task's own (push_task.go); a
+	// withdrawal of a thing that stopped waiting always goes.
+	n := RouterNotification{Type: push.TypeResolved, ID: id, Tag: tag, unmuted: true}
 	s.goNotifyOrdered(owner, push.EventResolved, n)
 	s.recheckLater(octx, "withdraw-"+strconv.FormatInt(owner, 10)+"-"+tag, pushBroadcastTimeout, func(rctx context.Context) {
 		if gone == nil || gone(rctx) {

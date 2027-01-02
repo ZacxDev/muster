@@ -137,6 +137,11 @@ var provisionerDeps = []provisionerDep{
 			"POST /agents/{id}/stop",
 			"POST /api/agents",
 			"POST /api/chief/replace",
+			// A row's Stop on the chief's slots card (chief_slots_card.go),
+			// through the agent page's own lifecycle (lifecycleNow).
+			"POST /asks/chief-slots/{ask}/agents/{id}/stop",
+			// …and its old address (asks_legacy.go).
+			"POST /attention/chief-slots/{ask}/agents/{id}/stop",
 			"POST /chief/provision",
 			// The team chief's manager door (team_admin.go).
 			"POST /teams/{id}/chief/provision",
@@ -169,12 +174,22 @@ var provisionerDeps = []provisionerDep{
 			// The view's chief mode (view_chief.go): the owner's line runs as a
 			// chief turn (startAgentTurn → chatTurn), as POST /agents/{name}/send.
 			"POST /mirror/view/chief",
+			// A paired phone's signed message (device_chief_message.go): the
+			// same chief turn.
+			"POST /api/device/chief/message",
 			// A fresh primary's handover (chief_chats.go handOverPrimary): two
 			// chief turns, runUserTurn → chatTurn.
 			"POST /agents/{id}/sessions/fresh-primary",
+			// The primary's model, then a fresh primary on it
+			// (chief_primary_model.go): the same handover's two turns.
+			"POST /agents/{id}/sessions/primary-model",
 			// A side chat continued in a new session (chief_continue.go
 			// continueSession): two chief turns, runUserTurn → chatTurn.
 			"POST /agents/{id}/sessions/{sid}/continue",
+			// Continue on OpenRouter, and back (chief_limit.go
+			// carryConversation): a chief turn, runUserTurn → chatTurn.
+			"POST /agents/{id}/sessions/{sid}/fallback",
+			"POST /agents/{id}/sessions/{sid}/switch-back",
 		},
 		callers: []string{
 			"(*Server).chatTurn",         // Chat for a team's gateway agent (teamGatewayToolless); reached from every chat door, as runTurnWithTools is
@@ -263,6 +278,7 @@ func provisionerServer(t *testing.T, prov Provisioner, gw Gateway) (*Server, htt
 		Notes:           stubNotesStore{},
 		Agents:          stubAgentsStore{},
 		SessionLiveness: stubLiveness{},
+		Devices:         principalDevices{},
 		Provisioner:     prov,
 		Gateway:         gw,
 	})
@@ -374,6 +390,10 @@ func admit(s *Server, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/api/jobs") && s.auth.ServiceToken != "" {
 		r.Header.Set("Authorization", "Bearer "+testServiceToken)
 		r.Header.Set(ActorHeader, "provisioner-seam-test")
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, deviceAPIPrefix+"/") {
+		r.Header.Set("Authorization", "Bearer "+pDeviceToken)
 		return
 	}
 	r.Header.Set("X-Muster-Token", testHookToken)
@@ -1119,7 +1139,7 @@ func TestNoBackgroundGoroutineInThisPackageIsWrittenBare(t *testing.T) {
 					return true
 				}
 				total++
-				if fn.Name.Name == "safeGo" || fn.Name.Name == "safeGoDone" {
+				if fn.Name.Name == "safeGo" || fn.Name.Name == "safeGoThen" {
 					return true // the recover machinery itself
 				}
 				if goStmtHasRecover(g) {

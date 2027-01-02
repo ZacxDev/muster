@@ -273,6 +273,9 @@ func shell(activeTab string, feat Features, extra g.Node, data ShellData) g.Node
 				Meta(Name("apple-mobile-web-app-title"), Content("muster")),
 				TitleEl(g.Text("muster")),
 				docHead(feat.Brand),
+				// The sidebar's in-place router (nav_inplace.go): in the head, so its
+				// popstate listener is bound before htmx's.
+				navInPlaceScript(),
 				Link(Rel("stylesheet"), Href(web.Asset("/static/app.css"))),
 				Script(Src(web.Asset("/static/vendor/htmx.min.js")), Defer()),
 				// idiomorph: morph-style swaps so live list updates patch the DOM
@@ -316,8 +319,10 @@ func shell(activeTab string, feat Features, extra g.Node, data ShellData) g.Node
 					Div(
 						// The global switcher bar's room (switcher_global.go).
 						roomed("lg:pl-72", feat),
-						header(feat.Push, feat.Brand),
+						header(feat.Push, feat.Brand, contentWidth()),
 						pushStatusMessage(),
+						// The skip link's target (skip_link.go).
+						mainTargetBefore(),
 						Main(
 							// Width comes from contentWidth() — the SAME helper the header
 							// row uses, so the brand and the content edges cannot drift
@@ -378,7 +383,7 @@ func shell(activeTab string, feat Features, extra g.Node, data ShellData) g.Node
 					// closed-and-reopened app is never stale.
 					resyncScript(),
 					// Sidebar open/close + SPA tab routing (pushState) + FAB toggle.
-					appScript(feat),
+					appScripts(feat),
 					// The mirrored views' snapshot store: it warms the windows the
 					// sidebar's rows link (mirror_snap.go).
 					SnapScript(feat),
@@ -423,7 +428,7 @@ func shell(activeTab string, feat Features, extra g.Node, data ShellData) g.Node
 				// anyone who reached the grid by clicking rather than by URL. Its body
 				// is lazy, so the cost of always rendering it is the shut aside and
 				// nothing else.
-				ChiefPanel(feat.FleetDigest, feat.FleetPropose),
+				ChiefPanel(feat.FleetDigest),
 				extra,
 			),
 		),
@@ -556,7 +561,7 @@ func notifFAB(lifted bool) g.Node {
 			ID("notif-panel"),
 			g.Attr("role", "dialog"),
 			g.Attr("aria-label", "Agent replies"),
-			Class("hidden fixed "+panel+" left-[calc(1.5rem+env(safe-area-inset-left))] z-30 w-[22rem] max-w-[calc(100vw-3rem)] origin-bottom-left translate-y-2 scale-95 opacity-0 overflow-hidden rounded-2xl border border-line bg-s1 shadow-2xl shadow-black/50 transition duration-200 ease-out"),
+			Class("hidden fixed "+panel+" left-[calc(1.5rem+env(safe-area-inset-left))] z-30 w-[22rem] max-w-[calc(100vw-3rem)] origin-bottom-left translate-y-2 scale-95 opacity-0 overflow-hidden rounded-2xl border border-line bg-s1 shadow-2xl shadow-black/50 transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none"),
 			Div(
 				Class("flex items-center gap-2 border-b border-line px-4 py-2.5"),
 				Span(Class("text-sm font-semibold text-fg"), g.Text("Agent replies")),
@@ -673,10 +678,36 @@ func contentWidth() string {
 }
 
 // contentMaxW is contentWidth's ladder without its gutter: the column's box,
-// for a box that pads itself (the retired Agents list's switcher dock was one;
-// contentWidth is its only caller now).
+// for a box that pads itself (the nav document column is one). It is
+// chatColumnMaxW's ladder plus the base step, max-w-xl, below lg.
 func contentMaxW() string {
-	return "mx-auto w-full max-w-xl lg:max-w-5xl xl:max-w-6xl 2xl:max-w-[110rem] min-[2560px]:max-w-[150rem]"
+	return chatColumnMaxW() + " max-w-xl"
+}
+
+// chatColumnWidth is the agent page's measure (a dispatched agent's and the
+// chief's: AgentDetailPage): its header row and its chat column, with the
+// shell's px-4 gutter. chatColumnMaxW is the same box for a row that pads
+// itself (the folded header, its search bar, the chief's strip).
+//
+// 🔴 IT IS contentWidth WITHOUT THE BASE STEP, max-w-xl, AND ONLY THAT. Below
+// lg there is no persistent sidebar, and a mirrored session's Rendered view
+// (MirrorViewPage) fills the window there; a chat capped at 576px did not.
+// Measured in a 749px window: the chief's chat log was 544px wide, a mirrored
+// session's about 725. From lg up the two ladders are the same steps, so the
+// sidebar and the wide-screen caps are unchanged.
+//
+// It is not contentWidth itself because that is shared beyond the chat: the
+// shell's tab column (Page), the task page (task_detail.go), the task-not-found
+// page and the nav documents (NavDocumentColumnClass) keep max-w-xl below lg.
+// e2e/tests/chief-chat-width.spec.ts measures the chat against a mirrored view.
+func chatColumnWidth() string {
+	return chatColumnMaxW() + " px-4"
+}
+
+// chatColumnMaxW is the width ladder from lg up, shared by contentMaxW (which
+// adds its base step) and the agent page's chat column (chatColumnWidth).
+func chatColumnMaxW() string {
+	return "mx-auto w-full lg:max-w-5xl xl:max-w-6xl 2xl:max-w-[110rem] min-[2560px]:max-w-[150rem]"
 }
 
 // proseWidth caps a block of SENTENCES at a readable measure, independently of
@@ -691,8 +722,17 @@ func contentMaxW() string {
 // Apply it to the ELEMENT holding the sentences, never to the column: a column
 // carrying it would re-cap the grids and tables this change exists to widen.
 func proseWidth() string {
-	return "max-w-[70ch]"
+	return ProseWidthClass
 }
+
+// ProseWidthClass is proseWidth for internal/api's pages: a paragraph, or a
+// one-column form or list, at a readable measure.
+const ProseWidthClass = "max-w-[70ch]"
+
+// PageDetailWidthClass caps the page screen (internal/api renderPageDetail):
+// one column of rows, wider than a paragraph (a row holds a sentence and its
+// buttons). Here, not in internal/api, because Tailwind scans this package.
+const PageDetailWidthClass = "max-w-4xl"
 
 // StickyHeaderClass is EVERY page's sticky top bar (the shell's header, an
 // agent's and a task's): one class, so the bars cannot drift apart again.
@@ -715,14 +755,17 @@ const StickyHeaderClass = "sticky top-0 z-20 border-b border-line bg-bg"
 // push affordances follow the same rule: with no VAPID keys (push false) the
 // Enable button is not drawn, because tapping it would ask for the OS
 // permission and then fail on a 503.
-func header(push bool, brand Brand) g.Node {
+//
+// width is the row's box: the class of the column under it, so their edges
+// line up (contentWidth, or on a full-width page navHeaderFullClass).
+func header(push bool, brand Brand, width string) g.Node {
 	return Header(
 		Class(StickyHeaderClass),
 		Div(
-			// Same contentWidth() as the tab content column below — see the helper.
-			// The two MUST move together: widening only the content leaves the brand
-			// and the content edges misaligned, which reads as a broken layout.
-			Class(contentWidth()+" flex items-center gap-3 py-3"),
+			// The same box as the content column below. The two MUST move together:
+			// widening only the content leaves the brand and the content edges
+			// misaligned, which reads as a broken layout.
+			Class(width+" flex items-center gap-3 py-3"),
 			// Hamburger: opens the slide-out sidebar (top-left). Hidden on desktop
 			// where the sidebar is always visible. Shared with agentDetailHeader so
 			// appScript's initPage binds the same #sidebar-open on every page.
@@ -765,6 +808,29 @@ func sidebarOpenButton() g.Node { return navOpenButton(false, nil, false) }
 // count; poll: nothing else on the page refreshes the badge (navWaitingSlot).
 func overlayOpenButton(s *Switcher, poll bool) g.Node { return navOpenButton(true, s, poll) }
 
+// navEarlyTapAttr marks a #sidebar-open tapped before appScript's initPage bound
+// it, which initPage then opens the sidebar for.
+//
+// 🔴 THE BUTTON IS ON SCREEN BEFORE ITS HANDLER EXISTS. It is in the header, so
+// it is drawn as soon as the parser reaches it, but initPage binds it only on
+// DOMContentLoaded: after the rest of a page that can run to hundreds of KB and
+// the body's synchronous scripts (app.js among them). A tap in between ran no
+// handler at all, and the menu stayed shut. That is a dead tap on a slow phone,
+// and it was the agent-sidebar spec's occasional failure: it taps the menu as
+// soon as the URL of the agent it opened has changed, and under load that is
+// before the new page's DOMContentLoaded.
+const navEarlyTapAttr = "data-nav-early-tap"
+
+// NavMenuHash, on any page with the sidebar, opens it on its Agents list: what
+// a link to "your agents" from outside a page names, since they have no page of
+// their own (GET /agents opens home).
+const NavMenuHash = "#menu"
+
+// navEarlyTapJS is #sidebar-open's inline handler, which runs from the moment
+// the button is parsed: before initPage has bound it (no data-cg-bound), it
+// records the tap; after, it does nothing and initPage's listener opens.
+const navEarlyTapJS = "this.hasAttribute('data-cg-bound')||this.setAttribute('" + navEarlyTapAttr + "','')"
+
 func navOpenButton(overlay bool, s *Switcher, poll bool) g.Node {
 	display := " lg:hidden"
 	if overlay {
@@ -778,6 +844,9 @@ func navOpenButton(overlay bool, s *Switcher, poll bool) g.Node {
 		g.Attr("aria-expanded", "false"),
 		// The waiting badge's words are the button's description (nav_agents.go).
 		g.Attr("aria-describedby", NavWaitingBadgeID),
+		// A tap before appScript's initPage has bound the button is kept, not
+		// dropped: see navEarlyTapAttr.
+		g.Attr("onclick", navEarlyTapJS),
 		// ≥44x44 tap target (measured at 36x36 by an automated accessibility
 		// audit). Only
 		// the hit area grows — the icon stays h-5 w-5 — so the compact top bar's
@@ -951,23 +1020,31 @@ func sidebar(activeTab, currentTab string, hasPanels bool, feat Features) g.Node
 // NavAccount, NavAdmin): the tab links then match nothing and that entry is
 // the one marked.
 func sidebarIn(activeTab, currentTab string, hasPanels bool, feat Features, overlay bool) g.Node {
+	return sidebarRoot(activeTab, currentTab, hasPanels, feat, overlay, skipLink())
+}
+
+// sidebarRoot is sidebarIn with what comes first in it: the document's skip
+// link, or nil in the one document with no content to skip to (nav_frame.go).
+func sidebarRoot(activeTab, currentTab string, hasPanels bool, feat Features, overlay bool, first g.Node) g.Node {
 	pages := navPages(feat)
 	return Div(
 		ID("sidebar-root"),
 		g.Attr("data-open", "false"),
 		g.If(overlay, g.Attr("data-overlay", "")),
+		// The document's first focusable thing (skip_link.go).
+		first,
 		// Backdrop: fades in when open, click closes.
 		Div(
 			ID("sidebar-backdrop"),
 			g.Attr("aria-hidden", "true"),
-			Class("sidebar-backdrop fixed inset-0 z-30 bg-black/60 opacity-0 transition-opacity duration-300"),
+			Class("sidebar-backdrop fixed inset-0 z-30 bg-black/60 opacity-0 transition-opacity duration-200"),
 		),
 		// Panel: slides in from the left.
 		Nav(
 			ID("sidebar"),
 			g.Attr("role", "navigation"),
 			g.Attr("aria-label", "Main menu"),
-			Class("sidebar-panel fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] -translate-x-full flex-col bg-s1 shadow-2xl shadow-black/50 ring-1 ring-line transition-transform duration-300 ease-out"),
+			Class("sidebar-panel fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] -translate-x-full flex-col bg-s1 shadow-2xl shadow-black/50 ring-1 ring-line transition-transform duration-200 ease-out"),
 			// Sidebar header: ONE row (server_switcher.go;
 			// docs/design/web-server-switcher.md) — the server in view's logo,
 			// which is the button that opens the list of the other muster
@@ -992,10 +1069,12 @@ func sidebarIn(activeTab, currentTab string, hasPanels bool, feat Features, over
 					g.Raw(`<svg class="h-5 w-5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg>`),
 				),
 			),
-			// The agents, like a chat app's channels (nav_agents.go): the chief,
-			// then whoever waits on the operator, then the rest by recency — a
-			// lazy partial in the panel's flex-1 middle.
-			navAgentsSlot(overlay, feat),
+			// The panel's flex-1 middle: the sidebar's lists under their tabs —
+			// Agents (the officers, then nav_agents.go's list: like a chat app's
+			// channels, the chief, then whoever waits on the operator, then the
+			// rest by recency), Asks and Pages — or Agents alone when it is the
+			// only one in use (nav_tabs.go).
+			navMiddle(overlay, feat, activeTab, currentTab),
 			// Section links (inside More, nav_agents.go's navMore): plain <a href>
 			// links, deliberately carrying NO ARIA role at all.
 			//
@@ -1039,13 +1118,14 @@ func sidebarIn(activeTab, currentTab string, hasPanels bool, feat Features, over
 			// the two unable to disagree.
 			//
 			// 🔴 THE PAGES ARE IN ONE COLLAPSED "More" AT THE BOTTOM (operator
-			// decision), the install button and the account links with them; the
-			// Asks count is on More's header, so it shows while More is shut.
+			// decision), the install button and the account links with them. The
+			// Asks and Pages pages left it for the tabs of their name
+			// (nav_tabs.go), the Asks count with them.
 			//
 			// 🔴 THE LINKS ARE THE NAV LIST'S (nav_pages.go), visibleTabs's tabs
 			// first: the palette searches the same list, so a page drawn here
 			// is found there, and one gated off here is found nowhere.
-			navMore(feat,
+			navMore(navMoreUpdateDot(feat),
 				navPageLinks(navPagesOf(pages, navTab), activeTab, currentTab, hasPanels),
 				// The Connectors tab, when its feature is off: not dropped
 				// silently, but a muted entry saying so, linking to its ⓘ sheet on
@@ -1054,8 +1134,9 @@ func sidebarIn(activeTab, currentTab string, hasPanels bool, feat Features, over
 				// rule: how-to-enable details are an admin's), so theirs is
 				// simply not drawn. A hint, not a page: not in the list.
 				g.If(!feat.Connectors && feat.Setup, featureOffNavLink("sidebar-connectors-off", features.Connectors, features.ConnectorsName, "🔌")),
-				// The standalone pages — Asks (attention.go), Pages
-				// (page_card.go), Officers (internal/api officers_pages.go) —
+				// The standalone pages — Officers (internal/api
+				// officers_pages.go), the Work report; Asks and Pages are their
+				// tabs' —
 				// then the app tabs (app_page.go): the owner's live app
 				// plugins, after every built-in section link, oldest first.
 				navPageLinks(navPagesOf(pages, navLink, navApp), activeTab, currentTab, hasPanels),
@@ -1069,12 +1150,15 @@ func sidebarIn(activeTab, currentTab string, hasPanels bool, feat Features, over
 					installButton(),
 					navPageLinks(navPagesOf(pages, navPref), activeTab, currentTab, hasPanels),
 				),
+				// The version, for everyone, and a newer release when one is
+				// out (nav_version.go): More's last block.
+				navVersionFoot(feat),
 			),
 		),
 		// The command palette (palette.go): one per document, in the root and
 		// not in the panel above, which a transform slides. It searches the
 		// same nav list.
-		paletteBox(pages),
+		paletteBox(pages, SettingsFor(feat)),
 		// The switcher dock (switcher_dock.go): one per document, beside the
 		// palette and for its reason; closed and empty where no bar opens it.
 		switcherDock(),
@@ -1269,6 +1353,20 @@ func appScript(feat Features) g.Node {
 		g.Attr(appNavAttr, navRegistryJS(feat)),
 		g.Attr(appBuildAttr, feat.SnapBuild),
 		g.Attr(LiveHeartbeatAttr, strconv.FormatInt(LiveHeartbeat().Milliseconds(), 10)))
+}
+
+// appScripts is what a shell document carries where appScript stood: the app
+// script and, after it, the image viewer (image_viewer.go) and its PDF pages
+// (pdf_viewer.go; pdf.js itself loads only when a PDF is shown), so every
+// document that draws a thumbnail has its viewer — and the answer gate
+// (AskSendGateJS), so every document that draws an ask's card gates its Answer
+// — and the quick-action fill (quickActionsScript), so every document that
+// draws QuickActions (an officer's starter prompts too) fills its box on a
+// tap. Separate tags, not one Group
+// inside appScript, so a test that reads appScript's code still reads one
+// script.
+func appScripts(feat Features) g.Node {
+	return g.Group([]g.Node{appScript(feat), imageViewerScript(), pdfViewerScript(), askSendGateScript(), askCardScript(), quickActionsScript()})
 }
 
 // appScriptSrc is the path appScript's code is served at, /static/js/app.js
@@ -1599,11 +1697,12 @@ var appScriptSrc = staticJS("app", `
   window.cgCopy = function (btn) {
     if (!btn) return;
     // A button's data-copy-text; an ⓘ sheet's Copy (data-info-copy) carries
-    // none and copies its sheet's <code> as it reads now.
+    // none and copies its sheet's <code> as it reads now; a place sheet's
+    // codename Copy (data-info-copy-codename) copies its codename.
     var text = btn.getAttribute('data-copy-text');
     if (text === null) {
       var sheet = btn.closest('[data-info-sheet]');
-      var code = sheet && sheet.querySelector('[data-info-code]');
+      var code = sheet && sheet.querySelector(btn.hasAttribute('data-info-copy-codename') ? '[data-info-codename]' : '[data-info-code]');
       text = code ? code.textContent : '';
     }
     window.cgCopyText(text).then(function () {
@@ -1612,7 +1711,7 @@ var appScriptSrc = staticJS("app", `
       setTimeout(function () { btn.textContent = prev; }, 1200);
     }, function () {});
   };
-`+pageShareJS+plainWhenJS+`
+`+pageShareJS+plainWhenJS+relativeWhenJS+`
 
   // setOpen looks elements up live (not via captured refs) so it stays correct
   // after an hx-boost body swap re-creates the shell.
@@ -1622,8 +1721,8 @@ var appScriptSrc = staticJS("app", `
     root.setAttribute('data-open', open ? 'true' : 'false');
     var openBtn = document.getElementById('sidebar-open');
     if (openBtn) openBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
-    // Only lock scroll for the mobile overlay (desktop sidebar is persistent).
-    document.body.style.overflow = (open && window.innerWidth < 1024) ? 'hidden' : '';
+    // Only lock scroll while it is a drawer (the desktop rail is persistent).
+    document.body.style.overflow = (open && window.musterNavDrawer()) ? 'hidden' : '';
     // An overlay page's agent list loads on this (nav_agents.go).
     if (open) document.dispatchEvent(new CustomEvent('`+NavOpenEvent+`'));
   }
@@ -1636,7 +1735,32 @@ var appScriptSrc = staticJS("app", `
     var root = document.getElementById('sidebar-root');
     if (!root) return false;
     if (root.getAttribute('data-open') === 'true') return true;
-    return !('overlay' in root.dataset) && window.innerWidth >= 1024;
+    return !window.musterNavDrawer();
+  };
+
+  // musterNavDrawer: is the sidebar a slide-out drawer right now, rather than
+  // the desktop rail? Below the lg breakpoint input.css uses, always; at any
+  // width on a page that keeps it an overlay (data-overlay: the mirrored
+  // views, the terminal, an app's page — sidebarIn). THE ONE ANSWER: the edge
+  // swipe, setOpen's scroll lock, musterNavShown and the Asks feed's
+  // overlayOpen all ask it, never the width alone — a width-only copy is how
+  // a tablet's edge swipe went dead inside a chat (TestSidebarDrawerOneAnswer).
+  window.musterNavDrawer = function () {
+    var root = document.getElementById('sidebar-root');
+    if (!root) return false;
+    return window.innerWidth < 1024 || 'overlay' in root.dataset;
+  };
+
+  // musterModalOpen: is something modal over the page — an open <dialog> (the
+  // image viewer, the switcher dock: showModal) or a shown aria-modal element
+  // (a task's sheet, the chat index)? THE ONE ANSWER: the edge swipe arms no
+  // open under one (the sidebar would slide out BEHIND it), and the Asks
+  // feed's overlayOpen stands its keys down under one.
+  window.musterModalOpen = function () {
+    if (document.querySelector('dialog[open]')) return true;
+    var m = document.querySelectorAll('[aria-modal="true"]');
+    for (var i = 0; i < m.length; i++) if (m[i].getClientRects().length > 0 && !m[i].closest('[hidden]')) return true;
+    return false;
   };
 
   // initPage (re)wires the per-page elements (sidebar buttons + tabs). It is
@@ -1646,7 +1770,18 @@ var appScriptSrc = staticJS("app", `
     var openBtn = document.getElementById('sidebar-open');
     var closeBtn = document.getElementById('sidebar-close');
     var backdrop = document.getElementById('sidebar-backdrop');
-    if (openBtn && !openBtn.hasAttribute('data-cg-bound')) { openBtn.setAttribute('data-cg-bound','1'); openBtn.addEventListener('click', function () { setOpen(true); }); }
+    if (openBtn && !openBtn.hasAttribute('data-cg-bound')) {
+      openBtn.setAttribute('data-cg-bound','1');
+      openBtn.addEventListener('click', function () { setOpen(true); });
+      // A tap made before this bind (navEarlyTapAttr) opens now. After a turn of
+      // the event loop, so every DOMContentLoaded listener (htmx's processing of
+      // the list's triggers among them) has run first: NavOpenEvent is heard,
+      // and an overlay page's list, which loads on nothing else, loads.
+      if (openBtn.hasAttribute('`+navEarlyTapAttr+`')) {
+        openBtn.removeAttribute('`+navEarlyTapAttr+`');
+        setTimeout(function () { setOpen(true); }, 0);
+      }
+    }
     if (closeBtn && !closeBtn.hasAttribute('data-cg-bound')) { closeBtn.setAttribute('data-cg-bound','1'); closeBtn.addEventListener('click', function () { setOpen(false); }); }
     if (backdrop && !backdrop.hasAttribute('data-cg-bound')) { backdrop.setAttribute('data-cg-bound','1'); backdrop.addEventListener('click', function () { setOpen(false); }); }
 
@@ -1680,7 +1815,21 @@ var appScriptSrc = staticJS("app", `
     });
     // Server set the initial active tab; reconcile JS state with the URL.
     showForPath();
+    // After the turn, as an early tap: the list's own triggers hear it.
+    if (location.hash === '`+NavMenuHash+`') setTimeout(openMenuFromHash, 0);
   }
+
+  // openMenuFromHash: a link that names the menu (NavMenuHash) opens it on its
+  // Agents list. The hash is dropped, so Back and a reload open the page alone.
+  function openMenuFromHash() {
+    if (location.hash !== '`+NavMenuHash+`') return;
+    history.replaceState(history.state, '', location.pathname + location.search);
+    var agents = document.getElementById('`+NavTabsID+`-tab-`+NavTabAgents+`');
+    if (agents) agents.click();
+    setOpen(true);
+  }
+  // The same link followed from the page it names loads nothing.
+  if (!window.__cgMenuHash) { window.__cgMenuHash = true; window.addEventListener('hashchange', openMenuFromHash); }
 
   // tabFromPath maps a pathname to its tab, or to '' when this document is NOT
   // one of the tab pages (/operator, or any future non-tab route). The empty
@@ -1707,7 +1856,7 @@ var appScriptSrc = staticJS("app", `
   // page nor the highlight.
   //
   // 🔴 A DOCUMENT WITH NO PANELS ON A PATH NO TAB NAMES IS LEFT AS THE SERVER
-  // PAINTED IT. /attention, /account, /plugins, the mirrored views: each marks
+  // PAINTED IT. /asks, /account, /plugins, the mirrored views: each marks
   // its own entry (or none) on first paint, and there is no panel here to
   // reconcile — so the DEFAULT_TAB fallback above would only move the accent
   // onto Tasks, beside the entry the page really belongs to.
@@ -2133,8 +2282,9 @@ var appScriptSrc = staticJS("app", `
     arr.unshift(val); arr = arr.slice(0, 8);
     try { localStorage.setItem(k, JSON.stringify(arr)); } catch (e) {}
   }
-  // cbArrange puts the list in order. With a query: by rank (musterRank), and
-  // within a rank recently-picked first, then the order the options arrived in
+  // cbArrange puts the list in order. With a query: by musterKey (the rank,
+  // then each typed word whole before not: "gpt 6 luna" puts gpt-6-luna before
+  // gpt-5.6-luna), and within one key recently-picked first, then the order the options arrived in
   // (seeds before a search's results). Without one: recently-picked first, then
   // arrival order — what the list showed before it was ranked. A remote
   // result the rule does not match at all (the other side matched it by its own
@@ -2150,8 +2300,8 @@ var appScriptSrc = staticJS("app", `
       if (!o.hasAttribute('data-cb-seq')) { box.__cbSeq = (box.__cbSeq || 0) + 1; o.setAttribute('data-cb-seq', String(box.__cbSeq)); }
     });
     function key(o) {
-      var t = q ? window.musterRank(o.getAttribute('data-label') || '', q) : 0;
-      if (t < 0) t = remote && !o.hasAttribute('data-combobox-seed') ? 4 : 5;
+      var t = q ? window.musterKey(o.getAttribute('data-label') || '', q) : 0;
+      if (t < 0) t = remote && !o.hasAttribute('data-combobox-seed') ? 8 : 9;
       var r = recents.indexOf(o.getAttribute('data-value') || '');
       return [t, r < 0 ? 1e6 : r, +o.getAttribute('data-cb-seq')];
     }
@@ -2273,32 +2423,53 @@ var appScriptSrc = staticJS("app", `
     }
   });
 
-  // --- Touch gesture: the mobile sidebar's edge-swipe ---
-  // Below lg the sidebar is a slide-out overlay: an edge-swipe from the left
+  // --- Touch gesture: the sidebar drawer's edge-swipe ---
+  // Below lg — and at every width on an overlay page (musterNavDrawer) — the
+  // sidebar is a slide-out drawer: an edge-swipe from the left
   // OPENS it; a left-swipe on the open sidebar CLOSES it. setOpen drives the
   // same data-open attribute the hamburger/backdrop use; prefers-reduced-motion
   // collapses the slide transition via CSS, so no JS motion branch is needed.
   // Mostly-vertical gestures are ignored so it never hijacks scrolling. Bound
   // once (initGlobal).
   //
-  // 🔴 THERE IS NO TAB-SWITCH SWIPE ANY MORE, AND THAT IS DELIBERATE. A
-  // horizontal swipe anywhere over a tabpanel used to walk the tab order. It was
-  // unused, and it fired on gestures meant for something else: swiping the
-  // recent-agents strip sideways switched the PARENT tab. Tabs change by a tap
-  // on the sidebar or a segment, and nothing else. TestNoTabSwitchSwipe pins
-  // its absence; recent-agents.spec.ts pins the strip.
+  // 🔴 THERE IS NO TAB-SWITCH SWIPE IN THIS SCRIPT, AND THAT IS DELIBERATE. A
+  // horizontal swipe anywhere over a tabpanel used to walk the page's tab
+  // order. It was unused, and it fired on gestures meant for something else:
+  // swiping the recent-agents strip sideways switched the PARENT tab.
+  // TestNoTabSwitchSwipe pins its absence; recent-agents.spec.ts pins the
+  // strip. The swipe that moves a tablist is tab_swipe.go's, bound only on an
+  // element marked as its swipe area.
+  //
+  // 🔴 THE SIDEBAR'S OWN TABS ARE SUCH AN AREA (nav_tabs.go), AND THE CLOSE
+  // SWIPE SHARES IT, SO THE PRECEDENCE IS STATED HERE, ONCE: a touch on the
+  // sidebar's tab panels (sbTabSwipe) is the TAB SWIPE's whenever it can move
+  // a tab, and arms no close. It cannot when the shown tab is the LAST one (a
+  // left swipe has no tab to go to), nor where the tab swipe itself stands
+  // down (the edge, selected text, a sideways scroller, data-own-swipe, a
+  // pinch zoom: its own answer, sbTabSwipe) — then the close arms as anywhere
+  // else. A
+  // touch anywhere else in the sidebar (its header, the tab bar, More) arms
+  // the close as it always did, and so does every touch on a sidebar drawn
+  // with one list and no tabs. Both read the tab at TOUCHSTART, so the tab
+  // swipe moving to the last tab never also closes the drawer
+  // (sidebar-tabs.spec.ts).
   var sbX = 0, sbY = 0, sbMode = null; // 'open' | 'close' | null for this gesture
   var SB_EDGE = 28;     // px from the left edge that begins an open-swipe
   var SB_MIN_X = 45;    // px of horizontal travel to open/close the sidebar
-  function sbMobile() { return window.innerWidth < 1024; }
-  // ownsSideways: the touch began on something that takes a sideways swipe for
-  // itself — an element marked [data-own-swipe] (the recent-agents strip, which
-  // starts 12px from the edge at a phone's width) or any ancestor that scrolls
-  // sideways — so a swipe there is that thing's, never the sidebar's.
+  // ownsSideways: the OPEN swipe's stand-down. The touch began on something
+  // that takes a sideways swipe for itself — an element marked
+  // [data-own-swipe] (the recent-agents strip, which starts 12px from the edge
+  // at a phone's width), always; or an ancestor that scrolls sideways AND can
+  // still scroll left — so a swipe there is that thing's, never the sidebar's.
+  // 🔴 A SCROLLER AT ITS START (scrollLeft <= 0) DOES NOT OWN IT: the open
+  // swipe moves the finger rightwards, which scrolls a scroller back towards
+  // its start, and one already there has nowhere to go. Without this a
+  // terminal wider than the page (#term-scroll) shut the edge swipe off at
+  // every width.
   function ownsSideways(t) {
     for (var el = t; el && el.nodeType === 1 && el !== document.body; el = el.parentElement) {
       if (el.hasAttribute('data-own-swipe')) return true;
-      if (el.scrollWidth > el.clientWidth + 1) {
+      if (el.scrollWidth > el.clientWidth + 1 && el.scrollLeft > 0) {
         var ox = getComputedStyle(el).overflowX;
         if (ox === 'auto' || ox === 'scroll') return true;
       }
@@ -2306,17 +2477,33 @@ var appScriptSrc = staticJS("app", `
     return false;
   }
   function sbIsOpen() { var r = document.getElementById('sidebar-root'); return !!(r && r.getAttribute('data-open') === 'true'); }
+  // sbTabSwipe: the touch began on the sidebar's tab panels at x, and the tab
+  // swipe takes it (see the precedence above). WHETHER IT TAKES IT IS THE TAB
+  // SWIPE'S OWN ANSWER (tab_swipe.go's TabSwipeTakesJS: the edge, a field,
+  // selected text, a sideways scroller, data-own-swipe, a pinch zoom), never a
+  // copy here: where it stands down the close swipe goes ahead as before. And
+  // its tablist's shown tab is not the last. No tab swipe loaded: none takes.
+  function sbTabSwipe(t, x) {
+    var takes = window.`+TabSwipeTakesJS+`;
+    var area = typeof takes === 'function' ? takes(t, x) : null;
+    if (!area || !area.closest('#sidebar')) return false;
+    var l = document.getElementById(area.getAttribute('`+TabSwipeAttr+`') || '');
+    var ts = l ? l.querySelectorAll('[role="tab"]') : [];
+    return ts.length > 1 && ts[ts.length - 1].getAttribute('aria-selected') !== 'true';
+  }
   document.addEventListener('touchstart', function (e) {
     sbMode = null;
     if (!e.touches || e.touches.length !== 1) return;
     var t = e.target;
     var x = e.touches[0].clientX, y = e.touches[0].clientY;
     // Close: the gesture starts inside the open sidebar panel. Open: it starts
-    // within SB_EDGE px of the left edge while the sidebar is closed.
-    if (sbMobile()) {
+    // within SB_EDGE px of the left edge while the sidebar is closed. Only
+    // while the sidebar is a drawer (musterNavDrawer): a phone, or any width
+    // on an overlay page — a tablet's chat and terminal included.
+    if (window.musterNavDrawer()) {
       if (sbIsOpen()) {
-        if (t && t.closest && t.closest('#sidebar')) sbMode = 'close';
-      } else if (x <= SB_EDGE && !ownsSideways(t)) {
+        if (t && t.closest && t.closest('#sidebar') && !sbTabSwipe(t, x)) sbMode = 'close';
+      } else if (x <= SB_EDGE && !window.musterModalOpen() && !ownsSideways(t)) {
         sbMode = 'open';
       }
     }
@@ -2499,7 +2686,7 @@ var resyncScriptSrc = staticJS("resync", `
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
-      try { src.removeEventListener('muster.hello', onHello); } catch (e2) {}
+      try { src.removeEventListener('` + StreamHelloEvent + `', onHello); } catch (e2) {}
       if (!fresh) resync();
     }
     function onHello(ev) {
@@ -2507,7 +2694,7 @@ var resyncScriptSrc = staticJS("resync", `
       try { m = JSON.parse(ev.data).mark || ''; } catch (e3) {}
       settle(m === mark);
     }
-    src.addEventListener('muster.hello', onHello);
+    src.addEventListener('` + StreamHelloEvent + `', onHello);
     timer = setTimeout(function () { settle(false); }, 3000);
   }
   if (!window.__musterSSEOpenBound) {
@@ -2662,9 +2849,8 @@ var relTimeScriptSrc = staticJS("rel-time", `
 //     instead of closing. It is DOM-only, never window.confirm(), which is
 //     suppressed in the installed standalone PWA.
 //  2. A successful save gave NO feedback at all — the modal just vanished.
-//     cgTaskModalSaved re-pulses the app's EXISTING .card-enter highlight (the
-//     accent ring already defined in web/css/input.css and already zeroed by the
-//     prefers-reduced-motion block) on the morphed card. No new CSS.
+//     cgTaskModalSaved marks the morphed card data-saved: an accent ring that
+//     fades in over 200ms and stays 1.6s (web/css/input.css, [data-saved]).
 //  3. Focus was dropped on the document body when the modal closed, so a keyboard
 //     user restarted their traversal from the top of the page. A MutationObserver
 //     on the modal's class attribute restores focus to the Edit button that
@@ -2825,14 +3011,16 @@ var taskModalScriptSrc = staticJS("task-modal", `
   window.cgTaskModalClose = function () { window.cgModalClose('task-modal'); };
   window.cgTaskModalDismiss = function () { window.cgModalDismiss('task-modal'); };
 
-  // Success feedback on the card the edit morphed.
+  // Success feedback on the card the edit morphed: data-saved draws an accent
+  // ring that fades in (200ms, opacity only) and stays 1.6s (web/css/input.css,
+  // [data-saved]; at once under prefers-reduced-motion).
   //
   // 🔴 It must paint AFTER the settle, not now: htmx:afterRequest can fire before
-  // idiomorph finishes, and the morph syncs the class attribute from the server's
-  // (highlight-free) card — so a class added here would be silently stripped.
+  // idiomorph finishes, and the morph syncs the attributes from the server's
+  // (unmarked) card — so a mark added here would be silently stripped.
   // Measured: painting inline left the card with no highlight at all. remove ->
-  // reflow -> add so a SECOND save restarts the animation (re-adding a class that
-  // is already present does not).
+  // reflow -> add so a SECOND save restarts the fade (re-adding an attribute
+  // that is already present does not).
   window.cgTaskModalSaved = function (cardId) {
     var done = false;
     function paint() {
@@ -2840,9 +3028,11 @@ var taskModalScriptSrc = staticJS("task-modal", `
       var c = document.getElementById(cardId);
       if (!c) return;
       done = true;
-      c.classList.remove('card-enter');
+      c.removeAttribute('data-saved');
       void c.offsetWidth;
-      c.classList.add('card-enter');
+      c.setAttribute('data-saved', '');
+      clearTimeout(c.__cgSavedT);
+      c.__cgSavedT = setTimeout(function () { c.removeAttribute('data-saved'); }, 1600);
     }
     document.body.addEventListener('htmx:afterSettle', function once() {
       document.body.removeEventListener('htmx:afterSettle', once);
@@ -2864,7 +3054,10 @@ var taskModalScriptSrc = staticJS("task-modal", `
       var t = e.target && e.target.closest && e.target.closest('[data-edit-trigger]');
       if (!t) return;
       var card = t.closest('[id^="task-"]');
-      window.__cgEditTriggerSel = card ? '#' + card.id + ' [data-edit-trigger]' : null;
+      // An Edit in a card's ⋯ menu (taskCardMenu) is in a closed popover by
+      // the time the modal closes, and cannot take focus: the ⋯ takes it.
+      var sel = t.closest('[popover]') ? '[data-task-menu-open]' : '[data-edit-trigger]';
+      window.__cgEditTriggerSel = card ? '#' + card.id + ' ' + sel : null;
     }, true);
   }
 

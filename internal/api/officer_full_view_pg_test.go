@@ -47,8 +47,9 @@ func (f *fakeCharterSum) CanSummarize(context.Context, int64) error {
 	return nil
 }
 
-// headOf is the page's head (through its Instructions block).
-func headOf(page string) string { return section(page, "officer-head", `id="officer-needs-you"`) }
+// headOf is the page's head (through its Instructions block): it ends where
+// the Budget card starts.
+func headOf(page string) string { return section(page, "officer-head", `id="officer-budget"`) }
 
 // TestTheHeadShowsItsTitleAndItsCharterSummary: before a pass the head says
 // the summary is being written; after one, it shows the model's summary of
@@ -108,13 +109,13 @@ func TestTheHeadShowsItsTitleAndItsCharterSummary(t *testing.T) {
 
 	// The charter block: collapsed, editable, and says who shares it.
 	sec := charterSection(t, get())
-	for _, want := range []string{`<details class="flex flex-col gap-3" data-charter-body>`, `data-charter-input>`, `data-charter-shared="2"`} {
+	for _, want := range []string{`<details class="group flex min-w-0 flex-col gap-3" data-charter-body>`, `data-charter-input>`, `data-charter-shared="2"`} {
 		if !strings.Contains(sec, want) {
 			t.Errorf("the Instructions block lacks %q", want)
 		}
 	}
-	if strings.Index(get(), `id="officer-charter"`) > strings.Index(get(), `id="officer-needs-you"`) {
-		t.Error("the Instructions block is not in the head, above Needs you")
+	if ins, budget := strings.Index(get(), `id="officer-charter"`), strings.Index(get(), `id="officer-budget"`); budget < 0 || ins > budget {
+		t.Error("the Instructions block is not in the head, above the Budget card")
 	}
 
 	// No key: nothing about a summary while one is due.
@@ -153,7 +154,7 @@ func TestHowItRunsSaysEachScheduleInWordsAndWhatElseWokeIt(t *testing.T) {
 	}
 	sec := section(r.page(t, 1, http.MethodGet, "/officers/"+rdA, nil).Body.String(), "officer-schedules", "</section>")
 	top := visibleText(sec)
-	for _, want := range []string{"How it runs", "Weekdays at 09:00 UTC", "Every 15 minutes", "has not run yet", "Only its schedules wake it: nothing else has in the last 30 days."} {
+	for _, want := range []string{"How it runs", "Weekdays at 09:00 UTC", "Every 15 minutes", "Has not run yet", "Only its schedules wake it: nothing else has in the last 30 days."} {
 		if !strings.Contains(top, want) {
 			t.Errorf("How it runs does not say %q:\n%s", want, top)
 		}
@@ -221,8 +222,8 @@ func moreHref(page string) string {
 // work (a schedule's item saying which schedule) and its instructions'
 // edits newest first; the first
 // page is 20 entries with Show more, whose page holds the rest with no
-// repeat and no Show more; the Schedule chip shows only a schedule's items, the
-// Instructions chip only edits; a Show more does not record a look.
+// repeat and no Show more; the old Schedule and Instructions chips' links open
+// All, Did something only the finished work; a Show more does not record a look.
 //
 // 🔴 RED at origin/main: no fires, no edits, no pages, no chips.
 func TestRecentActivityMergesItsSourcesAPageAtATime(t *testing.T) {
@@ -284,19 +285,31 @@ func TestRecentActivityMergesItsSourcesAPageAtATime(t *testing.T) {
 		t.Errorf("a Show more recorded a look: %v -> %v", seenBefore, after)
 	}
 
-	sched := r.page(t, 1, http.MethodGet, "/officers/"+rdA+"?activity_kind=schedule", nil).Body.String()
-	if got := feedEntries(sched); strings.Join(got, " ") != "item:"+strconv.FormatInt(fired, 10) || !strings.Contains(sched, `data-timeline-schedule="pass">From schedule pass</p>`) {
-		t.Fatalf("the Schedule chip: %v", got)
+	// The old Schedule and Instructions chips' links open All; the fire's
+	// entry still says which schedule queued it, and a look-alike does not.
+	for _, old := range []string{"schedule", "instructions"} {
+		pg := r.page(t, 1, http.MethodGet, "/officers/"+rdA+"?activity_kind="+old, nil).Body.String()
+		if got := feedEntries(pg); strings.Join(got, " ") != strings.Join(feedEntries(first), " ") {
+			t.Fatalf("?activity_kind=%s: %v; want All's first page", old, got)
+		}
+	}
+	if !strings.Contains(second, `data-timeline-schedule="pass">From schedule pass</p>`) {
+		t.Fatal("the schedule's item does not say From schedule pass")
 	}
 	if strings.Contains(second, "Its schedule woke it") || strings.Count(second, "data-timeline-schedule=") != 1 {
 		t.Error("a fire is drawn as an entry of its own, or a look-alike says it came from a schedule")
 	}
-	if !strings.Contains(sched, `aria-current="true" data-feed-chip="schedule"`) {
-		t.Error("the Schedule chip is not marked current")
+	// Did something: the finished work only, never its instructions' edits.
+	did := r.page(t, 1, http.MethodGet, "/officers/"+rdA+"?activity_kind=did", nil).Body.String()
+	want = nil
+	for i := 22; i >= 3; i-- {
+		want = append(want, item(i))
 	}
-	instr := r.page(t, 1, http.MethodGet, "/officers/"+rdA+"?activity_kind=instructions", nil).Body.String()
-	if got := feedEntries(instr); strings.Join(got, " ") != "instructions:2 instructions:1" {
-		t.Fatalf("the Instructions chip: %v", got)
+	if got := feedEntries(did); strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("the Did something chip:\n got %v\nwant %v", got, want)
+	}
+	if !strings.Contains(did, `aria-current="true" data-feed-chip="did"`) {
+		t.Error("the Did something chip is not marked current")
 	}
 	if top := visibleText(section(first, officerTimelineID, `id="officer-instances"`)); !strings.Contains(top, "Its instructions changed: now version 2") ||
 		!strings.Contains(top, "Recent activity") || strings.Contains(top, "plugin.note") {

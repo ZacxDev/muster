@@ -70,13 +70,14 @@ func exprText(fset *token.FileSet, src []byte, e ast.Expr) string {
 
 // TestTheClientMakesOnlyGETsExceptTheMintTheRepliesAndTheSend: the ONE place
 // a request is built is Client.request; every call of it names
-// http.MethodGet except exactly five: mint's POST to /api/pair, reply's POST
+// http.MethodGet except exactly six: mint's POST to /api/pair, reply's POST
 // (an answer to a permission request or a form), prompt's POST (the API send,
-// docs/design/opencode-first-class.md), createSession's POST to /api/session
+// docs/design/opencode-first-class.md), command's POST (a slash command the
+// person sent, commands.go), createSession's POST to /api/session
 // (the launcher's and the host spawn's) and removeSession's DELETE (the host
 // spawn's, of the session it created, docs/design/chief-dispatch.md 3.6); mint
 // is called only by Pair and Renew, reply only by ReplyPermission and
-// ReplyForm, prompt only by Prompt, createSession only by CreateSession and
+// ReplyForm, prompt only by Prompt, command only by RunCommand, createSession only by CreateSession and
 // removeSession only by RemoveSession; and no file spells another way to send
 // (http.Post, a Client.Post, a raw method string). So muster-mirror cannot
 // interrupt, run a shell, write a file or change anything else on the
@@ -84,7 +85,7 @@ func exprText(fset *token.FileSet, src []byte, e ast.Expr) string {
 // mutation-checked in the PRs that added reply and prompt.
 func TestTheClientMakesOnlyGETsExceptTheMintTheRepliesAndTheSend(t *testing.T) {
 	fset, files := sourceFiles(t)
-	var builders, requests, mints, replies, prompts, creates, removes []string
+	var builders, requests, mints, replies, prompts, commands, creates, removes []string
 	for name, f := range files {
 		src, err := os.ReadFile(name)
 		if err != nil {
@@ -121,6 +122,11 @@ func TestTheClientMakesOnlyGETsExceptTheMintTheRepliesAndTheSend(t *testing.T) {
 				prompts = append(prompts, fn)
 			}
 		}
+		for fn, calls := range callsIn(f, func(c *ast.CallExpr) bool { return selectorName(c.Fun) == "command" }) {
+			for range calls {
+				commands = append(commands, fn)
+			}
+		}
 		for fn, calls := range callsIn(f, func(c *ast.CallExpr) bool { return selectorName(c.Fun) == "createSession" }) {
 			for range calls {
 				creates = append(creates, fn)
@@ -147,6 +153,7 @@ func TestTheClientMakesOnlyGETsExceptTheMintTheRepliesAndTheSend(t *testing.T) {
 	}
 	want := []string{
 		"Events http.MethodGet \"/api/event\"",
+		"command http.MethodPost path",
 		"createSession http.MethodPost \"/api/session\"",
 		"get http.MethodGet path",
 		"mint http.MethodGet \"/auth/connect/\"+url.PathEscape(code.Code)",
@@ -166,6 +173,9 @@ func TestTheClientMakesOnlyGETsExceptTheMintTheRepliesAndTheSend(t *testing.T) {
 	}
 	if strings.Join(prompts, ",") != "Prompt" {
 		t.Errorf("prompt is called from %q, want Prompt only", prompts)
+	}
+	if strings.Join(commands, ",") != "RunCommand" {
+		t.Errorf("command is called from %q, want RunCommand only", commands)
 	}
 	if strings.Join(creates, ",") != "CreateSession" {
 		t.Errorf("createSession is called from %q, want CreateSession only", creates)

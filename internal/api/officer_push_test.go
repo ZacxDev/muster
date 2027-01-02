@@ -51,18 +51,6 @@ func (r *officerRig) sent(p *payloadPusher) []push.Payload {
 	return p.to(officerPushEP)
 }
 
-// officerPushControl is the positive control: officer offA's outreach batch
-// for day 2000-01-02 (a decision) IS observed on the device, at its card.
-func officerPushControl(t *testing.T, r *officerRig, p *payloadPusher) {
-	t.Helper()
-	before := len(r.sent(p))
-	r.s.notifyBatchAwaiting(1, officerBatchDraft(offA))
-	got := r.sent(p)
-	if len(got) != before+1 || got[len(got)-1].Data["url"] != "/attention?tab=drafts#outreach-1-release-alpha-web-2000-01-02" {
-		t.Fatalf("positive control: a decision push was not observed (%d → %+v): this test's zero would be vacuous", before, got)
-	}
-}
-
 func officerStr(s string) *string { return &s }
 
 // officerBatchDraft is a follow officer o filed on 2000-01-02.
@@ -81,7 +69,7 @@ func TestEveryOfficerPushIsClassified(t *testing.T) {
 		"ask": true, "escalation": true, "draft": true, "outreach_batch": true, "connector_request": true,
 		"budget": true, "cap_hold": true, "restart_held": true, "draft_retrying": true, "draft_retry_ended": true,
 		"draft_refused": false, "auto_restart": false, "budget_unreadable": false, "unclaimed": false, "page_published": false, "page_shared": false,
-		"page_updated": false, "notify_owner": false,
+		"page_updated": false, "notify_owner": false, "dispatch_card": true, "auto_start": false,
 	}
 	for k, d := range want {
 		if got, ok := officerPushes[k]; !ok || got != d {
@@ -102,10 +90,10 @@ func TestOfficerDecisionCardsAreTheirCards(t *testing.T) {
 		ref  officerCardRef
 		want string
 	}{
-		{officerPushAsk, officerCardRef{ID: "ask-4711"}, "/attention/open/ask-4711"},
-		{officerPushEscalation, officerCardRef{ID: "ask-4723"}, "/attention/open/ask-4723"},
-		{officerPushDraft, officerCardRef{ID: "5302"}, "/attention?tab=drafts#draft-5302"},
-		{officerPushOutreachBatch, officerCardRef{ID: "1:" + offB + "@2000-01-03"}, "/attention?tab=drafts#outreach-1-" + strings.ReplaceAll(offB, ":", "-") + "-2000-01-03"},
+		{officerPushAsk, officerCardRef{ID: "ask-4711"}, "/asks/open/ask-4711"},
+		{officerPushEscalation, officerCardRef{ID: "ask-4723"}, "/asks/open/ask-4723"},
+		{officerPushDraft, officerCardRef{ID: "5302"}, "/asks?tab=drafts#draft-5302"},
+		{officerPushOutreachBatch, officerCardRef{ID: "1:" + offB + "@2000-01-03"}, "/asks?tab=drafts#outreach-1-" + strings.ReplaceAll(offB, ":", "-") + "-2000-01-03"},
 		{officerPushConnectorRequest, officerCardRef{ID: "6421"}, "/connectors#connector-request-6421"},
 		{officerPushConnectorRequest, officerCardRef{ID: "6437", Team: 908}, "/teams/908/connectors#connector-request-6437"},
 		{officerPushBudget, officerCardRef{ID: "scout:docs", Owner: 1}, "/officers/scout:docs?owner=1"},
@@ -114,8 +102,10 @@ func TestOfficerDecisionCardsAreTheirCards(t *testing.T) {
 		{officerPushAutoRestart, officerCardRef{ID: "ops relay", Owner: 913}, ""},
 		{officerPushBudgetUnreadable, officerCardRef{ID: "scout:docs", Owner: 1}, ""},
 		{officerPushDraftRefused, officerCardRef{ID: "5317"}, ""},
-		{officerPushDraftRetrying, officerCardRef{ID: "5341"}, "/attention?tab=drafts#draft-5341"},
-		{officerPushDraftRetryEnded, officerCardRef{ID: "5343"}, "/attention?tab=drafts#draft-5343"},
+		{officerPushDraftRetrying, officerCardRef{ID: "5341"}, "/asks?tab=drafts#draft-5341"},
+		{officerPushDraftRetryEnded, officerCardRef{ID: "5343"}, "/asks?tab=drafts#draft-5343"},
+		{officerPushDispatchCard, officerCardRef{ID: "ask-4759"}, "/asks/open/ask-4759"},
+		{officerPushAutoStart, officerCardRef{ID: "47"}, ""},
 	} {
 		if got := officerDecisionCard(c.k, c.ref); got != c.want {
 			t.Errorf("officerDecisionCard(%s, %+v) = %q, want %q", c.k, c.ref, got, c.want)
@@ -144,7 +134,7 @@ func TestAnOfficersQuestionAndEscalationPushTheirAskCards(t *testing.T) {
 		urls = append(urls, pl.Data["url"])
 	}
 	slices.Sort(urls) // each push is on its own goroutine: arrival order is not theirs
-	if want := []string{"/attention/open/ask-4711", "/attention/open/ask-4723"}; !slices.Equal(urls, want) {
+	if want := []string{"/asks/open/ask-4711", "/asks/open/ask-4723"}; !slices.Equal(urls, want) {
 		t.Fatalf("an officer's question and escalation pushed to %v, want %v", urls, want)
 	}
 }
@@ -163,27 +153,27 @@ func TestAnOfficersDraftPushesItsCardAndNamesTheOfficer(t *testing.T) {
 		t.Fatalf("an officer's draft pushed %d notification(s), want 1: %+v", len(got), got)
 	}
 	n := got[0]
-	if n.Data["url"] != "/attention?tab=drafts#draft-5302" {
-		t.Errorf("an officer's draft opens %q, want its card /attention?tab=drafts#draft-5302", n.Data["url"])
+	if n.Data["url"] != "/asks?tab=drafts#draft-5302" {
+		t.Errorf("an officer's draft opens %q, want its card /asks?tab=drafts#draft-5302", n.Data["url"])
 	}
 	if n.Title != "A message awaits your approval" || !strings.Contains(n.Body, offB) || strings.Contains(strings.ToLower(n.Body), "chief") {
 		t.Errorf("an officer's draft reads %q / %q, want the message title and a body naming officer %s, not the chief", n.Title, n.Body, offB)
 	}
 	r.s.notifyDraftAwaitingNoting(context.Background(), 1, plugins.Draft{ID: 5329, OwnerID: 1, MessageID: 77}, plugins.Message{}, "")
-	if got := r.sent(p); len(got) != 2 || got[1].Title != DraftPushTitle || got[1].Data["url"] != "/attention?tab=drafts#draft-5329" {
+	if got := r.sent(p); len(got) != 2 || got[1].Title != DraftPushTitle || got[1].Data["url"] != "/asks?tab=drafts#draft-5329" {
 		t.Errorf("control: a chief's reply draft pushed %+v, want %q to its card", got[1:], DraftPushTitle)
 	}
 }
 
 // TestAnOfficersOutreachBatchPushesItsCard: the batch push opens the batch's
-// card (the control helper asserts it for offA; offB's day differs).
+// card, the officer's and the day's.
 func TestAnOfficersOutreachBatchPushesItsCard(t *testing.T) {
 	r, p := officerPushRig(t)
 	d := officerBatchDraft(offB)
 	d.CreatedAt = time.Date(2000, 1, 3, 9, 0, 0, 0, time.UTC)
 	r.s.notifyBatchAwaiting(1, d)
 	got := r.sent(p)
-	want := "/attention?tab=drafts#outreach-1-" + strings.ReplaceAll(offB, ":", "-") + "-2000-01-03"
+	want := "/asks?tab=drafts#outreach-1-" + strings.ReplaceAll(offB, ":", "-") + "-2000-01-03"
 	if len(got) != 1 || got[0].Title != OutreachBatchPushTitle || got[0].Data["url"] != want {
 		t.Fatalf("an officer's outreach batch pushed %+v, want one %q to %q", got, OutreachBatchPushTitle, want)
 	}

@@ -245,7 +245,7 @@ func TestRenderingListsPrefetchesAndTheTapAloneDoNotEndIt(t *testing.T) {
 		{ui.HomeFallbackPath, nil, 0},
 		{attentionPath, nil, http.StatusOK},
 		{attentionPath + "/items", nil, http.StatusOK},
-		{"/attention/open/episode-" + strconv.FormatInt(id, 10), nil, http.StatusSeeOther},
+		{"/asks/open/episode-" + strconv.FormatInt(id, 10), nil, http.StatusSeeOther},
 		{viewPath(), map[string]string{"Sec-Purpose": "prefetch"}, http.StatusOK},
 		{viewPath(), map[string]string{"Purpose": "prefetch"}, http.StatusOK},
 	} {

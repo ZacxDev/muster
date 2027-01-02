@@ -91,7 +91,6 @@ var apiLabelBuilders = map[string]bool{"pageSessionLink": true}
 var plainingHelpers = map[string]bool{
 	"mirrorEntryTitle":    true,
 	"mirrorDisplayName":   true,
-	"mirrorSessionTitle":  true,
 	"mirrorTerminalTitle": true,
 	// A session's name (session_name.go): its resolved name is already plain;
 	// the displayName it falls back to goes through plainOr.
@@ -105,6 +104,7 @@ var plainingHelpers = map[string]bool{
 	// The Pages screens' Share controls and ⋯ menus (page_card.go,
 	// page_rows.go): each plains its title argument through pageCardTitle.
 	"PageShareQuietButton": true,
+	"PageShareIconButton":  true,
 	"PageShareMenuItem":    true,
 	"PageLinkMenu":         true,
 }
@@ -115,7 +115,6 @@ var plainingHelpers = map[string]bool{
 var helperNameArgs = map[string][]int{
 	"mirrorEntryTitle":    {0, 1}, // label, title
 	"mirrorDisplayName":   {0, 1}, // label, title
-	"mirrorSessionTitle":  {0},    // label
 	"mirrorTerminalTitle": {0},    // title
 	"sessionTitle":        {1},    // displayName (the resolved name is plain already; name is the slug fallback)
 	"plainOr":             {0},    // s (the fallback is drawn as written)
@@ -124,6 +123,7 @@ var helperNameArgs = map[string][]int{
 	"PageShareMenu":       {1},    // title
 
 	"PageShareQuietButton": {1}, // title (id and the address are not names)
+	"PageShareIconButton":  {1}, // title
 	"PageShareMenuItem":    {1}, // title
 	"PageLinkMenu":         {1}, // title
 }
@@ -158,15 +158,29 @@ var uiExempt = map[string]exemption{
 	// label validated at mint, drawn by the sidebar and searched by the palette.
 	"nav_pages.go navPageLink p.Label":        {3, whyStatic + "; or " + whyAppLabel},
 	"palette.go palettePagesTemplate p.Label": {1, whyStatic + "; or " + whyAppLabel},
-	"mirror_ask.go askForm o.Description":     {2, whyOption},
+	// The settings registry (settings.go): every title and description is a
+	// fixed string in settingsRegistry, drawn by the tiles and searched by
+	// the palette — never author text.
+	"palette.go palettePagesTemplate p.Title":       {1, whyStatic},
+	"palette.go palettePagesTemplate p.Description": {1, whyStatic},
+	"settings.go SettingsTileNode t.Title":          {2, whyStatic},
+	"settings.go SettingsTileNode t.Description":    {2, whyStatic},
+	"settings.go tileOf p.Title":                    {1, whyStatic},
+	// Start agent's "Where it runs" options: muster's own words for a
+	// target (internal/api taskStartTargets), never author text.
+	"task_start_agent.go taskStartAgentBlock t.Label": {1, whyStatic},
+	"settings.go tileOf p.Description":                {1, whyStatic},
+	"mirror_ask.go askForm o.Description":             {2, whyOption},
 	// The chief's question card (owner_ask.go): an option is sent verbatim as the
 	// owner's answer, so it is shown verbatim; the decoder's reads only check it.
-	"owner_ask.go ownerAskForm o.Label":                  {4, whyOption},
-	"owner_ask.go ownerAskForm o.Description":            {4, whyOption},
-	"owner_ask.go ownerAskCardAs o.Label":                {2, whyOption},
-	"owner_ask.go ownerAskCardAs o.Description":          {2, whyOption},
-	"owner_ask.go DecodeOwnerAsk o.Label":                {6, "validating ask_owner's arguments (trim, length, uniqueness); never drawn here"},
-	"owner_ask.go DecodeOwnerAsk o.Description":          {2, "validating ask_owner's arguments (trim, length); never drawn here"},
+	"owner_ask.go ownerAskForm o.Label":         {4, whyOption},
+	"owner_ask.go ownerAskForm o.Description":   {4, whyOption},
+	"owner_ask.go ownerAskCardAs o.Label":       {2, whyOption},
+	"owner_ask.go ownerAskCardAs o.Description": {2, whyOption},
+	// decodeOwnerAsk is DecodeOwnerAsk's and ReadOwnerAskCall's one reading
+	// (the tool's arguments, and a stored call's): validation only.
+	"owner_ask.go decodeOwnerAsk o.Label":                {6, "validating ask_owner's arguments (trim, length, uniqueness); never drawn here"},
+	"owner_ask.go decodeOwnerAsk o.Description":          {2, "validating ask_owner's arguments (trim, length); never drawn here"},
 	"mirror_ask.go askReadOnly o.Description":            {2, whyOption},
 	"subagent_cards.go subagentCallOf in.Description":    {1, "a subagent call's input, copied into the view model; drawn by subagentSummary"},
 	"subagent_cards.go subagentSummary s.Description":    {2, "a subagent's tool-call description, shown as Claude Code wrote it, like the transcript row it summarises"},
@@ -175,9 +189,13 @@ var uiExempt = map[string]exemption{
 	"switcher.go mirrorCodeName m.Label":                 {2, "a presence/equality test (is there a codename that is not the session name?); the label the pill draws goes through plainOr"},
 	"agent_actions.go agentRenameFields a.DisplayName":   {1, whyForm},
 	"switcher_pin.go newSwitcherPin e.agent.DisplayName": {1, whyForm},
+	// The sessions dropdown's Rename box: the chief chat's title as stored, so
+	// an unchanged Save does not rewrite its markdown.
+	"chief_chats.go chiefRenameForm sess.Title": {1, whyForm},
 	// A progress bar's accessible name (aria-label): muster's own words
 	// ("Spent today", the officer page's spend bar), never a title.
 	"progress_bar.go ProgressBarHTML p.Label":           {1, whyStatic},
+	"fleet_report.go fleetReportPicker w.Label":         {1, whyStatic + " (the Work report's window choices, FleetReportWindows)"},
 	"agents.go comboOption o.Label":                     {2, whyStatic},
 	"agents.go seededComboOption o.Label":               {2, whyStatic},
 	"agents.go modelFieldForDisplay m.Label":            {1, whyStatic},
@@ -191,6 +209,7 @@ var uiExempt = map[string]exemption{
 	"switcher.go switcherLabel it.Label":                {1, "the pill's name line, split out of switcherEntry for \"Show tmux sessions\": SwitcherItem.Label, built through Title by switcherItems (sessionSwitcherLabels: switcherName's plainOr); plaining it again here would apply Title twice"},
 	"nav_agents.go navAgentRow it.Label":                {1, "SwitcherItem.Label, built through Title by switcherItems (the switcher's own labels); the row's name and title — plaining it again would apply Title twice"},
 	"nav_agents.go navAgentRow it.Title":                {2, "SwitcherItem.Title, built through Title by switcherItems; the command palette's data-switcher-title — plaining it again would apply Title twice"},
+	"fleet_report.go fleetReportCard s.Current.Title":   {1, "the Work report card skips the window title equal to the current focus title, comparing the two RAW as stored — a key, not a display; both are drawn through Title (fleetReportFocus, the earlier list)"},
 	"focus_history.go GroupFocusHistory out[n-1].Title": {1, "a group's Title is set from textplain.Title(e.Title) two lines up; this compares the next entry's plained title with it, a key, not a display"},
 	"focus_history.go focusHistoryRows gr.Title":        {1, "FocusHistoryGroup.Title is built through Title by GroupFocusHistory; plaining it again here would apply Title twice"},
 	"switcher.go switcherEntry it.Title":                {2, "SwitcherItem.Title is built through Title by switcherItems (plainOr of the display name, focusTitle's plainOr of the focus); it is the search's data-switcher-title, and plaining it again here would apply Title twice"},
@@ -200,7 +219,7 @@ var uiExempt = map[string]exemption{
 	"notes.go editTitleBodyFields n.Title":              {1, whyForm},
 	"notes.go statusFilterRow taskstatus.Label":         {1, whyStatic},
 	"notes.go TaskTitle n.Title":                        {1, whyAccessor},
-	"tabs.go TabsSelected t.Label":                      {1, whyStatic},
+	"tabs.go TabsChosen t.Label":                        {1, whyStatic},
 	// The index sheet's accessible name: chatIndexLabel or chiefIndexLabel,
 	// muster's own constants (chatIndexSheet, chiefIndexSheet), never a title.
 	"chat_index.go chatIndexSheetOf sp.Label":     {1, whyStatic},
@@ -213,10 +232,21 @@ var uiExempt = map[string]exemption{
 	"fleet_digest.go fleetGroupDetails gr.Label": {1, whyStatic},
 	"fleet_digest.go fleetSheet gr.Label":        {2, whyStatic},
 	"fleet_digest.go fleetDrill p.Label":         {1, "a pull request named \"<owner/repo>#<n>\", built by internal/api from session_prs' repo and number: no author text"},
+	// The context chip's popover (contextChipDetail): ContextView.Title is how
+	// the count is derived — one of muster's own constants (ChiefContextTitle,
+	// ClaudeContextTitle, AgentContextTitle), never a session's title.
+	"mirror_view.go contextChipDetail c.Title": {1, "ContextView.Title is muster's own sentence for how the context count is derived (ChiefContextTitle and the like), never author text"},
 }
 
 // apiExempt: the same, for api's hand-written HTML.
 var apiExempt = map[string]exemption{
+	// The Errors page (errors.go): an error group's source is one of
+	// errlog.Sources ("server", "mirror", "browser", "job"), muster's own
+	// enumeration, never a title or author text.
+	"errors.go Server.handleErrorsPage g.Source": {2, "an error group's source: one of errlog.Sources (server, mirror, browser, job), muster's own enumeration, never author text"},
+	// The error-report intake's page (error_reports.go): the same field,
+	// checked against errlog.Sources again when the report was taken.
+	"error_reports.go Server.handleErrorReportsPage g.Source": {1, "an error group's source: one of errlog.Sources, checked when the report was taken (errlog.prepareReported), muster's own enumeration, never author text"},
 	// Single sign-on's provider name (MUSTER_OIDC_LABEL, operator config):
 	// a product name on a button, never author markdown; HTML-escaped where drawn.
 	"oidc_signin.go Server.accountOIDCSection s.oidc.Label": {1, whyStatic},
@@ -246,6 +276,7 @@ var apiExempt = map[string]exemption{
 	"flows.go Server.writeFlowsSetup p.Label":              {2, whyStatic},
 	"officers_pages.go Server.renderOfficerForm c.Label":   {1, whyStatic},
 	"officers_pages.go Server.renderOfficerForm who.Label": {1, whyPerson},
+	"officer_progress.go progressHTML k.Metric.Label":      {1, "a metric registry label (internal/officers/metrics, a Go constant), never author text"},
 	// A team dispatch's push names the member whose say-so it was (team
 	// sharing 4.7): cut to one line and sanitised by teamDispatchPushBody.
 	"team_dispatch.go Server.personName u.DisplayName": {2, whyPerson},
@@ -266,7 +297,7 @@ var apiExempt = map[string]exemption{
 	"features.go featureSheet f.Description":                   {1, "a feature's fixed catalog description (internal/cmd/server features.go), never author text"},
 	"cc_usage.go Server.writeCCUsageSection a.Source":          {2, "a usage reading's source, one of two fixed words (ccusage.Source*, CHECKed by migration 0108), escaped; never author text"},
 	"team_connectors.go Server.renderTeamConnectors sg.Source": {1, "a standing grant's credential source, compared with connectors.SourceApp to pick the App's rows; never drawn"},
-	"officer_ask_context.go officerContextHTML c.Source":       {1, "an officer ask's source MESSAGE (attention.ItemContext.Source, a struct), not a title: its fields are sanitised by attention.Clean and escaped where drawn"},
+	"officer_ask_context.go officerContextBodyHTML c.Source":   {2, "an officer ask's source MESSAGE (attention.ItemContext.Source, a struct), not a title: its fields are sanitised by attention.Clean and escaped where drawn; read twice (is there one, then draw it)"},
 }
 
 // pushEmitters are the only functions that may hand a notification to a push
@@ -863,10 +894,12 @@ func helperProblems(fn *ast.FuncDecl, positions []int) []string {
 }
 
 // checkPushEmitters: the functions that call a push service or the router are
-// exactly pushEmitters, and goNotify applies Title.
+// exactly pushEmitters, goNotify calls pushTitleFor once, and pushTitleFor
+// applies Title to the title once (never to the body).
 func checkPushEmitters(t *testing.T) {
 	_, files := parseDir(t, "../api")
 	got := map[string]bool{}
+	foundTitleSink := false
 	for name, f := range files {
 		for _, d := range f.Decls {
 			fn, ok := d.(*ast.FuncDecl)
@@ -900,9 +933,27 @@ func checkPushEmitters(t *testing.T) {
 				return true
 			})
 			if funcName(fn) == "Server.goNotify" {
+				// goNotify plains the title through pushTitleFor (api
+				// ask_headline.go: the one title rule an ask's sender line
+				// shares), and calls it exactly once.
+				calls := 0
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					if c, ok := n.(*ast.CallExpr); ok {
+						if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "pushTitleFor" {
+							calls++
+						}
+					}
+					return true
+				})
+				if calls != 1 {
+					t.Errorf("goNotify calls pushTitleFor %d time(s), want 1: it is where a push's title is plained", calls)
+				}
+			}
+			if funcName(fn) == "pushTitleFor" {
 				// The title is plained here; the body is NOT (it is plained
 				// upstream where it is a title-like line, and verbatim where it
 				// is not) — applying the rule to it again is a double.
+				foundTitleSink = true
 				fields := map[string]int{}
 				ast.Inspect(fn.Body, func(n ast.Node) bool {
 					// len(c.Args) >= 1: TitleKeeping's second argument is the
@@ -922,6 +973,9 @@ func checkPushEmitters(t *testing.T) {
 				}
 			}
 		}
+	}
+	if !foundTitleSink {
+		t.Fatal("positive control FAILED: no pushTitleFor in package api — the push title is plained nowhere this check can see")
 	}
 	if len(got) == 0 {
 		t.Fatal("positive control FAILED: no push emitter found at all — the walk is matching nothing")

@@ -21,6 +21,7 @@ import (
 //   - a dispatched agent's chat, and the chief panel that draws the same pane
 //     (#chat-input): AgentChatDraftKey(user, agent, chat session)
 //   - a dispatched agent's Terminal view (#mv-input): AgentTerminalDraftKey(user, agent)
+//   - an officer's chat, on its page (#mv-input): OfficerChatDraftKey(user, owner, officer)
 //
 // 🔴 THE KEY IS THE ADDRESS THE BOX SENDS TO, EVERY PART OF IT, AND IT IS MADE
 // HERE, ONCE. A draft is restored only into a box whose key is the same string,
@@ -84,6 +85,13 @@ func MirrorDraftKey(user int64, view, host, session, window string) string {
 // chat session id.
 func AgentChatDraftKey(user int64, agent string, session int64) string {
 	return draftKey(user, "agent", agent, strconv.FormatInt(session, 10))
+}
+
+// OfficerChatDraftKey is the draft key of user's chat box with officer id of
+// owner (the person, or the team whose officer it is): the officer's page's
+// Chat tab (OfficerChatComposer).
+func OfficerChatDraftKey(user, owner int64, officer string) string {
+	return draftKey(user, "officer-chat", strconv.FormatInt(owner, 10), officer)
 }
 
 // AgentTerminalDraftKey is the draft key of a dispatched agent's Terminal view

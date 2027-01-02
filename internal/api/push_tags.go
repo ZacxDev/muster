@@ -35,13 +35,13 @@ type pushTagFamily struct {
 var pushTagFamilies = map[string]pushTagFamily{
 	// --- withdrawn when their thing stops waiting -------------------------------
 	"attention-*":            {Cleared: "an Attention item (an ask, a waiting session) leaving the queue: attentionClear, from askSettled and the session-state pass"},
+	"droppedPushTag":         {Cleared: "the last of the dropped messages it was about answered, dismissed or dealt with: clearDroppedPush, from askSettled"},
 	"plugin-draft-*":         {Cleared: "a reply draft decided or expired: clearDraftNote, and the draft decision's own withdrawal"},
 	"plugin-outreach-*":      {Cleared: "an outreach batch decided: outreach_batch.go's withdrawal"},
 	"task-*-done":            {Cleared: "a task leaving review: push_task.go's resolved push"},
 	"app-*-*":                {Cleared: "an app's knock withdrawn by the app, or its app uninstalled (plugin_notify.go, plugin_server.go)"},
 	"officer-cap-hold-*-*":   {Cleared: "an officer's cap hold ending (officerCapHoldNotice)"},
 	"officer-restart-held-*": {Cleared: "an officer instance leaving its held error (officerAutoRestartNotice)"},
-	fleetPushTag:             {Cleared: "no fleet proposal waiting any more — expired, moved on, approved, rejected, suppressed or fleet proposals turned off: fleetPushSync / fleetPushHide (ordered, re-checked); a proposal leaving while others wait replaces it quietly instead"},
 	"connector-*":            {Cleared: "a connector request decided, approved by a shared approval or by a standing grant on a re-ask, revoked, or gone with its connector or its agent: connectorRequestsWithdraw (ordered, re-checked: push_order.go)"},
 	"pair-*":                 {Cleared: "a plugin pairing request decided, or expired (withdrawExpiredPairs, from the Attention sweep): pairSettled (ordered, re-checked: push_order.go)"},
 	// team_withdraw.go re-sends the withdrawal of OTHER families' open items to
@@ -52,6 +52,7 @@ var pushTagFamilies = map[string]pushTagFamily{
 	"agent-*-outcome":               {Informational: "an agent the owner started finished, failed or went quiet"},
 	"chief-reply-*":                 {Informational: "the chief finished a reply to its owner, who was away from that chat; a newer reply in the chat replaces it"},
 	"dispatch-approved-*":           {Informational: "a dispatch the owner asked for was approved"},
+	"dispatch-approved-host-*":      {Informational: "a mirrored start the owner's session asked for was approved"},
 	"host-dispatch-*-outcome":       {Informational: "a host dispatch's outcome"},
 	"morning.PushTag":               {Informational: "the morning report: counts, once a day"},
 	"muster-security":               {Informational: "a security notice about the owner's account"},
@@ -64,7 +65,6 @@ var pushTagFamilies = map[string]pushTagFamily{
 	"page-*-shared":                 {Informational: "an agent made one of the owner's pages public"},
 	"page-*-updated":                {Informational: "an agent published a new version of a page"},
 	"proposalEventID()":             {Informational: "a new session started in place of one that ended (succession)"},
-	"route-*":                       {Informational: "the chief routed a message or a task to a session"},
 	"task-*-comment":                {Informational: "a machine commented on a task"},
 	"tasks-comments":                {Informational: "several machine comments, coalesced"},
 	"tasks-new":                     {Informational: "a machine created tasks"},

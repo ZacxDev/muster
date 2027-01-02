@@ -257,8 +257,10 @@ var thePluginOwnerReadSites = []string{
 	"internal/plugins Deliverer.Deliver#2",        // the same message, its owner re-checked
 	"internal/plugins PGStore.SetDeliverTo#1",     // refused for a server app
 	"internal/plugins PGStore.CreateContentSet#1", // refused for a server app (a content set is a personal plugin's)
+	"internal/plugins PGStore.PutContentPolicy#1", // refused for a server app (a content policy is a personal plugin's)
 	"internal/plugins PGStore.routeEngagement#1",  // messages-only: refused
 	"internal/plugins PGStore.routeToOfficer#1",   // messages-only: refused
+	"internal/plugins PGStore.AnswerReadback#1",   // the route is not served to a server app; no owner reads as not found
 	"internal/plugins Plugin.PersonalOwner#1",     // the accessor itself
 	"internal/plugins personallyOwnedBy#1",        // never true for a server app
 	// messagesOwner calls, ONE ENTRY PER CALL: the messages, drafts,
@@ -268,6 +270,7 @@ var thePluginOwnerReadSites = []string{
 	"internal/api Server.draftRetryScheduled#1",
 	"internal/api Server.draftRetryScheduled#2",
 	"internal/api Server.draftRetryScheduled#3",
+	"internal/api Server.draftRetryScheduled#4",
 	"internal/api Server.handlePluginDraftCheck#1",
 	"internal/api Server.handlePluginDraftCheck#2",
 	"internal/api Server.handlePluginDraftCheck#3",
@@ -279,17 +282,15 @@ var thePluginOwnerReadSites = []string{
 	"internal/api Server.handlePluginDraftResult#2",
 	"internal/api Server.handlePluginDraftResult#3",
 	"internal/api Server.handlePluginDraftResult#4",
+	"internal/api Server.handlePluginDraftResult#5",
 	"internal/api Server.handlePluginTaskWriteResult#1",
 	"internal/api Server.handlePluginTaskWritesClaim#1",
 	"internal/api Server.notifyDraftRefused#1",
 	"internal/api Server.notifyDraftRefused#2",
 	"internal/api Server.notifyDraftRefused#3",
+	// One read, handed to retryQueuedForOwner (which a server app's owner 0
+	// returns at once from, as before; PR 5b's host chief calls it too).
 	"internal/api Server.retryQueuedPluginMessages#1",
-	"internal/api Server.retryQueuedPluginMessages#2",
-	"internal/api Server.retryQueuedPluginMessages#3",
-	"internal/api Server.retryQueuedPluginMessages#4",
-	"internal/api Server.retryQueuedPluginMessages#5",
-	"internal/api Server.retryQueuedPluginMessages#6",
 	"internal/api Server.runMailResume#1",
 	"internal/api Server.startMailResume#1",
 	// authz.ViaPlugin: the personal (and team) plugin door.
@@ -417,8 +418,10 @@ func TestAServerAppReachesNoAutostart(t *testing.T) {
 			}
 		}
 	})
-	if got := setOf(callers); strings.Join(got, ",") != "internal/api Server.handlePluginTask" {
-		t.Errorf("callers of autostartPluginTask: %v; want handlePluginTask alone", got)
+	if got := setOf(callers); strings.Join(got, ",") != "internal/api Server.handlePluginTask,internal/api Server.retryAutostart" {
+		// retryAutostart makes again a start handlePluginTask made and that
+		// waited for a slot: only autostartPluginTask itself queues one.
+		t.Errorf("callers of autostartPluginTask: %v; want handlePluginTask, and the retry of a start it queued", got)
 	}
 	if serverReturn == token.NoPos || autostart == token.NoPos || serverReturn > autostart {
 		t.Errorf("handlePluginTask: the server-app branch (%v) must come before the auto-start call (%v)", serverReturn, autostart)

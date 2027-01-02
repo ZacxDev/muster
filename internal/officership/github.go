@@ -89,6 +89,8 @@ type File struct {
 	// read whatever Changes says (the draft gate's ForbiddenFiles).
 	Patch   string
 	Changes int
+	// SHA is the file's blob after the change (before it, for a removed one).
+	SHA string
 }
 
 // Branch is one branch: its name (without refs/heads/) and head commit.
@@ -109,6 +111,9 @@ type CheckRun struct {
 // Comment is any human-or-bot text on a pull request: a conversation comment,
 // a review body or a review comment.
 type Comment struct {
+	// Key names the comment among all of a repository's: GitHub numbers
+	// conversation comments, reviews and review comments apart.
+	Key        string
 	Author     string
 	AuthorType string // User | Bot | Organization
 	Body       string
@@ -193,11 +198,14 @@ type GitHub interface {
 	PRsForBranch(ctx context.Context, branch, state string) ([]PR, error)
 	// OfficerPRs is every pull request login opened in this repository
 	// (GitHub's pulls list, every page, newest created first, kept when its
-	// author is login), in state "open", "closed" or "all", with its Body and
-	// head. For the App's own login the read stops at the App's creation;
-	// otherwise the list is read whole. More than maxPages pages read is an
-	// error, never a truncated answer.
-	OfficerPRs(ctx context.Context, login, state string) ([]PR, error)
+	// author is login) created at or after since, in state "open", "closed"
+	// or "all", with its Body and head. since is the caller's word that it
+	// needs nothing older (zero: no such bound); for the App's own login the
+	// read also stops at the App's creation, whichever of the two is later.
+	// With neither, the list is read whole. Pull requests older than the
+	// bound may be in the answer too (the last page read reaches past it).
+	// More than maxPages pages read is an error, never a truncated answer.
+	OfficerPRs(ctx context.Context, login, state string, since time.Time) ([]PR, error)
 	// DeleteBranch deletes refs/heads/<branch> (the draft gate, after it
 	// closed a pull request whose branch holds a refused change).
 	DeleteBranch(ctx context.Context, branch string) error
@@ -243,13 +251,30 @@ type REST struct {
 	// reads the whole list.
 	Created func(ctx context.Context) (time.Time, error)
 	HTTP    *http.Client
+	// Thrift remembers answers and counts what GitHub still allows (nil: every
+	// question is asked anew).
+	Thrift *Thrift
+	// Owners are the accounts whose deleted comments CommentTrail and Looks
+	// tell of (nil: the repository's own).
+	Owners []string
 }
 
 // maxGitHubBody bounds one response read.
 const maxGitHubBody = 8 << 20
 
+// ErrTooLong is an answer longer than is read.
+var ErrTooLong = errors.New("GitHub's answer is longer than muster reads")
+
+// maxPatches bounds the diffs PRFiles keeps of one pull request.
+const maxPatches = 4 << 20
+
 // maxPages bounds every paginated read (100 per page).
 const maxPages = 30
+
+// ErrTooManyPRs is OfficerPRs' error for a pulls list with more than
+// maxPages pages within its bound: too many to vouch for, never a truncated
+// answer.
+var ErrTooManyPRs = errors.New("too many to vouch for")
 
 type httpError struct {
 	status int
@@ -287,6 +312,16 @@ func (g *REST) do(ctx context.Context, method, path string, accept string, in, o
 
 // doURL is do on a full URL (the GraphQL endpoint is not under Base).
 func (g *REST) doURL(ctx context.Context, method, u string, accept string, in, out any, op string) error {
+	key, etag := "", ""
+	if g.Thrift != nil {
+		if method == http.MethodGet {
+			key = accept + " " + u
+		}
+		var err error
+		if etag, err = g.Thrift.before(key); err != nil {
+			return fmt.Errorf("%s: %w", op, err)
+		}
+	}
 	tok, err := g.Token(ctx)
 	if err != nil {
 		return fmt.Errorf("no GitHub token while %s: %w", op, err)
@@ -312,6 +347,9 @@ func (g *REST) doURL(ctx context.Context, method, u string, accept string, in, o
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
+	}
 	hc := g.HTTP
 	if hc == nil {
 		hc = &http.Client{Timeout: 30 * time.Second}
@@ -322,7 +360,13 @@ func (g *REST) doURL(ctx context.Context, method, u string, accept string, in, o
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxGitHubBody))
-	if resp.StatusCode/100 != 2 {
+	if len(raw) == maxGitHubBody {
+		return fmt.Errorf("%s: %w", op, ErrTooLong)
+	}
+	if g.Thrift != nil {
+		raw = g.Thrift.after(key, resp, raw)
+	}
+	if resp.StatusCode/100 != 2 && (etag == "" || resp.StatusCode != http.StatusNotModified) {
 		return &httpError{status: resp.StatusCode, body: string(raw), op: op}
 	}
 	if out == nil {
@@ -409,6 +453,7 @@ type restFile struct {
 	Filename         string `json:"filename"`
 	PreviousFilename string `json:"previous_filename"`
 	Status           string `json:"status"`
+	SHA              string `json:"sha"`
 	Patch            string `json:"patch"`
 	Changes          int    `json:"changes"`
 }
@@ -416,6 +461,7 @@ type restFile struct {
 // PRFiles implements GitHub.
 func (g *REST) PRFiles(ctx context.Context, n int) ([]File, error) {
 	var out []File
+	size := 0
 	for page := 1; page <= maxPages; page++ {
 		var batch []restFile
 		if err := g.do(ctx, http.MethodGet, fmt.Sprintf("%s/pulls/%d/files?per_page=100&page=%d", g.repoPath(), n, page), "", nil,
@@ -423,7 +469,11 @@ func (g *REST) PRFiles(ctx context.Context, n int) ([]File, error) {
 			return nil, err
 		}
 		for _, f := range batch {
-			out = append(out, File{Path: f.Filename, Previous: f.PreviousFilename, Status: f.Status})
+			size += len(f.Patch)
+			out = append(out, File{Path: f.Filename, Previous: f.PreviousFilename, Status: f.Status, Patch: f.Patch, Changes: f.Changes, SHA: f.SHA})
+		}
+		if size > maxPatches {
+			return nil, fmt.Errorf("listing the files of pull request #%d: %w", n, ErrTooLong)
 		}
 		if len(batch) < 100 {
 			return out, nil
@@ -464,7 +514,7 @@ func (g *REST) Compare(ctx context.Context, base, head string) (Compare, error) 
 	}
 	c := Compare{Status: r.Status, AheadBy: r.AheadBy, BehindBy: r.BehindBy, MergeBase: r.MergeBase.SHA}
 	for _, f := range r.Files {
-		c.Files = append(c.Files, File{Path: f.Filename, Previous: f.PreviousFilename, Status: f.Status, Patch: f.Patch, Changes: f.Changes})
+		c.Files = append(c.Files, File{Path: f.Filename, Previous: f.PreviousFilename, Status: f.Status, Patch: f.Patch, Changes: f.Changes, SHA: f.SHA})
 	}
 	for _, x := range r.Commits {
 		c.Commits = append(c.Commits, x.SHA)
@@ -545,6 +595,7 @@ func (g *REST) PRComments(ctx context.Context, n int) ([]Comment, error) {
 				return nil, fmt.Errorf("pull request #%d has more comments than muster reads (%s)", n, src)
 			}
 			var batch []struct {
+				ID   int64  `json:"id"`
 				Body string `json:"body"`
 				User *struct {
 					Login string `json:"login"`
@@ -556,7 +607,7 @@ func (g *REST) PRComments(ctx context.Context, n int) ([]Comment, error) {
 				return nil, err
 			}
 			for _, c := range batch {
-				cm := Comment{Body: c.Body}
+				cm := Comment{Key: src + "/" + strconv.FormatInt(c.ID, 10), Body: c.Body}
 				if c.User != nil {
 					cm.Author, cm.AuthorType = c.User.Login, c.User.Type
 				}
@@ -1016,26 +1067,30 @@ func (g *REST) PRsForBranch(ctx context.Context, branch, state string) ([]PR, er
 // has no author filter, so it is read newest created first and only login's
 // pull requests are kept, compared case-insensitively.
 //
-// 🔴 When login is this App's own bot (Slug) and Created is set, the read
-// stops after the first page that reaches back past the App's creation: the
-// App's bot cannot have opened a pull request before the App existed, so
-// every one of its pull requests is on that page or an earlier one. The cost
-// is then the repository's pull requests since the App was created, not its
-// whole history. Any other login reads the whole list. A list that is not
-// newest-created first is an error (the stop would be a guess), and so is an
-// unreadable slug or creation time, or (when stopping) a listed pull request
-// without a created_at. A pull request created at exactly the App's creation
-// time does not stop the read; the next page is read too.
-func (g *REST) OfficerPRs(ctx context.Context, login, state string) ([]PR, error) {
-	var since time.Time
+// 🔴 The read stops after the first page that reaches back past its bound:
+// since (the caller's: e.g. today's UTC midnight for a daily count), or, when
+// login is this App's own bot (Slug) and Created is set, the App's creation
+// if that is later — the App's bot cannot have opened a pull request before
+// the App existed. Every pull request at or after the bound is on that page
+// or an earlier one. The cost is then the repository's pull requests since
+// the bound, not its whole history. With no bound the whole list is read. A
+// list that is not newest-created first is an error (the stop would be a
+// guess), and so is an unreadable slug or creation time, or (when stopping)
+// a listed pull request without a created_at. A pull request created at
+// exactly the bound does not stop the read; the next page is read too.
+func (g *REST) OfficerPRs(ctx context.Context, login, state string, since time.Time) ([]PR, error) {
 	if g.Created != nil && g.Slug != nil {
 		slug, err := g.Slug(ctx)
 		if err != nil {
 			return nil, err
 		}
 		if strings.EqualFold(login, BotLogin(slug)) {
-			if since, err = g.Created(ctx); err != nil {
+			created, err := g.Created(ctx)
+			if err != nil {
 				return nil, err
+			}
+			if created.After(since) {
+				since = created
 			}
 		}
 	}
@@ -1068,7 +1123,7 @@ func (g *REST) OfficerPRs(ctx context.Context, login, state string) ([]PR, error
 			return out, nil
 		}
 	}
-	return nil, fmt.Errorf("more than %d pull requests in %s (anyone's) to find %s's among: too many to vouch for", maxPages*100, g.Repo, login)
+	return nil, fmt.Errorf("more than %d pull requests in %s (anyone's) to find %s's among: %w", maxPages*100, g.Repo, login, ErrTooManyPRs)
 }
 
 // DeleteBranch implements GitHub.

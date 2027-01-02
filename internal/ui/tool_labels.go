@@ -39,11 +39,14 @@ var musterToolLabels = map[string]string{
 	"tasks_list":               "Looked at your tasks",
 	"task_get":                 "Read a task",
 	"task_comment":             "Commented on a task",
+	"task_attach":              "Added a file to its task",
 	"task_set_status":          "Updated a task",
 	"task_create_gated":        "Filed a task for you to approve",
 	"task_forward":             "Passed a task update on",
 	"task_route_attention":     "Put a task in front of you",
 	"track_task":               "Noted which task it's on",
+	"land_request":             "Asked for its change to be landed",
+	"land_status":              "Checked how its change is doing",
 
 	// Questions for you.
 	"ask_owner":               "Asked you a question",
@@ -57,60 +60,67 @@ var musterToolLabels = map[string]string{
 	"notify_owner":            "Sent you a notification",
 
 	// Pages.
-	"page_create":        "Made a page",
-	"page_update":        "Updated a page",
-	"page_get":           "Read a page",
-	"page_list":          "Looked at its pages",
-	"page_responses":     "Read a page's responses",
-	"page_share_request": "Asked to share a page",
-	"page_link_revoke":   "Turned off a page link",
-	"page_asset_upload":  "Added an image or video to a page",
-	"page_asset_delete":  "Removed an image or video from a page",
+	"page_create":               "Made a page",
+	"page_update":               "Updated a page",
+	"page_get":                  "Read a page",
+	"page_list":                 "Looked at its pages",
+	"page_responses":            "Read a page's responses",
+	"page_share_request":        "Asked to share a page",
+	"page_link_revoke":          "Turned off a page link",
+	"page_capabilities_request": "Asked to let a page do more",
+	"page_data_put":             "Updated a page's live data",
+	"page_asset_upload":         "Added an image or video to a page",
+	"page_asset_delete":         "Removed an image or video from a page",
 
 	// Sessions and agents.
-	"fleet_list":   "Looked over your sessions",
-	"fleet_report": "Reported on your sessions",
-	// Fleet proposals (internal/api fleet_actions.go): each only files a
-	// card; nothing is sent until the owner taps it.
-	"session_instruct":    "Proposed a message to a session",
-	"session_wrap":        "Proposed wrapping up a session",
-	"session_answer":      "Proposed an answer to a session",
-	"work_reassign":       "Proposed moving a task",
-	"fleet_actions_list":  "Looked over its proposals",
-	"focus_search":        "Looked up what sessions are working on",
-	"sessions_overview":   "Checked what your sessions are doing",
-	"session_context":     "Looked at a session",
-	"user_messages":       "Checked what you sent your sessions",
-	"agents_list":         "Looked at your agents",
-	"agent_dispatch":      "Started an agent",
-	"agent_destroy":       "Removed an agent",
-	"dispatch_request":    "Asked to start an agent",
-	"dispatch_approve":    "Started an agent that was waiting",
-	"chief_restart":       "Restarted your chief",
-	"repos_list":          "Looked at your code projects",
-	"succession_propose":  "Suggested a new session to carry on",
-	"end_session_propose": "Suggested ending a session",
+	"fleet_list":           "Looked over your sessions",
+	"fleet_find":           "Found the session on it",
+	"fleet_report":         "Reported on your sessions",
+	"focus_search":         "Looked up what sessions are working on",
+	"sessions_overview":    "Checked what your sessions are doing",
+	"session_context":      "Looked at a session",
+	"session_arc":          "Looked up a session's work arc",
+	"session_cairn_search": "Searched a session's work notes",
+	"session_rename":       "Renamed a session",
+	"user_messages":        "Checked what you sent your sessions",
+	"agents_list":          "Looked at your agents",
+	"agent_dispatch":       "Started an agent",
+	"agent_destroy":        "Removed an agent",
+	"dispatch_request":     "Asked to start an agent",
+	"dispatch_approve":     "Started an agent that was waiting",
+	"chief_restart":        "Restarted your chief",
+	"repos_list":           "Looked at your code projects",
+	"chief_slots_card":     "Showed you who holds its agent slots",
+	"succession_propose":   "Suggested a new session to carry on",
+	"end_session_propose":  "Suggested ending a session",
 
 	// Messages and routing.
-	"route_to_session":             "Sent something to a session",
-	"route_many":                   "Sent your request to several sessions",
-	"route_reply":                  "Answered a message sent to it",
-	"reply_draft":                  "Drafted a reply",
-	"routing_rule_propose":         "Suggested a rule for messages like this",
-	"plugin_message_settle":        "Marked a message as handled",
-	"plugin_messages_list":         "Looked at your messages",
-	"plugin_message_route":         "Sent a message to a session",
-	"plugin_drafts_list":           "Looked at reply drafts",
-	"plugin_draft_decide":          "Decided on a reply",
-	"plugin_draft_retry":           "Retried a post",
-	"plugin_requests_list":         "Looked at connection requests",
-	"plugin_request_decide":        "Decided on a connection request",
-	"plugin_outbound_batch_get":    "Looked at planned follows and likes",
-	"plugin_outbound_batch_decide": "Decided on planned follows and likes",
-	"plugin_content_sets_get":      "Looked at scheduled posts",
-	"plugin_content_set_decide":    "Decided on scheduled posts",
-	"plugin_content_entry_veto":    "Stopped a scheduled post",
-	"plugin_content_set_suspend":   "Stopped a set of scheduled posts",
+	"route_to_session":                "Sent something to a session",
+	"route_many":                      "Sent your request to several sessions",
+	"call_invite":                     "Invited a session into a call",
+	"route_reply":                     "Answered a message sent to it",
+	"reply_draft":                     "Drafted a reply",
+	"routing_rule_propose":            "Suggested a rule for messages like this",
+	"plugin_message_settle":           "Marked a message as handled",
+	"plugin_messages_list":            "Looked at your messages",
+	"plugin_message_route":            "Sent a message to a session",
+	"session_route":                   "Sent a request to your other sessions",
+	"session_route_answers":           "Read your sessions' answers",
+	"fleet_view":                      "Looked at your sessions",
+	"fleet_search":                    "Searched your sessions",
+	"fleet_focus_history":             "Looked at what a session has been working on",
+	"plugin_drafts_list":              "Looked at reply drafts",
+	"plugin_draft_decide":             "Decided on a reply",
+	"plugin_draft_retry":              "Retried a post",
+	"plugin_requests_list":            "Looked at connection requests",
+	"plugin_request_decide":           "Decided on a connection request",
+	"plugin_outbound_batch_get":       "Looked at planned follows and likes",
+	"plugin_outbound_batch_decide":    "Decided on planned follows and likes",
+	"plugin_content_sets_get":         "Looked at scheduled posts",
+	"plugin_content_set_decide":       "Decided on scheduled posts",
+	"plugin_content_entry_veto":       "Stopped a scheduled post",
+	"plugin_content_set_suspend":      "Stopped a set of scheduled posts",
+	"plugin_content_template_suspend": "Stopped one opening message template",
 
 	// Access to services.
 	"connectors_list":          "Checked what it can use",
@@ -138,11 +148,19 @@ var musterToolLabels = map[string]string{
 	"officer_contacts_list":           "Looked at people who engaged",
 	"officer_contact_get":             "Looked up a person",
 	"officer_contact_note":            "Made a note about a person",
+	"officer_engagement_by_post":      "Looked at engagement per post",
 	"officer_post_draft":              "Asked to post something",
+	"officer_post_readback":           "Asked whether a post is live",
+	"officer_post_metrics":            "Looked at its posts' engagement",
+	"officer_scoreboard":              "Looked at its progress",
 	"officer_content_due":             "Looked at its scheduled posts",
 	"officer_item_enqueue":            "Queued work for an officer",
 	"officer_my_state":                "Looked at its own work",
+	"officer_page_publish":            "Updated its page",
+	"officer_task_create":             "Asked for a task",
+	"officer_task_handoff":            "Handed a task to the chief",
 	"officer_confirm_card":            "Asked you to approve something",
+	"officer_propose_instructions":    "Suggested a change to its instructions",
 	"officer_refusal_refile":          "Filed a refused post again",
 	"officer_refusal_drop":            "Dropped a refused post",
 	"officer_flood_block_propose":     "Suggested blocking a traffic flood",
@@ -286,6 +304,51 @@ func MusterToolLabel(name, args string, bare bool, state string) (string, bool) 
 		}
 	}
 	return musterToolLabels[base], true
+}
+
+// toolNaming is how a tool row reads a tool's name: whose namespace a name
+// may be muster's in.
+type toolNaming int
+
+const (
+	// namingPrefixed: muster's only by its prefix (a mirrored session's rows).
+	namingPrefixed toolNaming = iota
+	// namingBare: a bare name may be muster's too (the chief's chat).
+	namingBare
+	// namingNeverMuster: never muster's, whatever it is called. A preview
+	// page names its own tools, so a page tool spelled mcp__muster__… is still
+	// the page's, and drawing it with muster's label would present the page
+	// as muster acting (preview_chat.go).
+	namingNeverMuster
+)
+
+// namingOf is the naming of a row drawn with toolChip's bare.
+func namingOf(bare bool) toolNaming {
+	if bare {
+		return namingBare
+	}
+	return namingPrefixed
+}
+
+// musterToolLabelIn is MusterToolLabel under naming: ok false for every name
+// under namingNeverMuster.
+func musterToolLabelIn(name, args string, naming toolNaming, state string) (string, bool) {
+	if naming == namingNeverMuster {
+		return "", false
+	}
+	return MusterToolLabel(name, args, naming == namingBare, state)
+}
+
+// toolRowTargetIn is ToolRowTarget under naming: any tool's generic reading
+// under namingNeverMuster.
+func toolRowTargetIn(name, args, host string, naming toolNaming) string {
+	if naming == namingNeverMuster {
+		if host != "" {
+			return host
+		}
+		return cctranscript.ToolTarget(name, args)
+	}
+	return ToolRowTarget(name, args, host, naming == namingBare)
 }
 
 // musterTargetKeys are the argument fields a muster tool row's one-line target

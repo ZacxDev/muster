@@ -18,8 +18,9 @@ import { openMore } from '../lib/nav';
 //   2. the sidebar lists the agents: the chief first and marked as the page
 //      on its own chat, then whoever waits on the operator (an open ask), then
 //      the rest; a tap on a row opens that agent, whose row is then marked;
-//   3. the pages are in ONE "More", shut by default, whose header still shows
-//      the Asks count; opened, it reaches Tasks;
+//   3. the pages are in ONE "More", shut by default; opened, it reaches
+//      Tasks. The Asks count is on the sidebar's Asks TAB (Asks left More for
+//      a tab of its own, internal/ui/nav_tabs.go);
 //   4. phone: it is the slide-out drawer, nothing scrolls sideways at 360 or
 //      390, and every row and page entry is a 44px target; desktop: it is a
 //      persistent rail with no close "×" (it cannot be closed), and More is
@@ -101,13 +102,15 @@ async function expectOrder(page: Page) {
   }
 }
 
-// expectMoreShutWithCount: More is shut, its body not shown, and its header
-// shows the Asks count (this spec's ask is open).
+// expectMoreShutWithCount: More is shut, its body not shown, and the Asks
+// count shows — on the sidebar's Asks tab, where it moved from More's header
+// when Asks became a tab (this spec's ask is open).
 async function expectMoreShutWithCount(page: Page) {
   await expect(page.locator('#sidebar-more')).toHaveJSProperty('open', false);
   await expect(page.locator('#sidebar-more-body')).toBeHidden();
   await expect(page.locator('#sidebar a[data-tab="tasks"]')).toBeHidden();
-  const badge = page.locator('#sidebar-more-summary #attention-badge');
+  await expect(page.locator('#sidebar-more-summary #attention-badge'), 'no count on More any more').toHaveCount(0);
+  const badge = page.locator('#sidebar-tabs-tab-asks #attention-badge');
   await expect(badge).toBeVisible();
   await expect.poll(async () => Number(await badge.getAttribute('data-count'))).toBeGreaterThanOrEqual(1);
 }
@@ -128,7 +131,7 @@ test.describe('phone', () => {
   test('home opens the chief; the drawer lists the agents; a tap opens one; More reaches Tasks', async ({ page }) => {
     const nav = navRequests(page);
     // The page's own load requests (the Asks badge's) have landed when this does.
-    const badge = page.waitForResponse((r) => r.url().includes('/attention/badge'));
+    const badge = page.waitForResponse((r) => r.url().includes('/asks/badge'));
     await page.goto('/');
     await expect(page, '`/` opens the chief agent').toHaveURL(onAgent(CHIEF));
     await badge;
@@ -168,6 +171,30 @@ test.describe('phone', () => {
     await expect(page.locator('#panel-tasks')).toBeVisible();
   });
 
+  // 🔴 REGRESSION TEST: the menu is drawn before the script that binds it runs
+  // (initPage, on DOMContentLoaded), and a tap in between used to do nothing.
+  // The test above tapped it as soon as the agent's URL changed, which under
+  // load is before that page's DOMContentLoaded, so it failed now and then.
+  // Here app.js is held until the tap has landed, so the tap is always early.
+  test('a tap on the menu before the page has bound it still opens the drawer', async ({ page }) => {
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    await page.route(/\/static\/js\/app\.js/, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto(`/agents/${ASKER}`, { waitUntil: 'commit' });
+    const open = page.locator('#sidebar-open');
+    await expect(open).toBeVisible();
+    expect(await open.getAttribute('data-cg-bound'), 'the tap lands before initPage binds the button').toBeNull();
+    await open.click();
+    release();
+    await expect(open, 'initPage has run').toHaveAttribute('data-cg-bound', '1');
+    await expect(page.locator('#sidebar-root')).toHaveAttribute('data-open', 'true');
+    await expect(page.locator('#sidebar')).toBeInViewport({ ratio: 0.99 });
+    await expect(rowOf(page, ASKER)).toHaveAttribute('aria-current', 'true');
+  });
+
   for (const width of [360, 390]) {
     test(`nothing scrolls sideways at ${width}px, and every entry is a 44px target`, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 });
@@ -179,7 +206,7 @@ test.describe('phone', () => {
       await openMore(page);
       await expectNoSidewaysScroll(page, 'More open');
       const small = await page.evaluate(() =>
-        [...document.querySelectorAll('#sidebar-agents-list a[data-nav-agent], #sidebar-more-summary, #sidebar-more-body a, #sidebar-more-body button')]
+        [...document.querySelectorAll('#sidebar-agents-list a[data-nav-agent], #sidebar-tabbar [role="tab"], #sidebar-more-summary, #sidebar-more-body a, #sidebar-more-body button')]
           .filter((e) => (e as HTMLElement).getClientRects().length > 0)
           .map((e) => ({ what: (e.getAttribute('href') || e.id || e.textContent || '').trim().slice(0, 40), h: Math.round(e.getBoundingClientRect().height) }))
           .filter((x) => x.h < 44),
@@ -291,10 +318,11 @@ test.describe('desktop', () => {
   });
 });
 
-// THE OFFICERS GROUP (internal/ui nav_officers.go): one row per declared
-// officer under an "Officers" heading, below the list and above Idle; an
-// asleep officer's row opens its page; an instance that waits on the operator
-// is lifted to the waiting rows at the top and its officer's row is marked.
+// THE OFFICERS SECTION (internal/ui nav_officers.go): one row per declared
+// officer in the section at the top of the sidebar's Agents tab; an asleep
+// officer's row opens its page; an instance that waits on the operator has NO
+// row in the agent list — its officer's row is marked "needs you", and counted
+// in the section's head and on the Agents tab.
 //
 // Its own server over the noop driver, so an officer declared to run in pods
 // RUNS there (it is in the roster's registry, and its instance's agent row is
@@ -303,16 +331,14 @@ test.describe('desktop', () => {
 // nothing spent: "$0.00 / $8"), and a waiter declared through the admin API
 // whose first instance's row is this spec's own, with an open ask.
 //
-// 🔴 RED at origin/main: no #sidebar-officers-group, no data-nav-officer row,
-// and the waiter's instance is an ordinary row with no officer row to mark.
-//
-// 🔴 THE GROUP'S PLACE (operator decision; nav_officers.go's header): directly
-// below the top rows (#sidebar-top-rows: the chief and every session waiting
-// on the operator) and above the rest of the list. PLAIN is an own agent that
-// does not wait, so the rest of the list is never empty and the "above the
-// list" half is never vacuous. RED before that change: no #sidebar-top-rows,
-// and the group was drawn below the list.
-test.describe('the Officers group', () => {
+// 🔴 THIS REPLACES THE OFFICERS GROUP'S PLACEMENT, which this block pinned
+// before: a group drawn below the Agents list's top rows (#sidebar-top-rows)
+// with the waiting instance lifted into those rows and its officer's row
+// marked "↑ waiting". The group is gone, the instance is in no
+// Agents row, and the mark has no arrow (nothing above or below to point at).
+// PLAIN is an own agent that does not wait, so the Agents list is never empty
+// and "the instance is not there" is never vacuous.
+test.describe('the Officers section', () => {
   const origin = `http://localhost:${sidebarOfficersPort}`;
   const SLEEPER = 'e2e-sleeper:main';
   const WAITER = `e2e-waiter-${stamp}:main`;
@@ -326,7 +352,7 @@ test.describe('the Officers group', () => {
     const r = await fetch(`${origin}/api/officers/declared`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${hookToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, name, charter: 'Summarise the queue. Never post anything.', runtime: 'pod', mode: 'shadow', ...extra }),
+      body: JSON.stringify({ id, name, policy: { starter_prompts: ['What are you working on?', 'What is waiting on me?', 'What did you do today?'] }, charter: 'Summarise the queue. Never post anything.', runtime: 'pod', mode: 'shadow', ...extra }),
     });
     const body = await r.json();
     expect(r.status, `officer ${id} is declared: ${JSON.stringify(body)}`).toBe(201);
@@ -368,74 +394,49 @@ test.describe('the Officers group', () => {
     await server?.stop();
   });
 
-  // officerRow is the group's row of the officer called name.
+  // officerRow is the Officers section's row of the officer called name.
   const officerRow = (page: Page, name: string) =>
-    page.locator('#sidebar-officers-group a[data-nav-officer]').filter({ has: page.locator('[data-nav-name]', { hasText: name }) });
+    page.locator('#sidebar-officers-list a[data-nav-officer]').filter({ has: page.locator('[data-nav-name]', { hasText: name }) });
 
-  async function expectGroup(page: Page) {
-    const group = page.locator('#sidebar-officers-group');
-    await expect(group).toBeVisible();
-    await expect(page.locator('#sidebar-officers-label')).toHaveText('Officers');
+  async function expectOfficersSection(page: Page) {
+    // The agent list: the waiting instance has no row there, the plain agent
+    // does.
+    await expect(page.locator(`#sidebar-agents-list a[data-nav-agent][href^="/agents/${PLAIN}"]`), 'the plain agent is listed').toHaveCount(1);
+    await expect(page.locator(`#sidebar-agents-list a[data-nav-agent][href^="/agents/${instance}"]`), 'the waiting instance has no Agents row').toHaveCount(0);
+    // The section's head, above the list, says one thing needs the operator.
+    const need = page.locator('#sidebar-officers-need');
+    await expect(need).toBeVisible();
+    await expect(need).toHaveText('1 needs you');
+    await expect(page.locator('#sidebar-agents-list'), 'the agent list is on screen with it').toBeVisible();
     // The sleeper: asleep, its page, its budget against nothing spent.
     const sleeper = officerRow(page, SLEEPER);
     await expect(sleeper).toHaveCount(1);
+    await expect(sleeper).toBeVisible();
     await expect(sleeper).toHaveAttribute('data-nav-officer-state', 'asleep');
     await expect(sleeper).toHaveAttribute('href', `/officers/${SLEEPER}`);
     await expect(sleeper.locator('[data-nav-officer-spend]')).toHaveText('$0.00 / $8');
-    await expect(sleeper.locator('[data-nav-officer-facts]')).toHaveText('asleep · 0 queued');
-    // The waiter: one row in the group, marked, opening its running
-    // instance's chat; that instance (waiting) is ALSO a session row of the
-    // list — not in the group — above every row that does not wait.
+    await expect(sleeper.locator('[data-nav-officer-facts]')).toHaveText('Idle');
+    await expect(sleeper.locator('[data-nav-officer-waiting]')).toHaveCount(0);
+    // The waiter: one row, marked "needs you" (the one phrase) with no
+    // arrow, opening its running instance's chat.
     const waiter = officerRow(page, 'E2E waiter');
     await expect(waiter).toHaveCount(1);
-    await expect(waiter.locator('[data-nav-officer-waiting]')).toHaveText('↑ waiting');
-    const inst = page.locator(`#sidebar-agents-list a[data-nav-agent][href^="/agents/${instance}"]`);
-    await expect(inst).toHaveCount(1);
-    await expect(inst).toHaveAttribute('data-nav-wait', '');
+    await expect(waiter.locator('[data-nav-officer-waiting]')).toHaveText('needs you');
+    await expect(waiter).toHaveAttribute('data-nav-wait', '');
     await expect(waiter).toHaveAttribute('data-nav-officer-state', 'running');
     await expect(waiter).toHaveAttribute('href', new RegExp(`^/agents/${instance}`));
-    await expect(group.locator('a[data-nav-agent]'), 'no session row is drawn inside the group').toHaveCount(0);
-    const flags = await rows(page).evaluateAll((as) =>
-      as.filter((a) => !a.closest('#sidebar-idle')).map((a) => ({ href: a.getAttribute('href') || '', chief: a.hasAttribute('data-nav-chief'), wait: a.hasAttribute('data-nav-wait') })),
-    );
-    const at = flags.findIndex((f) => f.href.startsWith(`/agents/${instance}`));
-    const firstPlain = flags.findIndex((f) => !f.chief && !f.wait);
-    expect(at, `the waiting instance is listed: ${JSON.stringify(flags)}`).toBeGreaterThanOrEqual(0);
-    if (firstPlain >= 0) expect(at, `the waiting instance is above every row that does not wait: ${JSON.stringify(flags)}`).toBeLessThan(firstPlain);
-    // The group's place: the waiting instance, the asker and the chief are in
-    // the top rows; the group is below them and above the rest of the list
-    // (PLAIN's row), every team group and Idle — in the document AND on
-    // screen (each row's top edge), so a CSS reorder cannot fake it.
-    await expect(page.locator(`#sidebar-top-rows a[data-nav-agent][href^="/agents/${instance}"]`), 'the waiting instance is in the top rows').toHaveCount(1);
-    await expect(page.locator(`#sidebar-top-rows a[data-nav-agent][href^="/agents/${ASKER}"]`), 'the waiting asker is in the top rows').toHaveCount(1);
-    const plain = page.locator(`#sidebar-agents-list a[data-nav-agent][href^="/agents/${PLAIN}"]`);
-    await expect(plain, 'the plain agent is listed').toHaveCount(1);
-    await expect(page.locator(`#sidebar-top-rows a[data-nav-agent][href^="/agents/${PLAIN}"]`), 'the plain agent is not in the top rows').toHaveCount(0);
-    const order = await page.evaluate((plainPath) => {
-      const top = document.getElementById('sidebar-top-rows');
-      const g = document.getElementById('sidebar-officers-group')!;
-      const plainRow = document.querySelector(`#sidebar-agents-list a[data-nav-agent][href^="${plainPath}"]`);
-      const later = [plainRow, ...document.querySelectorAll('#sidebar-agents-list [data-nav-team], #sidebar-idle, #sidebar-superseded')];
-      const after = (a: Element | null, b: Element | null) => !!a && !!b && !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-      const y = (e: Element) => e.getBoundingClientRect().top;
-      return {
-        topFirst: after(top, g),
-        restAfter: later.every((e) => after(g, e)),
-        onScreen: !!top && !!plainRow && y(top) < y(g) && y(g) < y(plainRow),
-      };
-    }, `/agents/${PLAIN}`);
-    expect(order).toEqual({ topFirst: true, restAfter: true, onScreen: true });
+    await expect(page.locator('#sidebar-officers-list a[data-nav-agent]'), 'no session row is drawn among the officers').toHaveCount(0);
   }
 
-  test('desktop: the rail shows the Officers group; an asleep officer opens its page', async ({ page }) => {
+  test('desktop: the rail shows the Officers section; an asleep officer opens its page', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await signIn(page, origin);
     await page.goto(`${origin}/tasks`);
     await expect(page.locator('#sidebar')).toBeInViewport({ ratio: 0.99 });
-    await expectGroup(page);
-    await shot(page, 'desktop-officers-group');
+    await expectOfficersSection(page);
+    await shot(page, 'desktop-officers-section');
     // A page with the GLOBAL bar (no session's): the palette reads the
-    // sidebar's rows, the Officers rows among them, and opens what the
+    // sidebar's rows, the Officers section's among them, and opens what the
     // officer's row opens.
     await page.locator('#sidebar-search').click();
     await expect(page.locator('#switcher-search')).toBeVisible();
@@ -449,18 +450,18 @@ test.describe('the Officers group', () => {
     await expect(page).toHaveURL(`${origin}/officers/${SLEEPER}`);
   });
 
-  test('phone: the drawer shows the Officers group, every row a 44px target', async ({ page }) => {
+  test('phone: the drawer shows the Officers section, every row a 44px target', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await signIn(page, origin);
     await page.goto(`${origin}/tasks`);
     await page.locator('#sidebar-open').click();
     await expect(page.locator('#sidebar')).toBeInViewport({ ratio: 0.99 });
-    await expectGroup(page);
+    await expectOfficersSection(page);
     await expectNoSidewaysScroll(page, 'the drawer open with officers');
-    const small = await page.locator('#sidebar-officers-group a[data-nav-officer]').evaluateAll((as) =>
+    const small = await page.locator('#sidebar-officers-list a[data-nav-officer], #sidebar-officers-toggle, #sidebar-officers-all, #sidebar-tabbar [role="tab"]').evaluateAll((as) =>
       as.map((a) => Math.round(a.getBoundingClientRect().height)).filter((h) => h < 44),
     );
-    expect(small, 'officer rows under 44px tall').toEqual([]);
-    await shot(page, 'phone-officers-group');
+    expect(small, 'officer rows and tabs under 44px tall').toEqual([]);
+    await shot(page, 'phone-officers-section');
   });
 });

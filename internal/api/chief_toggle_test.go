@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"html"
 	"io"
 	"log"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/chiefpref"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -251,7 +253,9 @@ func TestAFreshInstallHasNoChiefAndSaysSo(t *testing.T) {
 	// The whole sentence, pinned, and the enable step a Compose user follows
 	// whole in the admin's ⓘ (the jargon audit's F086: never in the top layer).
 	const want = `<p id="chief-state" data-state="unavailable" class="text-sm text-fg">Not set up on this server yet.</p>`
-	const step = "COMPOSE_PROFILES=chief\nMUSTER_CHIEF_RUNTIME=compose\nMUSTER_CONNECTOR_ENCRYPTION_KEY=&lt;32 random bytes&gt;\n\ndocker compose up -d --wait"
+	// Three components PR 5c: there, the chief is off only by
+	// MUSTER_CHIEF_RUNTIME=none, and the step is deleting it.
+	const step = "MUSTER_CHIEF_RUNTIME=none\n\ndocker compose up -d --wait"
 	if state != "unavailable" || !strings.Contains(section, want) || !strings.Contains(section, `data-info-code="">`+step+`</code>`) {
 		t.Errorf("Chief section state %q, want unavailable with the enable step in its ⓘ:\n%s", state, section)
 	}
@@ -271,6 +275,40 @@ func TestAFreshInstallHasNoChiefAndSaysSo(t *testing.T) {
 	}
 	if chose, _ := w.prefs.get(1); chose {
 		t.Error("a refused switch stored a choice")
+	}
+}
+
+// TestTheNotSetUpStepNamesWhyTheChiefCannotRun (PR 5c round 1, F3): the
+// admin's ⓘ beside "Not set up" names the actual cause, never a line the
+// server's environment does not hold. The chief on a machine offered with
+// mirrored sessions off: turn them on (not "delete MUSTER_CHIEF_RUNTIME=none").
+// No database: DATABASE_URL. CONTROL: the runtime none, the step above's
+// (TestAFreshInstallHasNoChiefAndSaysSo).
+func TestTheNotSetUpStepNamesWhyTheChiefCannotRun(t *testing.T) {
+	code := func(section string) string {
+		const attr = `data-info-code="">`
+		i := strings.Index(section, attr)
+		if i < 0 {
+			return ""
+		}
+		rest := section[i+len(attr):]
+		return rest[:strings.Index(rest, "</code>")]
+	}
+	w := newChiefWorld(t, false, false)
+	if section, state := w.chiefSection(t); state != "unavailable" || code(section) != "MUSTER_CHIEF_RUNTIME=none\n\ndocker compose up -d --wait" {
+		t.Fatalf("control (runtime none): state %q, step %q", state, code(section))
+	}
+	w.s.ext.ChiefHost = chiefpref.NewMemHost()
+	section, state := w.chiefSection(t)
+	if state != "unavailable" || code(section) != "MUSTER_MIRROR=1" || !strings.Contains(section, html.EscapeString(ChiefSetupMirrorLead)) {
+		t.Errorf("the chief on a machine with mirroring off: state %q, step %q:\n%s", state, code(section), section)
+	}
+	if strings.Contains(section, "MUSTER_CHIEF_RUNTIME=none") {
+		t.Errorf("mirroring off names MUSTER_CHIEF_RUNTIME=none:\n%s", section)
+	}
+	w.s.ext.ChiefPrefs = nil
+	if lead, step := w.s.chiefSetupStep(); lead != ChiefSetupDatabaseLead || step != "DATABASE_URL=<your Postgres URL>" {
+		t.Errorf("no database: step %q (%q)", step, lead)
 	}
 }
 

@@ -28,12 +28,13 @@ import (
 
 type attnFixture struct {
 	*connFixture
-	attn    *attention.PGStore
-	plugins *plugins.PGStore
-	notes   notes.Store
-	pusher  *payloadPusher
-	mirror  *fakeMirror
-	tokens  fakeMirrorTokens
+	attn      *attention.PGStore
+	plugins   *plugins.PGStore
+	notes     notes.Store
+	pusher    *payloadPusher
+	pushStore *memPush
+	mirror    *fakeMirror
+	tokens    fakeMirrorTokens
 	// The operator's (user 1's) two non-chief agents: the asker, and another.
 	op, op2       agents.Agent
 	opTok, op2Tok string
@@ -57,6 +58,7 @@ func newAttnFixture(t *testing.T, more ...func(*Extensions, *pgxpool.Pool)) *att
 	f := &attnFixture{pusher: &payloadPusher{}, tokens: fakeMirrorTokens{},
 		mirror: &fakeMirror{online: true, interactive: true, statusReport: true, v2: &fakeMirrorV2{}, windows: attnWindows(mirror.StatusWaiting)}}
 	store := &memPush{}
+	f.pushStore = store
 	f.connFixture = newConnFixtureWith(t, func(ext *Extensions, pool *pgxpool.Pool) {
 		f.attn, f.plugins, f.notes = attention.NewPG(pool), plugins.NewPG(pool), notes.NewPG(pool)
 		ext.Attention, ext.Plugins, ext.Notes, ext.Focus, ext.Mirror = f.attn, f.plugins, f.notes, focus.NewPG(pool), f.mirror
@@ -180,7 +182,7 @@ func (f *attnFixture) pushes() []string {
 
 // TestAnAskRaisedOverMCPIsAnsweredFromTheViewAndTheWaitReturnsIt is the whole
 // loop: an agent asks over MCP and blocks in attention_wait; the question is on
-// /attention (with its options) and on the operator's device; the operator taps
+// /asks (with its options) and on the operator's device; the operator taps
 // an option; the wait returns the answer, the notification is cleared, and the
 // badge drops by one.
 func TestAnAskRaisedOverMCPIsAnsweredFromTheViewAndTheWaitReturnsIt(t *testing.T) {
@@ -193,18 +195,18 @@ func TestAnAskRaisedOverMCPIsAnsweredFromTheViewAndTheWaitReturnsIt(t *testing.T
 	// Who is asking (the title) and what — the question and its options, in
 	// full (operator decision "Full text always"); a tap opens the tap route,
 	// which resolves it then (attention_push_target.go).
-	if p := f.pusher.to(ep("attn-operator"))[0]; p.Data["url"] != "/attention/open/"+key || p.Title != f.op.Name+" is asking" ||
+	if p := f.pusher.to(ep("attn-operator"))[0]; p.Data["url"] != "/asks/open/"+key || p.Title != f.op.Name+" asks" ||
 		p.Body != "Ship the migration tonight?\nOptions: ship it · wait for Monday" {
 		t.Fatalf("payload %+v", p)
 	}
-	body := f.page(t, "/attention")
+	body := f.page(t, "/asks")
 	for _, want := range []string{`id="` + key + `"`, "Ship the migration tonight?", `value="ship it"`, `value="wait for Monday"`,
-		`action="/attention/asks/` + strconv.FormatInt(id, 10) + `/answer"`} {
+		`action="/asks/asks/` + strconv.FormatInt(id, 10) + `/answer"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("the view lacks %q", want)
 		}
 	}
-	if b := f.page(t, "/attention/badge"); !strings.Contains(b, `data-count="2"`) { // the ask + the waiting window
+	if b := f.page(t, "/asks/badge"); !strings.Contains(b, `data-count="2"`) { // the ask + the waiting window
 		t.Fatalf("badge before: %s", b)
 	}
 
@@ -220,7 +222,7 @@ func TestAnAskRaisedOverMCPIsAnsweredFromTheViewAndTheWaitReturnsIt(t *testing.T
 	}()
 	time.Sleep(200 * time.Millisecond) // the waiter is blocked before the answer lands
 	rd, hdr := form(url.Values{"option": {"ship it"}, "answer": {""}})
-	w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(id, 10)+"/answer", rd, merge(f.operator(), hdr))
+	w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(id, 10)+"/answer", rd, merge(f.operator(), hdr))
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("answer: %d %s", w.Code, w.Body)
 	}
@@ -240,15 +242,15 @@ func TestAnAskRaisedOverMCPIsAnsweredFromTheViewAndTheWaitReturnsIt(t *testing.T
 	if got := f.pushes(); len(got) != 2 || got[1] != "resolved attention-"+key {
 		t.Fatalf("pushes after the answer: %v", got)
 	}
-	if b := f.page(t, "/attention/badge"); !strings.Contains(b, `data-count="1"`) {
+	if b := f.page(t, "/asks/badge"); !strings.Contains(b, `data-count="1"`) {
 		t.Fatalf("badge after: %s", b)
 	}
-	if strings.Contains(f.page(t, "/attention/items"), key) {
+	if strings.Contains(f.page(t, "/asks/items"), key) {
 		t.Fatal("the answered ask is still listed")
 	}
 	// A second answer is refused with the row as it was.
 	rd, hdr = form(url.Values{"answer": {"no"}})
-	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(id, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusConflict {
+	if w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(id, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusConflict {
 		t.Fatalf("second answer: %d", w.Code)
 	}
 }
@@ -349,7 +351,7 @@ func TestTheChiefOnlyToolsAreRefusedToEveryoneElse(t *testing.T) {
 	// No dispatched agent answers an ask — the chief included. attention_answer
 	// exists, but only for the owner's mirrored sessions: unlisted on /mcp, and
 	// refused by its handler when a gateway runtime names it.
-	for n, want := range map[string]string{"attention_answer": "available only to your owner's own mirrored Claude Code sessions", "attention_get": "unknown tool"} {
+	for n, want := range map[string]string{"attention_answer": "available only to your owner's own mirrored sessions", "attention_get": "unknown tool"} {
 		if _, _, rpc := f.tool(t, f.chiefTok, n, args); rpc == nil || rpc.Code != -32602 {
 			t.Fatalf("MCP %s by the chief: %+v", n, rpc)
 		}

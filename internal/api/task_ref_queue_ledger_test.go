@@ -39,12 +39,17 @@ import (
 // a funnel (addTaskComment / addTaskCommentOnce), and the origin each passes.
 var expectedCommentWriterLedger = map[string][]string{
 	// A person or agent — queued on a reference:
-	"handleAgentTaskComment": {"commentByActor"}, // POST /agent/task/comment
-	"dispatchAgentTool":      {"commentByActor"}, // the native agent_comment_task tool
-	"toolTaskComment":        {"commentByActor"}, // the all-agents task_comment tool (MCP)
-	"handleAPITaskComment":   {"commentByActor"}, // POST /api/tasks/{id}/comments (CLI, producers)
-	"handleNoteComment":      {"commentByActor"}, // POST /tasks/{id}/comments (the owner)
-	"relayTaskRoute":         {"commentByActor"}, // a task route's answer
+	"handleAgentTaskComment": {"commentByActor"},                               // POST /agent/task/comment
+	"dispatchAgentTool":      {"commentByActor"},                               // the native agent_comment_task tool
+	"toolTaskComment":        {"commentByActor"},                               // the all-agents task_comment tool (MCP)
+	"handleAPITaskComment":   {"commentByActor"},                               // POST /api/tasks/{id}/comments (CLI, producers)
+	"handleNoteComment":      {"commentByActor"},                               // POST /tasks/{id}/comments (the owner)
+	"relayTaskRoute":         {"commentByUnconfirmedAnswer", "commentByActor"}, // a task route's answer
+	// The owner's Confirm on the card for an answer the switch let through
+	// while the task was local, the task now a reference (route_reply_pref.go):
+	"fileRouteUpstreamCard": {"commentByActor"},
+	// (commentByUnconfirmedAnswer: such an answer, never queued — local, as
+	// muster-only history on a reference.)
 	// The plugin relaying its upstream — local:
 	"handlePluginTask": {"commentByPlugin"},
 	// Muster's own bookkeeping — local, rendered as muster-only history:
@@ -137,8 +142,8 @@ func TestEveryCommentWriterGoesThroughTheReferenceQueue(t *testing.T) {
 			}
 		}
 	}
-	if len(origins) != 3 {
-		t.Fatalf("positive control: want the 3 commentOrigin constants, found %v", origins)
+	if len(origins) != 4 {
+		t.Fatalf("positive control: want the 4 commentOrigin constants, found %v", origins)
 	}
 	got := map[string][]string{}
 	for _, f := range files {

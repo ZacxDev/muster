@@ -3,7 +3,7 @@
 # that deploy/docker-compose.yml defaults to a release that can run it
 # (x-muster-min-version), and to the newest one after a grace period.
 #
-#   tests/compose-default-test.sh        (CI: release-dry-run)
+#   tests/compose-default-test.sh        (CI: compose)
 #
 # Every case asserts the exit code AND the line that says why. Tags get fixed,
 # DIFFERENT dates (a check that read the wrong tag's date is caught), and the
@@ -191,4 +191,12 @@ MIN=0.1.0; commit 0.12.0 c22; printf 'x-muster-min-version: "0.1.0"\n' >> "$repo
 expect "two minimum lines is a harness error" 2 "must state its minimum muster once" "$(run || true)"
 compose main
 expect "a moving main default is refused" 1 "not a release version" "$(run || true)"
+
+# --bump stamps the ADD-ONS beside the file too (deploy/addons/*.yml; three
+# components PR 5c): tests/compose-check.sh fails while one differs.
+MIN=0.1.0; compose 0.10.0; mkdir -p "$repo/addons"
+printf 'services:\n  c:\n    image: ghcr.io/x/c:${MUSTER_VERSION:-0.10.0}\n' > "$repo/addons/extra.yml"
+expect "--bump rewrites the add-on with the file" 0 "deploy/docker-compose.yml and its add-ons now default to 0.12.0 (was 0.10.0)" "$(run --bump 0.12.0 || true)"
+grep -qF 'MUSTER_VERSION:-0.12.0}' "$repo/addons/extra.yml" || { echo "FAIL --bump did not rewrite the add-on: $(cat "$repo/addons/extra.yml")"; fail=1; }
+ls "$repo/addons" | grep -q '\.bump$' && { echo "FAIL --bump left a .bump file"; fail=1; }
 exit "$fail"

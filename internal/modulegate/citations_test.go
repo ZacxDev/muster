@@ -127,6 +127,8 @@ var unportedCitations = map[string][]string{
 	},
 	"internal/api/view.go": {"TestDetailRouteAndViewSeamAgreeOnEveryIdSpelling"},
 
+	"tests/mutprobe/main.go": {"TestGoFiles"}, // a field of `go list -json`, not a test
+
 	"internal/notes/notes.go": {
 		"TestPrivilegedAuthorSitesAreLedgered",
 		"TestReapCommentAuthorIsUnclaimable",
@@ -144,7 +146,6 @@ var unportedCitations = map[string][]string{
 	"internal/ui/chief_panel.go": {
 		"TestHeaderAndContentShareOneWidth",
 		"TestRouteHeaderMatchesItsOwnContentColumn",
-		"TestTheChiefPanelObservesClicksWithoutSwallowingThem",
 		"TestTheChiefPanelTriggerAndTheDispatchedEventAreOneName",
 		"TestTheChiefQuickActionsAreTheLedgeredThree",
 		"TestTheTmuxChangedSeamIsWiredEndToEnd",

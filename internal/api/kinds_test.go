@@ -257,7 +257,8 @@ func TestADispatchTheDeploymentCannotSatisfyIsRefusedBeforeTheRow(t *testing.T) 
 		{"no kinds wired", nil, url.Values{"kind": {"claude-code"}}, "not enabled"},
 		{"unknown kind", stubKinds{}, url.Values{"kind": {"teleport"}}, "unknown agent kind"},
 		{"pin on a gateway agent", stubKinds{}, url.Values{"cc_account": {"work"}}, "only be pinned"},
-		{"model on a claude-code agent", stubKinds{pick: "work"}, url.Values{"kind": {"claude-code"}, "model": {"openrouter/x/y"}}, "no per-agent model"},
+		{"model on a claude-code agent", stubKinds{pick: "work"}, url.Values{"kind": {"claude-code"}, "model": {"openrouter/x/y"}}, "is not one a claude-code agent may be pinned to"},
+		{"an unlisted Claude model on a claude-code agent", stubKinds{pick: "work"}, url.Values{"kind": {"claude-code"}, "model": {"claude-opus-4-1"}}, "is not one a claude-code agent may be pinned to"},
 		{"pool refuses", stubKinds{err: errors.New("ccpool: no usable Claude account: every account's current token failed")}, url.Values{"kind": {"claude-code"}}, "no usable Claude account"},
 	}
 	for _, c := range cases {
@@ -271,6 +272,34 @@ func TestADispatchTheDeploymentCannotSatisfyIsRefusedBeforeTheRow(t *testing.T) 
 				t.Fatalf("a refused dispatch created %d row(s)", n)
 			}
 		})
+	}
+}
+
+// TestAClaudeCodeAgentIsPinnedOnlyToAnAllowedModel: a claude-code create may
+// name a model only from agents.DispatchClaudeModel (the Claude pool choice's
+// Opus 5.5 id, or an alias), and the row carries it — the pod's CCD_MODEL is
+// built from it (agentprovision). With none the row carries none: the
+// account's default, as before. Off-list models are refused in
+// TestADispatchTheDeploymentCannotSatisfyIsRefusedBeforeTheRow. RED at main:
+// every model on claude-code was refused.
+func TestAClaudeCodeAgentIsPinnedOnlyToAnAllowedModel(t *testing.T) {
+	for _, c := range []struct{ model, want string }{
+		{agents.ClaudePoolDispatchModel, "claude-opus-5-5"},
+		{"sonnet", "sonnet"},
+		{"", ""},
+	} {
+		s, h, store := kindsServer(t, stubKinds{pick: "work"})
+		form := url.Values{"kind": {"claude-code"}}
+		if c.model != "" {
+			form["model"] = []string{c.model}
+		}
+		rec := postDispatch(t, s, h, form)
+		if !dispatched(rec, store) {
+			t.Fatalf("model %q: %d %s", c.model, rec.Code, rec.Body)
+		}
+		if got := store.rows()[0].Model; got != c.want {
+			t.Errorf("model %q: the row carries %q, want %q", c.model, got, c.want)
+		}
 	}
 }
 

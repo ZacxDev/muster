@@ -23,7 +23,7 @@ import (
 // text content … make it searchable and also show it on the cards";
 // docs/attention.md "Searching your asks").
 //
-// ONE BOX at the top of /attention. It searches the signed-in person's asks
+// ONE BOX at the top of /asks. It searches the signed-in person's asks
 // — open, answered, dismissed, expired, notices too — and plugin drafts, and
 // lists what matches, each result linking to its ask's
 // page (a draft: its card on the Drafts tab). The query is the page's ?q=,
@@ -220,7 +220,7 @@ func asksSearchHTML(raw string, res asksSearchResult, now time.Time) string {
 	}
 	b.WriteString(`<p class="` + ui.AsksSearchStatusClass + `" role="status" data-asks-search-count="` + strconv.Itoa(res.count()) + `"><span>` +
 		esc(asksSearchCountText(res.count(), res.truncated)) + `</span> ` + clear + `</p>
-<ul class="` + ui.AsksFeedClass + `" data-testid="asks-search-list">`)
+<ul class="` + ui.AsksFeedGridClass + `" data-testid="asks-search-list">`)
 	// Newest first across both kinds.
 	type row struct {
 		at   time.Time
@@ -246,7 +246,7 @@ func asksSearchHTML(raw string, res asksSearchResult, now time.Time) string {
 func askSearchState(a attention.Ask) string {
 	state := "Open"
 	if a.Status != attention.Open {
-		state = askClosedState(a.Status)
+		state = askClosedState(a)
 	}
 	if a.Kind == attention.KindNotice {
 		return "Notice · " + state

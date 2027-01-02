@@ -24,22 +24,33 @@ import (
 // refuses what it does not do.
 // ---------------------------------------------------------------------------
 
-// hostReadyRefusal is why host v cannot start an instance of a host officer
-// of repo ("" for none: a scratch directory) now, as its readiness says, or
+// hostReadyRefusal is why host v cannot start, as cli (mirror.SpawnRuntime…), an
+// instance of a host officer of repo ("" for none: a scratch directory) now, as its readiness says, or
 // "" when nothing it reported stands in the way. needLogin: also refuse a
 // host whose Claude Code is not logged in — what auto placement and doctor
 // ask; a start of an officer pinned to the host does not, since its window
 // shows the login screen the owner can finish there (and the unclaimed
 // notice names it).
-func hostReadyRefusal(v mirror.HostView, repo string, needLogin bool) string {
-	why, _ := hostReadyProblem(v, repo, needLogin)
+func hostReadyRefusal(v mirror.HostView, cli, repo string, needLogin bool) string {
+	why, _ := hostReadyProblem(v, cli, repo, needLogin)
 	return why
 }
 
 // hostReadyProblem is hostReadyRefusal with what to do about it on the host
 // (the doctor's fix line): THE one reading of a host's readiness.
-func hostReadyProblem(v mirror.HostView, repo string, needLogin bool) (why, fix string) {
+func hostReadyProblem(v mirror.HostView, cli, repo string, needLogin bool) (why, fix string) {
 	r := v.SpawnReady
+	other := cli != mirror.SpawnRuntimeClaude
+	login, does := "", false
+	if other && r != nil {
+		login, does = r.Standing[cli]
+	}
+	if other && !does && (r == nil || r.Unavailable == "") {
+		// 🔴 A HOST THAT DOES NOT SAY SO IS NOT ASKED: one that starts Codex for the
+		// chief's agents alone would refuse it, or start it without its limits.
+		return fmt.Sprintf(hostNoStanding, hostRuntimeName(cli)),
+			fmt.Sprintf("on %s, install %s, sign in to it once, and run a current muster-mirror with -interactive -agent-spawn -codex-send", v.Host, hostRuntimeName(cli))
+	}
 	if r == nil {
 		if repo == "" {
 			return "its muster-mirror predates officers with no repository (it needs a current muster-mirror)",
@@ -51,7 +62,7 @@ func hostReadyProblem(v mirror.HostView, repo string, needLogin bool) (why, fix 
 	case r.Unavailable != "":
 		return "it starts no agent (" + r.Unavailable + ")",
 			"on " + v.Host + ", run muster-mirror with -interactive -agent-spawn (MUSTER_MIRROR_INTERACTIVE=1, MUSTER_MIRROR_AGENT_SPAWN=1) and restart it"
-	case r.Claude != mirror.ClaudeFound:
+	case !other && r.Claude != mirror.ClaudeFound:
 		return "claude is not found there (" + r.ClaudeDetail + ")",
 			"on " + v.Host + ", set MUSTER_MIRROR_CLAUDE_PATH (-claude-path) to claude's absolute path (`command -v claude`) in muster-mirror's environment and restart it"
 	case repo == "" && !r.Scratch:
@@ -60,11 +71,30 @@ func hostReadyProblem(v mirror.HostView, repo string, needLogin bool) (why, fix 
 	case repo != "" && !mirror.SpawnRepoAllowed(r.Repos, repo):
 		return "repo " + repo + " is not on its -agent-spawn-repos",
 			"on " + v.Host + ", add " + repo + " to MUSTER_MIRROR_AGENT_SPAWN_REPOS (-agent-spawn-repos), clone it under -agent-spawn-roots (~/src), and restart muster-mirror"
-	case needLogin && r.Login == mirror.LoginNo:
+	case other && needLogin && login == mirror.LoginNo:
+		return hostRuntimeName(cli) + " is not signed in there",
+			"on " + v.Host + ", run `" + cli + " login` as muster-mirror's user"
+	case !other && needLogin && r.Login == mirror.LoginNo:
 		return "Claude Code is not logged in there (run `claude` once on it as that user and log in)",
 			"on " + v.Host + ", run `claude` once as muster-mirror's user and log in (or `claude setup-token`)"
 	}
 	return "", ""
+}
+
+// hostNoStanding is why a host is not offered for the chief, an officer or an update
+// agent as another runtime than Claude Code.
+const hostNoStanding = "it does not run %s for this (it needs %[1]s, signed in, and a current muster-mirror that starts and sends to it)"
+
+// hostRunsAs reports whether host v can run a kind muster starts for itself as cli
+// now, as far as its hello and readiness say: what decides that a page offers it.
+func hostRunsAs(v mirror.HostView, cli string) bool {
+	if !hostSpawnable(v, cli) {
+		return false
+	}
+	if cli == mirror.SpawnRuntimeClaude {
+		return true
+	}
+	return v.SpawnReady != nil && v.SpawnReady.Standing[cli] != ""
 }
 
 // hostRepoAllowed is whether v's allow-list takes repo, nil when it cannot be

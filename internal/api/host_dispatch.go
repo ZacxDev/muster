@@ -69,7 +69,7 @@ type hostDispatchStore interface {
 	MarkHostDispatchDone(ctx context.Context, id int64, host, session, summary string) (bool, error)
 	RecordHostDispatchOutcome(ctx context.Context, id int64, host, session, outcome, line, mark string) (bool, error)
 	RearmHostDispatch(ctx context.Context, id int64, host, session string) (bool, error)
-	SettleHostDispatchDone(ctx context.Context, id int64, host, session string) (bool, error)
+	SettleHostDispatchDone(ctx context.Context, id int64, host, session, mark string) (bool, error)
 	RecordHostDispatchAgent(ctx context.Context, object string, hostDispatchID int64) error
 	HostDispatchObject(ctx context.Context, h plugins.HostDispatch) (string, error)
 	CardHoldByKey(ctx context.Context, key string) (plugins.DispatchHold, error)
@@ -103,7 +103,7 @@ const (
 		"this request, and pass the same key when you complete it"
 	agentDispatchHostPool = "a host target takes no worker_pool"
 	agentDispatchNoHost   = "no host can start agents now (none of your hosts is online with -agent-spawn); nothing was asked or queued"
-	agentDispatchHostNone = "host %q offers neither claude nor opencode now"
+	agentDispatchHostNone = "host %q offers neither claude nor opencode now, nor codex"
 	// The model of a host target (design 2.2): opencode's is required and an
 	// OpenRouter id; claude's is refused with agentDispatchModel; a runtime
 	// left for the card takes none (the card asks for both).
@@ -127,6 +127,10 @@ const (
 	// without typing its id.
 	agentDispatchHeldTypeID = "your owner wants another OpenRouter model than those listed: ask them for its id in the chat, then call " +
 		"agent_dispatch with host/%s/opencode and that model"
+	// agentDispatchHeldPodTypeID: the pod model card's typed-id option tapped
+	// with no id typed.
+	agentDispatchHeldPodTypeID = "your owner wants another OpenRouter model than those listed: ask them for its id in the chat, " +
+		"then call agent_dispatch with pod/gateway and that model"
 )
 
 // The spawn refusals as the chief reads them (design 3.1's table): it acts on
@@ -147,8 +151,8 @@ func spawnRefusalSentence(code, host, runtime, repo, base, detail string) string
 	return fmt.Sprintf("the agent could not be started on %q: %s; tell your owner", host, detail)
 }
 
-// heldTargetRE is a host target with blanks: host/<host|?>/<claude|opencode|?>.
-var heldTargetRE = regexp.MustCompile(`^host/([^/]+)/(claude|opencode|\?)$`)
+// heldTargetRE is a host target with blanks: host/<host|?>/<claude|opencode|codex|?>.
+var heldTargetRE = regexp.MustCompile(`^host/([^/]+)/(` + spawnRuntimePattern + `|\?)$`)
 
 // hostTarget is a parsed host target: Host "" and Runtime "" are blanks.
 type hostTarget struct{ Host, Runtime string }
@@ -256,7 +260,37 @@ func spawnRuntimeLabel(runtime string) string {
 	if runtime == mirror.SpawnRuntimeClaude {
 		return "Claude (Claude Code)"
 	}
+	return hostRuntimeName(runtime)
+}
+
+// hostRuntimeName is the program a host runtime is, as prose names it.
+func hostRuntimeName(runtime string) string {
+	if r, ok := mirror.LookupRuntime(runtime); ok {
+		return r.Kind
+	}
 	return runtime
+}
+
+// spawnNeedsModel reports whether whoever starts host runtime runtime names its
+// model; readsReply whether its host reads how its turns ended from its replies
+// (mirror.SpawnSpec).
+func spawnNeedsModel(runtime string) bool {
+	s, _ := mirror.SpawnSpecOf(runtime)
+	return s.NeedsModel
+}
+
+func readsReply(runtime string) bool {
+	s, _ := mirror.SpawnSpecOf(runtime)
+	return s.ReadsReply
+}
+
+// spawnWireModel is model as host runtime runtime's spawn carries it, "" for one
+// that takes none.
+func spawnWireModel(runtime, model string) string {
+	if !spawnNeedsModel(runtime) {
+		return ""
+	}
+	return mirror.SpawnModelWire(model)
 }
 
 // The model card's values (heldDetail.Options): "claude", or "opencode:<id>"
@@ -283,7 +317,8 @@ func (s *Server) dispatchModels() []string {
 
 // cardOptions is the card for blank: the host card's options are the spawnable
 // hosts' names (offering runtime when it is known); the model card's are, in
-// order, Claude (Claude Code) when the host offers claude, then each model of
+// order, each runtime the host offers that runs a model of its own (Claude, Codex),
+// then each model of
 // MUSTER_CHIEF_DISPATCH_MODELS and "another OpenRouter model (type its id)"
 // when it offers opencode (design 2.8). Values map each label back to the
 // blank's value.
@@ -300,14 +335,15 @@ func (s *Server) cardOptions(ctx context.Context, t hostTarget, blank string) (l
 		}
 	case "runtime":
 		v, ok := s.hostView(ctx, t.Host)
-		claude := ok && hostSpawnable(v, mirror.SpawnRuntimeClaude)
 		opencode := ok && hostSpawnable(v, mirror.SpawnRuntimeOpenCode)
-		if !claude && !opencode {
-			return nil, nil, fmt.Sprintf(agentDispatchHostNone, t.Host)
+		for _, r := range mirror.SpawnRuntimes(func(s mirror.SpawnSpec) bool { return !s.NeedsModel }) {
+			if ok && hostSpawnable(v, r) {
+				l := spawnRuntimeLabel(r)
+				labels, values[l] = append(labels, l), r
+			}
 		}
-		if claude {
-			l := spawnRuntimeLabel(mirror.SpawnRuntimeClaude)
-			labels, values[l] = append(labels, l), mirror.SpawnRuntimeClaude
+		if len(labels) == 0 && !opencode {
+			return nil, nil, fmt.Sprintf(agentDispatchHostNone, t.Host)
 		}
 		if opencode {
 			for _, id := range s.dispatchModels() {
@@ -370,6 +406,21 @@ type heldDetail struct {
 	// every later call with the key takes the clone from here, never asking
 	// the host again.
 	CloneDecision *cloneDecision `json:"clone_decision,omitempty"`
+	// OfficerTask is the task an APPROVAL card's request starts on when a
+	// built-in officer filed that task (isOfficerTask, read as the card was
+	// filed), and Officer that officer's id: the one kind of approval card a
+	// paired phone's signed answer may approve (phoneApprovable,
+	// officer_card.go). 0 and "" for every other card.
+	OfficerTask int64  `json:"officer_task,omitempty"`
+	Officer     string `json:"officer,omitempty"`
+	// Summary is an officer's task's card as its notification says it
+	// (officerCardSummary): the task, where, the repository, the brief's
+	// first line. Display only — the hash binds the request.
+	Summary string `json:"summary,omitempty"`
+	// Handoff: the card was filed by muster for an officer's hand-off that
+	// named its target (officer_task_handoff with target), with no chief turn;
+	// the owner's answer is completed by muster itself (completeHandoffCard).
+	Handoff *handoffCard `json:"handoff,omitempty"`
 }
 
 // cardHoldDoor is the door a card hold is filed with (dispatch_request's are "mcp").
@@ -396,11 +447,20 @@ func (s *Server) fileHeldDispatch(ctx context.Context, a agents.Agent, in agentD
 	}
 	approval := isApprovalBlank(blanks[0])
 	var turn int64
+	// An officer's hand-off that named its target (officer_task_handoff.go):
+	// muster files this card itself, in no chief turn.
+	origin, fromHandoff := handoffOriginOf(ctx)
 	if approval && !req.typed {
 		// 🔴 WHO ASKED, AND HOW OFTEN: the card says what started the chief's
 		// turn, and an untyped turn may raise one approval card, a few an hour.
+		// A hand-off's card names the hand-off instead, and is counted by the
+		// same hourly cap (turn 0: no turn to count it in).
 		var trigger string
-		turn, trigger = s.approvalTrigger(ctx, a)
+		if fromHandoff {
+			trigger, req.handoff = handoffTrigger(origin), ui.OfficerSourceName(origin.Officer)
+		} else {
+			turn, trigger = s.approvalTrigger(ctx, a)
+		}
 		// A "Change repo" tap's repo card is the same request, already
 		// counted: no cap applies to it.
 		if !req.refile {
@@ -414,6 +474,9 @@ func (s *Server) fileHeldDispatch(ctx context.Context, a agents.Agent, in agentD
 		var c approvalCard
 		c, why = s.approvalCardFor(ctx, a, blanks[0], hostName, req)
 		question, labels, values = c.question, c.labels, c.values
+	} else if blanks[0] == blankPodModel {
+		labels, values, why = s.podCardOptions(ctx)
+		question = podCardQuestion
 	} else {
 		labels, values, why = s.cardOptions(ctx, *t, blanks[0])
 		question = cardQuestion(blanks[0], *t)
@@ -436,6 +499,11 @@ func (s *Server) fileHeldDispatch(ctx context.Context, a agents.Agent, in agentD
 	// not survive into the hold (the card asks them for it).
 	if slices.Contains(blanks, "runtime") {
 		held.Model, in.Model = "", ""
+	}
+	// A HELD POD MODEL holds neither target nor model: the pod model card
+	// chooses both (pod_model_card.go).
+	if slices.Contains(blanks, blankPodModel) {
+		held.Target, held.Model, in.Model = "", "", ""
 	}
 	// A HELD REPOSITORY likewise: the repo card chooses it ("?" or a guess the
 	// chief sent alongside a host tap does not survive into the hold).
@@ -475,6 +543,14 @@ func (s *Server) fileHeldDispatch(ctx context.Context, a agents.Agent, in agentD
 	d := heldDetail{Door: cardHoldDoor, RequestKey: in.RequestKey, HeldHash: dispatchRequestHash(held, prompt), Target: held.Target,
 		Blanks: blanks, Options: values, OwnerMessage: ownerMsg, Approval: approval, Turn: turn, Trigger: req.trigger, Refile: req.refile,
 		CloneDecision: decision}
+	if approval && req.onTask && isOfficerTask(req.task) {
+		d.OfficerTask, d.Officer = req.task.ID, notes.OfficerOf(req.task.CreatedBy)
+		d.Summary = officerCardSummary(req, origin, fromHandoff)
+	}
+	if fromHandoff {
+		h := origin
+		d.Handoff = &h
+	}
 	hold := &attention.WithAudit{Action: plugins.ActionDispatchHeld, Object: holdID, Detail: func(askID int64) map[string]any {
 		d.AskID = askID
 		var detail map[string]any
@@ -497,10 +573,12 @@ func (s *Server) fileHeldDispatch(ctx context.Context, a agents.Agent, in agentD
 		return refuse("the dispatch could not be held for your owner's answer; try again")
 	}
 	if approval {
-		s.proposalCardFiled(ask)
+		s.dispatchCardFiled(ctx, ask, d)
 	}
 	next := approvalNext(blanks[0])
-	if !isApprovalBlank(blanks[0]) {
+	if blanks[0] == blankPodModel {
+		next = s.podCardNext(ctx)
+	} else if !isApprovalBlank(blanks[0]) {
 		what, then := "which host to run this on", "the target they chose"
 		if blanks[0] == "runtime" {
 			what = "which model to run it with"
@@ -518,6 +596,37 @@ func (s *Server) fileHeldDispatch(ctx context.Context, a agents.Agent, in agentD
 	return toolJSON(out)
 }
 
+// heldCallHash is the hash call in (prompt its cleaned brief, t its host
+// target, nil for a pod) is held under by a hold whose detail is d: the call
+// with every blank d still holds cleared as fileHeldDispatch cleared it — the
+// target's blanks, a held runtime's model, a held repository, a clone settled
+// after the hold — and owner_asked off.
+func heldCallHash(d heldDetail, in agentDispatchIn, t *hostTarget, prompt string) string {
+	asHeld := in
+	if t != nil {
+		asHeld.Target = t.withBlanks(d.Blanks).String()
+	}
+	asHeld.OwnerAsked = false
+	// A held runtime was held with NO model: the card chooses both.
+	if slices.Contains(d.Blanks, "runtime") {
+		asHeld.Model = ""
+	}
+	// A held pod model was held with no target and no model.
+	if slices.Contains(d.Blanks, blankPodModel) {
+		asHeld.Target, asHeld.Model = "", ""
+	}
+	// A held repository was held with none: the repo card chooses it.
+	if slices.Contains(d.Blanks, blankRepo) {
+		asHeld.Repo = ""
+	}
+	// A clone settled after the hold (its host, repository or clone a blank)
+	// was held with none.
+	if cloneDependsOn(d.Blanks) {
+		asHeld.Clone = ""
+	}
+	return dispatchRequestHash(asHeld, prompt)
+}
+
 // heldCompletion is what an open card hold for this call's request_key says
 // about it: none (no hold), a replay of the hold's own call, the blank the
 // owner filled (accepted), or a refusal.
@@ -533,6 +642,9 @@ type heldCompletion struct {
 	// answeredBy is the person whose answer filled the blank (the card's
 	// answered_by_user): the owner, or on a team's card the member.
 	answeredBy int64
+	// fromPhone: that answer came from the phone's signed notification action
+	// (the device door), which showed the card's summary, not the card.
+	fromPhone bool
 }
 
 // completeHeld judges a call against the newest open card hold for its key —
@@ -582,25 +694,7 @@ func (s *Server) completeHeld(ctx context.Context, in agentDispatchIn, t *hostTa
 		return heldCompletion{refusal: fmt.Sprintf(agentDispatchHeldNone, in.RequestKey)}
 	}
 	c := heldCompletion{hold: h, detail: d}
-	asHeld := in
-	if t != nil {
-		asHeld.Target = call.withBlanks(d.Blanks).String()
-	}
-	asHeld.OwnerAsked = false
-	// A held runtime was held with NO model: the card chooses both.
-	if slices.Contains(d.Blanks, "runtime") {
-		asHeld.Model = ""
-	}
-	// A held repository was held with none: the repo card chooses it.
-	if slices.Contains(d.Blanks, blankRepo) {
-		asHeld.Repo = ""
-	}
-	// A clone settled after the hold (its host, repository or clone a blank)
-	// was held with none.
-	if cloneDependsOn(d.Blanks) {
-		asHeld.Clone = ""
-	}
-	if dispatchRequestHash(asHeld, prompt) != d.HeldHash {
+	if heldCallHash(d, in, t, prompt) != d.HeldHash {
 		c.refusal = fmt.Sprintf(agentDispatchHeldChanged, in.RequestKey)
 		return c
 	}
@@ -631,6 +725,10 @@ func (s *Server) completeHeld(ctx context.Context, in agentDispatchIn, t *hostTa
 		}
 	case blankApprove:
 		filled = approveValue
+	case blankPodModel:
+		if in.Target != "" {
+			filled = podChoiceValue(in.Target, in.Model)
+		}
 	}
 	if filled == "" {
 		c.refusal = fmt.Sprintf(agentDispatchHeldChanged, in.RequestKey)
@@ -662,6 +760,14 @@ func (s *Server) completeHeld(ctx context.Context, in agentDispatchIn, t *hostTa
 		c.refusal = fmt.Sprintf(agentDispatchHeldNone, in.RequestKey)
 		return c
 	}
+	// 🔴 A DECLINE BINDS FROM ANY DOOR: it starts nothing, so it is the one
+	// answer attention_answer records on an owner card
+	// (DeclineCardFromSession), and it is read before the door rule below,
+	// which guards what an answer can START.
+	if heldDeclines(d, ask.Options, ask.Answer) {
+		c.refusal = agentDispatchHeldDeclined
+		return c
+	}
 	if !ask.AnsweredVia.OwnerDoor() {
 		c.refusal = agentDispatchHeldDoor
 		return c
@@ -672,7 +778,13 @@ func (s *Server) completeHeld(ctx context.Context, in agentDispatchIn, t *hostTa
 	// refuses it before it is recorded (approvalSurfaceRefusal); this is the
 	// same rule read back from the stored row. The phone's whole card is a
 	// signed-in page (the browser door) and binds.
-	if isApprovalBlank(first) && ask.AnsweredVia.Via == attention.ViaDevice {
+	//
+	// 🔴 THE ONE EXCEPTION (operator decision on officer tasks): an approval
+	// card for a task a built-in officer filed (phoneApprovable) is answered
+	// from the phone's notification too — its two buttons, signed with the
+	// phone's step-up key, the brief summarised on the notification and bound
+	// here by the same held_hash as a tap.
+	if isApprovalBlank(first) && ask.AnsweredVia.Via == attention.ViaDevice && !phoneApprovable(d) {
 		c.refusal = agentDispatchHeldPushAction
 		return c
 	}
@@ -684,6 +796,7 @@ func (s *Server) completeHeld(ctx context.Context, in agentDispatchIn, t *hostTa
 		return c
 	}
 	c.answeredBy = ask.AnsweredByUser
+	c.fromPhone = ask.AnsweredVia.Via == attention.ViaDevice
 	chosen, label := "", ""
 	if i, ok := ask.ChosenOption(); ok {
 		if chosen, ok = d.Options[ask.Options[i]]; !ok {
@@ -696,6 +809,15 @@ func (s *Server) completeHeld(ctx context.Context, in agentDispatchIn, t *hostTa
 			c.refusal = fmt.Sprintf(agentDispatchHeldTypeID, call.Host)
 			return c
 		}
+		if chosen == podTypedModel {
+			c.refusal = agentDispatchHeldPodTypeID
+			return c
+		}
+	} else if id := strings.TrimSpace(ask.Answer); slices.Contains(slices.Collect(maps.Values(d.Options)), podTypedModel) &&
+		mirror.ValidSpawnModel(id) {
+		// THE TYPED ID on the pod model card: any OpenRouter id, on
+		// pod/gateway (pod_model_card.go), the owner's as a tap is.
+		chosen = podChoiceValue("pod/gateway", id)
 	} else if id := strings.TrimSpace(ask.Answer); slices.Contains(slices.Collect(maps.Values(d.Options)), cardTypedModel) &&
 		mirror.ValidSpawnModel(id) {
 		// 🔴 THE TYPED ID (decision 15): an answer that is no stored option
@@ -751,6 +873,14 @@ func (c heldCompletion) approvedByTap() bool {
 	return c.accepted && len(c.detail.Blanks) > 0 && isApprovalBlank(c.detail.Blanks[0]) && c.detail.OwnerMessage == 0
 }
 
+// approval is how the owner approved an accepted completion c's brief, for
+// the started agent's preface (renderApprovedBrief): who wrote it — the
+// chief, or muster for an officer's hand-off — and whether they saw it whole
+// (a tap on the card) or as the phone notification's summary.
+func (c heldCompletion) approval() briefApproval {
+	return briefApproval{handoff: c.detail.Handoff != nil, phone: c.fromPhone}
+}
+
 // toolHostDispatch is agent_dispatch for a host target (the caller,
 // toolAgentDispatch, has already answered the deployment's refusal). The ORDER
 // is the pod path's: the target's shape; request_key's; worker_pool and model;
@@ -758,6 +888,7 @@ func (c heldCompletion) approvedByTap() bool {
 // connectedRepo); then the owner's gate — owner_asked (ownerTurnFor, under the
 // reservation's lock) or a held card's owner-door tap — the task, the caps.
 func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentDispatchIn, t hostTarget) string {
+	asked := in // the call as it came: what a start that must wait keeps (startWaits)
 	owner := agentOwnerID(a)
 	refuse := func(msg string) string { return dispatchRefusal(msg, s.chiefBudgetNow(ctx)) }
 	st := s.hostDispatches()
@@ -788,14 +919,14 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 	}
 	// THE MODEL (design 2.2): "Mirrored with Claude <model>" runs Claude Code's
 	// own model (decision 18), so claude takes none; opencode needs an
-	// OpenRouter id; a runtime left for the card takes none (the card asks for
+	// OpenRouter id, and Codex runs its own too; a runtime left for the card takes none (the card asks for
 	// the runtime and the model together). Checked before anything is reserved.
-	switch t.Runtime {
-	case mirror.SpawnRuntimeClaude:
+	switch {
+	case t.Runtime != "" && !spawnNeedsModel(t.Runtime):
 		if in.Model != "" {
 			return refuse(agentDispatchModel)
 		}
-	case mirror.SpawnRuntimeOpenCode:
+	case t.Runtime != "":
 		if in.Model == "" {
 			h := firstNonBlank(t.Host, "<host>")
 			return refuse(fmt.Sprintf(agentDispatchHostModelNeeded, h, h))
@@ -842,10 +973,17 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 		typedMsg agents.ChatMessage
 		typedWhy string
 	)
-	if in.OwnerAsked {
-		typedMsg, typedWhy = s.dispatchTurnFor(ctx, a)
+	// 🔴 AN OFFICER'S TASK STARTS ONLY FROM THE CARD (operator decision B):
+	// owner_asked never counts on it — decided from the task just loaded
+	// above (a failed load already refused), never from a second read.
+	officerTask := onTask && isOfficerTask(task)
+	officerCard := officerTask || ownersCardOnly(ctx)
+	if in.OwnerAsked && !officerCard {
+		var so saySo
+		so, typedWhy = s.dispatchTurnFor(ctx, a)
+		typedMsg = so.msg
 	}
-	typed := in.OwnerAsked && typedWhy == ""
+	typed := in.OwnerAsked && typedWhy == "" && !officerCard
 	// A blank (or "?") repository is the approval card's to choose — outside
 	// the owner's typed turn only: in it, it is refused as it always was.
 	repoBlank := !typed && repoBlankOf(effective)
@@ -918,11 +1056,21 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 		return s.fileHeldDispatch(ctx, a, in, &t, []string{blankRepo}, prompt, 0, r)
 	}
 	byTap := comp.accepted
+	// A hand-off the owner's content policy started (content_policy_host.go):
+	// admitted only when the STORED claim and policy hold for this officer,
+	// host and repository — then it is the say-so a tap would be, and no card.
+	var autoPolicy int64
+	if !byTap && !typed && !held {
+		autoPolicy = s.autoStartAdmits(ctx, t, effective)
+	}
 	// 🔴 NEITHER TYPED NOR TAPPED: the owner is asked to approve the WHOLE
 	// request on a card (after the host and model cards, when the target has
 	// blanks) — never refused into a dead end, never started.
 	needCard := false
-	if !byTap && !typed {
+	if !byTap && !typed && autoPolicy == 0 {
+		if in.RequestKey == "" && officerCard {
+			return refuse(startCardKeyRefusal(officerTask, in.TaskID))
+		}
 		if in.RequestKey == "" {
 			return refuse(agentDispatchApproveKey)
 		}
@@ -981,7 +1129,8 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 			return cloneCard(false, true, typedMsg.ID)
 		}
 	}
-	approved := comp.approvedByTap()
+	tapped := comp.approvedByTap()
+	approved := tapped || autoPolicy > 0
 	detail := map[string]any{"kind": "host", "target": t.String(), plugins.DetailRequestKey: in.RequestKey,
 		plugins.DetailRequestHash: dispatchRequestHash(in, prompt), "repo": effective}
 	if in.RequestKey == "" {
@@ -994,9 +1143,13 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 	if byTap {
 		detail[plugins.DetailHeld] = comp.hold.ID
 	}
-	if approved {
+	if tapped {
 		// The audit row names the approval card the owner tapped.
 		detail["approved_on_card"] = comp.detail.AskID
+	}
+	if autoPolicy > 0 {
+		// …or the owner's content policy that started it with no tap.
+		detail["auto_started_by_policy"] = autoPolicy
 	}
 	if clone != "" {
 		detail["clone"] = clone
@@ -1009,9 +1162,10 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 	if !onTask {
 		var err error
 		if object, err = plugins.NewDispatchObject(); err != nil {
-			return refuse("the start could not be reserved")
+			return refuse(retryLater(ctx, "the start could not be reserved"))
 		}
 	}
+	var verified saySo // the say-so check read under the lock, if it read one
 	check := func() error {
 		if byTap {
 			// 🔴 SINGLE USE, UNDER THE LOCK: the hold re-read here, open and
@@ -1020,8 +1174,9 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 			if err != nil || h.ID != comp.hold.ID || !h.Open() {
 				return errTaskDispatch(fmt.Sprintf(agentDispatchHeldNone, in.RequestKey))
 			}
-		} else if !needCard {
-			msg, why := s.dispatchTurnFor(ctx, a)
+		} else if !needCard && autoPolicy == 0 {
+			so, why := s.dispatchTurnFor(ctx, a)
+			msg := so.msg
 			if why != "" {
 				k := ownerAskedNoTask
 				if onTask {
@@ -1032,7 +1187,9 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 				// first; TestATeamChiefsGateReleaseIsWordedForTheTeam).
 				return errTaskDispatch(ownerAskedRefusal(why, k))
 			}
+			verified = so
 			detail["owner_message"] = msg.ID
+			saySoDetail(detail, so)
 		}
 		if !onTask {
 			if needCard {
@@ -1047,26 +1204,43 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 		if notes.IsGated(n.Tags) {
 			return errTaskDispatch(fmt.Sprintf(agentDispatchHostGated, in.TaskID))
 		}
-		if why, err := s.chiefDispatchTaskRefusal(ctx, owner, n); err != nil {
+		if why, err := s.chiefDispatchTaskRefusal(ctx, owner, n, true); err != nil {
 			return err
 		} else if why != "" {
 			return errTaskDispatch(why)
 		}
 		task = n
+		// The officer rule, decided from THIS read under the lock. Only the
+		// tap of an APPROVAL card counts (approved, the pod's approvedByTap):
+		// a host, model or clone card's tap, or a hold filed in a typed turn,
+		// chose a blank and approved nothing.
+		if err := officerStartRule(n, approved, in.RequestKey); err != nil {
+			return err
+		}
+		// The lane the caps are counted in (officer_lane.go), from THIS read.
+		markDispatchLane(detail, n)
+		if why := s.officerLaneSwitchedOffFor(ctx, owner, n); why != "" {
+			return errTaskDispatch(why)
+		}
 		if needCard {
 			return errApprovalNeeded
 		}
 		return nil
 	}
-	var wireModel string
-	if t.Runtime == mirror.SpawnRuntimeOpenCode {
-		wireModel = mirror.SpawnModelWire(in.Model)
-	}
+	wireModel := spawnWireModel(t.Runtime, in.Model)
 	row := plugins.HostDispatchNew{Host: t.Host, Runtime: t.Runtime, Model: wireModel, Repo: effective, Base: in.Base, TaskID: in.TaskID}
 	if byTap {
 		row.HeldID = comp.hold.ID
 	}
-	res, hd, err := st.ReserveHostDispatch(ctx, object, detail, check, row)
+	var (
+		res plugins.ChiefDispatch
+		hd  plugins.HostDispatch
+	)
+	err := s.withRoom(ctx, owner, func() (*plugins.ChiefBudget, error) {
+		var err error
+		res, hd, err = st.ReserveHostDispatch(ctx, object, detail, check, row)
+		return res.Budget, err
+	})
 	var refusal errTaskDispatch
 	switch {
 	case err == nil:
@@ -1078,12 +1252,15 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 	case errors.Is(err, plugins.ErrRequestKeyReused):
 		return refuse(fmt.Sprintf(agentDispatchKeyReused, in.RequestKey))
 	case errors.Is(err, plugins.ErrChiefLiveCap):
-		return dispatchRefusal(chiefDispatchLiveCap, res.Budget)
+		return s.startWaits(ctx, a, asked, verified, false, res.Budget)
 	case errors.Is(err, plugins.ErrChiefDailyCap):
 		return dispatchRefusal(chiefDispatchDailyCap, res.Budget)
+	case isOfficerLaneCap(err):
+		msg, _ := officerLaneCapRefusal(err, res.Budget)
+		return msg
 	default:
 		s.logger.Printf("agent_dispatch: reserve a host start (%s): %v", object, err)
-		return refuse("the start could not be reserved")
+		return refuse(retryLater(ctx, "the start could not be reserved"))
 	}
 	if res.Replayed {
 		return s.hostReplayAnswer(ctx, t, res)
@@ -1091,8 +1268,14 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 	if res.Prior {
 		return s.alreadyDispatchedAnswer(ctx, a, in.TaskID, res)
 	}
+	var how *briefApproval
+	if tapped {
+		ap := comp.approval()
+		how = &ap
+	}
 	req := mirror.AgentSpawnReq{Runtime: t.Runtime, Repo: effective, Base: in.Base, Model: wireModel, Clone: clone,
-		Prompt: spawnPromptFor(t.Runtime, t.Host, effective, prompt, task, onTask, approved, s.hostSkipsPermissions(ctx, t.Host)), Name: spawnName(task, onTask, prompt)}
+		Prompt: spawnPromptFor(t.Runtime, t.Host, effective, prompt, task, onTask, how, s.hostSkipsPermissions(ctx, t.Host)), Name: spawnName(task, onTask, prompt)}
+	req.ContentToken = s.contentTokenForLaunch(ctx, hd, t, in.TaskID, onTask)
 	return s.spawnReserved(ctx, owner, t, hd, req, object, in.TaskID)
 }
 
@@ -1107,20 +1290,29 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 // relayed instructions, then the task — is cut to what is left between them;
 // the relay is cut BEFORE it is fenced, so its fence always closes.
 func spawnPrompt(runtime, host, repo, prompt string, task notes.Note, onTask, skip bool) string {
-	return spawnPromptFor(runtime, host, repo, prompt, task, onTask, false, skip)
+	return spawnPromptFor(runtime, host, repo, prompt, task, onTask, nil, skip)
 }
 
 // spawnPromptFor is spawnPrompt, the brief rendered as one the owner APPROVED
-// on a card (renderApprovedBrief) when approved, else as the chief's relay of
-// their typed message (renderChiefRelay).
-func spawnPromptFor(runtime, host, repo, prompt string, task notes.Note, onTask, approved, skip bool) string {
+// (renderApprovedBrief, saying how) when approved is set, else as the chief's
+// relay of their typed message (renderChiefRelay).
+func spawnPromptFor(runtime, host, repo, prompt string, task notes.Note, onTask bool, approved *briefApproval, skip bool) string {
 	render := renderChiefRelay
-	if approved {
-		render = renderApprovedBrief
+	if approved != nil {
+		how := *approved
+		render = func(text string, onTask bool) string { return renderApprovedBrief(text, onTask, how) }
 	}
+	return spawnPromptWith(runtime, host, repo, prompt, task, onTask, render, spawnRules(runtime, onTask), skip)
+}
+
+// spawnPromptWith is a host-spawned agent's first message with the brief
+// rendered by render and closed by rules: spawnPromptFor's (the chief's relay,
+// or a brief the owner approved, and spawnRules), or a start the owner's own
+// session approved (dispatch_hold_tools.go: renderSessionRelay and its rules).
+// The preface and the rules are never cut (spawnPrompt's header).
+func spawnPromptWith(runtime, host, repo, prompt string, task notes.Note, onTask bool, render func(string, bool) string, rules string, skip bool) string {
 	head := mirror.SpawnPreface + " on " + host + ", in a fresh git worktree of " + repo +
 		" (a branch of its own, cut from the remote). " + spawnPermissionSentence(runtime, skip)
-	rules := spawnRules(runtime, onTask)
 	room := mirror.MaxSpawnPrompt - len(head) - len("\n\n") - len(rules)
 	var relay string
 	if prompt != "" {
@@ -1160,7 +1352,9 @@ func spawnPromptFor(runtime, host, repo, prompt string, task notes.Note, onTask,
 //   - opencode has NO muster tool path at all, so it is told to end its
 //     final message with the done line (spawnDoneRule) when it finished, and
 //     to ask without it when it needs its owner; its host reads that line
-//     (host_dispatch_outcome.go). No muster tool name appears in its rules.
+//     (host_dispatch_outcome.go). No muster tool name appears in its rules;
+//   - Codex has them when its host's endpoint is up, and its host reads the same
+//     line either way: Claude Code's rules, and replyRules.
 func spawnRules(runtime string, onTask bool) string {
 	if runtime == mirror.SpawnRuntimeOpenCode {
 		if onTask {
@@ -1168,10 +1362,20 @@ func spawnRules(runtime string, onTask bool) string {
 		}
 		return spawnRulesOpenCodeNoTask
 	}
+	rules := chiefDispatchRulesNoTask
 	if onTask {
-		return chiefDispatchRules
+		rules = chiefDispatchRules
 	}
-	return chiefDispatchRulesNoTask
+	return replyRules(runtime, rules)
+}
+
+// replyRules is rules, which name muster's tools, for host runtime runtime: one whose
+// host reads its final reply may have none, and says how it ended there too.
+func replyRules(runtime, rules string) string {
+	if !readsReply(runtime) {
+		return rules
+	}
+	return rules + " If this session has no muster tools, leave out what needs them and say it in your final message. " + spawnDoneRule
 }
 
 // spawnDoneRule is what opencode is told about saying it finished, the done
@@ -1211,8 +1415,15 @@ const (
 const (
 	spawnPermissionClaudeSkip = "You run without permission prompts (Claude Code's bypassPermissions mode): you use tools without " +
 		"asking, and there is no owner approval step, so stay inside the task."
-	spawnNextClaudeSkip     = "It runs without permission prompts (Claude Code's bypassPermissions mode), so it uses tools without asking. Do not start another."
-	spawnPermissionClaude   = "You run in normal permission mode: your owner answers your asks on muster."
+	spawnNextClaudeSkip   = "It runs without permission prompts (Claude Code's bypassPermissions mode), so it uses tools without asking. Do not start another."
+	spawnPermissionClaude = "You run in normal permission mode: your owner answers your asks on muster."
+	// Codex's say what is true whether its host passes the bypass flag or not: what
+	// it asks before is then its owner's own Codex configuration's to say, which
+	// muster does not read.
+	spawnPermissionCodex = "What you ask before is set on this machine (your owner's Codex settings, or muster-mirror's): a request " +
+		"for approval waits for your owner, and where nothing asks there is no owner approval step, so stay inside the task."
+	spawnNextCodex = "What it asks before is set on that machine (your owner's Codex settings, or muster-mirror's); a request for " +
+		"approval waits for them. Do not start another."
 	spawnPermissionOpenCode = "You run without asking before you use tools, inside your owner's opencode deny rules; there is no owner " +
 		"approval step, so stay inside the task."
 	spawnNextClaude   = "It asks your owner before using tools, and those asks reach them on muster. Do not start another."
@@ -1222,6 +1433,8 @@ const (
 
 func spawnPermissionSentence(runtime string, skip bool) string {
 	switch {
+	case runtime == mirror.SpawnRuntimeCodex:
+		return spawnPermissionCodex
 	case runtime == mirror.SpawnRuntimeOpenCode:
 		return spawnPermissionOpenCode
 	case skip:
@@ -1232,6 +1445,8 @@ func spawnPermissionSentence(runtime string, skip bool) string {
 
 func spawnPermissionNext(runtime string, skip bool) string {
 	switch {
+	case runtime == mirror.SpawnRuntimeCodex:
+		return spawnNextCodex
 	case runtime == mirror.SpawnRuntimeOpenCode:
 		return spawnNextOpenCode
 	case skip:
@@ -1269,6 +1484,31 @@ func spawnName(task notes.Note, onTask bool, prompt string) string {
 	return strings.Join(f, " ")
 }
 
+// spawnOwnWordsCodes is the host refusal codes whose detail is the host's own
+// fixed text plus the repository's name, counts, and the base branch the
+// caller itself sent (mirrorhost's refuseSpawn calls for them): no_repo,
+// unavailable, bad_clone and bad_base. Any other code is never marked: failed
+// is the host's catch-all (and any refusal code the server does not know reads
+// as failed), and bad_model's detail can carry an OpenRouter catalogue's ids.
+var spawnOwnWordsCodes = map[string]bool{mirror.SpawnNoRepo: true, mirror.SpawnUnavailable: true, mirror.SpawnBadClone: true,
+	mirror.SpawnBadBase: true}
+
+// spawnRefusal is dispatchRefusal for a host's refusal of a reserved spawn
+// with code: the same {error, budget?}, plus toolErrOwnTextKey when the
+// refusal is in muster's and the owner's host's own words (spawnOwnWordsCodes)
+// — the mark that lets a confirmed dispatch_approve relay it to its session
+// (stepUpRefusalRelay's stepUpRelayOwnMarked).
+func spawnRefusal(code, sentence string, b *plugins.ChiefBudget) string {
+	out := map[string]any{"error": sentence}
+	if b != nil {
+		out["budget"] = b
+	}
+	if spawnOwnWordsCodes[code] {
+		out[toolErrOwnTextKey] = true
+	}
+	return toolJSON(out)
+}
+
 // spawnReserved sends the spawn for reserved host dispatch hd and answers the
 // chief: the window, a refusal (the row ended, the start released), or an
 // unconfirmed start (the row stays pending; the reconciler settles it).
@@ -1277,7 +1517,7 @@ func (s *Server) spawnReserved(ctx context.Context, owner int64, t hostTarget, h
 	sp, ok := s.ext.Mirror.(mirrorSpawner)
 	if !ok {
 		s.applySpawnReply(ctx, owner, t.Host, mirror.Msg{Type: mirror.TypeAgentSpawned, Dispatch: hd.ID, Refusal: mirror.SpawnUnavailable, Error: "this muster cannot reach hosts"})
-		return dispatchRefusal(spawnRefusalSentence(mirror.SpawnUnavailable, t.Host, t.Runtime, req.Repo, req.Base, "this muster cannot reach hosts"), s.chiefBudgetNow(ctx))
+		return spawnRefusal(mirror.SpawnUnavailable, spawnRefusalSentence(mirror.SpawnUnavailable, t.Host, t.Runtime, req.Repo, req.Base, "this muster cannot reach hosts"), s.chiefBudgetNow(ctx))
 	}
 	w, err := sp.SpawnAgent(ctx, t.Host, hd.ID, req)
 	var refused *mirror.SpawnRefusedError
@@ -1294,7 +1534,7 @@ func (s *Server) spawnReserved(ctx context.Context, owner int64, t hostTarget, h
 		out["next"] = "The host started the window but has not listed it yet; muster tracks it. Do not start another."
 	case errors.As(err, &refused):
 		s.applySpawnReply(ctx, owner, t.Host, mirror.Msg{Type: mirror.TypeAgentSpawned, Dispatch: hd.ID, Refusal: refused.Code, Error: refused.Detail})
-		return dispatchRefusal(spawnRefusalSentence(refused.Code, t.Host, t.Runtime, req.Repo, req.Base, refused.Detail), s.chiefBudgetNow(ctx))
+		return spawnRefusal(refused.Code, spawnRefusalSentence(refused.Code, t.Host, t.Runtime, req.Repo, req.Base, refused.Detail), s.chiefBudgetNow(ctx))
 	case errors.Is(err, mirror.ErrSpawnUnconfirmed):
 		out["status"] = "starting"
 		out["next"] = "muster has not heard back from " + t.Host + " yet; the agent may be starting. It is tracked and counted; " +
@@ -1303,7 +1543,7 @@ func (s *Server) spawnReserved(ctx context.Context, owner int64, t hostTarget, h
 		// Not sent (the host went offline between the check and the send): the
 		// row ends, and the start is released, as a refusal is.
 		s.applySpawnReply(ctx, owner, t.Host, mirror.Msg{Type: mirror.TypeAgentSpawned, Dispatch: hd.ID, Refusal: mirror.SpawnUnavailable, Error: "the host went offline"})
-		return dispatchRefusal(fmt.Sprintf(agentDispatchHostOff, t.Host), s.chiefBudgetNow(ctx))
+		return spawnRefusal(mirror.SpawnUnavailable, fmt.Sprintf(agentDispatchHostOff, t.Host), s.chiefBudgetNow(ctx))
 	}
 	if taskID > 0 {
 		out["task_id"] = taskID

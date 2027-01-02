@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/ZacxDev/muster/internal/officers/builtin"
 )
 
 // The wizard's templates (officer_templates.go, officers O-D): the catalogue,
@@ -85,8 +87,17 @@ func TestEachTemplatesStartingValues(t *testing.T) {
 		if len(errs) != 0 {
 			t.Errorf("%s as it stands is refused: %v", key, errs)
 		}
-		if in.Mode == nil || *in.Mode != "shadow" || string(in.Policy) != w.policy {
-			t.Errorf("%s: mode %v policy %s; want shadow and %s", key, in.Mode, in.Policy, w.policy)
+		// Its policy is the one above plus the template's own starter prompts
+		// (required of every type: builtin.CheckStarterPrompts).
+		rest, err := builtin.PolicyWithStarterPrompts(in.Policy, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if in.Mode == nil || *in.Mode != "shadow" || string(rest) != w.policy {
+			t.Errorf("%s: mode %v policy %s; want shadow and %s", key, in.Mode, rest, w.policy)
+		}
+		if got := builtin.StarterPrompts(in.Policy); len(got) == 0 || strings.Join(got, "|") != strings.Join(v.Starters, "|") {
+			t.Errorf("%s: starter prompts %q; want its own %q", key, got, v.Starters)
 		}
 	}
 }

@@ -17,9 +17,9 @@ import (
 // withdrawn").
 //
 // 🔴 A NOTIFICATION WHOSE THING IS GONE MUST GO WITH IT — or be declared as
-// one nothing ever withdraws. A fleet proposal's push stayed on a phone after
-// its proposal expired (its tap opened "That proposal expired"); connector
-// requests and plugin pairings had the same gap. Each was a tag family added
+// one nothing ever withdraws. A (since removed) fleet proposal's push stayed
+// on a phone after its proposal expired; connector requests and plugin
+// pairings had the same gap. Each was a tag family added
 // with a send and no withdrawal, and nothing noticed.
 //
 // So every tag family this package sends is found HERE, from the source —
@@ -59,7 +59,7 @@ func TestEveryPushTagFamilyIsDeclaredWithItsClearPath(t *testing.T) {
 	}
 	// Positive control: the scan sees the families this file's own story is
 	// about. A scan that found nothing would pass every check below.
-	for _, must := range []string{fleetPushTag, "connector-*", "pair-*", "attention-*"} {
+	for _, must := range []string{"connector-*", "pair-*", "attention-*"} {
 		if len(sent[must]) == 0 {
 			t.Fatalf("POSITIVE CONTROL: the scan found no site for %q; it is not reading the source (found %d sites)", must, len(sites))
 		}

@@ -157,6 +157,7 @@ func (s *Server) handlePageShareRotate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	metrics.PageShareDecisions.WithLabelValues("minted").Inc()
+	s.pageLiveRecheck(id)
 	for range old {
 		metrics.PageShareDecisions.WithLabelValues("revoked").Inc()
 	}
@@ -189,6 +190,7 @@ func (s *Server) handlePageShareRevoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if revoked {
+		s.pageLiveRecheck(id)
 		metrics.PageShareDecisions.WithLabelValues("revoked").Inc()
 		s.logger.Printf("pages: page %d: link %d revoked by its owner", id, l.ID)
 	}
@@ -215,7 +217,7 @@ func (s *Server) pageCardView(ctx context.Context, ref ui.PageToolRef) (ui.PageC
 		return ui.PageCardView{}, false
 	}
 	v := ui.PageCardView{ID: p.ID, Title: p.Title, Version: p.CurrentVersion, Kind: ui.PageCardKind(ref.Tool, ref.Status),
-		Reusable: s.ext.Pages.LinksReusable(), NoRevoke: !pageRevocable(ctx, p)}
+		Reusable: s.ext.Pages.LinksReusable(), NoRevoke: !pageRevocable(ctx, p), ChatShows: s.pagePreviewWords(ctx, p)}
 	if ref.Version > 0 {
 		v.Version = ref.Version
 	}

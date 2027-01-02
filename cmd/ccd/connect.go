@@ -70,7 +70,7 @@ func seedMCP(st map[string]any, connectURL, token string) {
 	servers[mcpServerName] = map[string]any{
 		"type":    "http",
 		"url":     strings.TrimRight(connectURL, "/") + "/mcp",
-		"headers": map[string]any{"X-Muster-Token": token},
+		"headers": map[string]any{"X-Muster-Token": token, headerCCStart: cliStartRef, headerCCLane: laneRef},
 	}
 	st["mcpServers"] = servers
 }
@@ -132,10 +132,6 @@ type agentConnector = podagent.AgentConnector
 
 func musterGET(ctx context.Context, base, token, path string, out any) error {
 	return podagent.MusterGET(ctx, base, token, path, out)
-}
-
-func musterPOST(ctx context.Context, base, token, path string, body any) error {
-	return podagent.MusterPOST(ctx, base, token, path, body)
 }
 
 // --- keeping git's routing in step with the grants ------------------------------

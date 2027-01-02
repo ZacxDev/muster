@@ -371,7 +371,8 @@ func upstreamError(ctx context.Context, err error) (int, string) {
 	switch cause := context.Cause(ctx); {
 	case errors.Is(cause, errPreviewClosed):
 		return http.StatusNotFound, codePreviewClosed
-	case errors.Is(cause, errSessionExpired):
+	case errors.Is(cause, errSessionExpired), errors.Is(cause, errShareEnded):
+		// A session share that ended is the guest's session expiring.
 		return http.StatusForbidden, codeSessionExpired
 	}
 	var re *tunnel.RefusedError
@@ -414,7 +415,7 @@ func (g *Gateway) proxyError(w http.ResponseWriter, r *http.Request, err error) 
 // the app — never buffered — and refused 413 when it passes the limit
 // (upstreamError). Each admitted request is a preview.request span and a
 // muster_preview_requests_total count; neither carries its path or query.
-func (g *Gateway) serveAdmitted(w http.ResponseWriter, r *http.Request, id string, exp time.Time) {
+func (g *Gateway) serveAdmitted(w http.ResponseWriter, r *http.Request, id string, exp time.Time, cut context.Context) {
 	tg := &proxyTarget{id: id}
 	sctx, span := telemetry.Start(r.Context(), "preview.request", attribute.String("muster.preview.kind", kindHost),
 		attribute.String("muster.preview.auth", authOwner))
@@ -477,6 +478,10 @@ func (g *Gateway) serveAdmitted(w http.ResponseWriter, r *http.Request, id strin
 	ctx, cancel := context.WithCancelCause(sctx)
 	defer cancel(nil)
 	defer context.AfterFunc(p.ctx, func() { cancel(errPreviewClosed) })()
+	if cut != nil {
+		// A session share's request (shares.go): cut when its share ends.
+		defer context.AfterFunc(cut, func() { cancel(errShareEnded) })()
+	}
 	defer g.clock.AfterFunc(exp.Sub(g.clock.Now()), func() { cancel(errSessionExpired) })()
 	tg.port, tg.t = p.Port, t
 	r = r.WithContext(context.WithValue(ctx, targetKey{}, tg))

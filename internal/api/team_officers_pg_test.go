@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"html"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -70,7 +71,7 @@ func TestAnOperatorCannotEditATeamCharter(t *testing.T) {
 		_, _ = w.pool.Exec(authz.System(context.Background()), `DELETE FROM officer_types WHERE owner_id = $1`, team)
 	})
 	page := "/teams/" + strconv.FormatInt(team, 10) + "/officers"
-	form := url.Values{"name": {"Marketing"}, "charter": {"team charter " + w.suffix}}.Encode()
+	form := url.Values{"name": {"Marketing"}, "charter": {"team charter " + w.suffix}, "starter_prompts": {tStarterLines}}.Encode()
 
 	// The manager defines it (CONTROL).
 	if rec := w.do(w.h, "POST", page+"/types/mk", form, cred{sessionUser: w.a.uid}); rec.Code != http.StatusSeeOther {
@@ -85,7 +86,7 @@ func TestAnOperatorCannotEditATeamCharter(t *testing.T) {
 		t.Fatalf("the team's operator reading its officers: %d, charter shown %v", rec.Code, strings.Contains(rec.Body.String(), "team charter "+w.suffix))
 	}
 	// …and cannot change it: the handler refuses,
-	forged := url.Values{"name": {"Marketing"}, "charter": {"operator charter"}}.Encode()
+	forged := url.Values{"name": {"Marketing"}, "charter": {"operator charter"}, "starter_prompts": {tStarterLines}}.Encode()
 	rec := w.do(w.h, "POST", page+"/types/mk", forged, cred{sessionUser: w.b.uid})
 	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), TeamOfficerManagerOnly) {
 		t.Errorf("the operator's charter write: %d; want 403 %q\n%.300s", rec.Code, TeamOfficerManagerOnly, rec.Body.String())
@@ -250,7 +251,7 @@ func TestATeamOfficersRuntimeAndAskAreTheTeams(t *testing.T) {
 	}
 
 	o := officers.Officer{ID: "marketing:team", Owner: team}
-	id, err := officerAsker{w.srv}.Raise(context.Background(), o, builtin.AskAbout{}, "Which launch date?", []string{"Monday", "Friday"}, false, time.Hour)
+	id, err := officerAsker{w.srv}.Raise(context.Background(), o, builtin.AskAbout{}, "Which launch date?", "", []string{"Monday", "Friday"}, false, time.Hour, nil)
 	if err != nil {
 		t.Fatalf("the team officer's ask: %v", err)
 	}
@@ -412,4 +413,76 @@ func TestATeamIsAnEscalationTargetOnlyOnItsOfficersPage(t *testing.T) {
 	if code, body := put(w.b.uid); code != http.StatusOK {
 		t.Errorf("control: A's personal API token naming a person on a team A is in: %d %.300s", code, body)
 	}
+}
+
+// TestATeamOfficerRefusalShowsNoDatabaseText (a real Postgres): a manager's
+// write the database refuses — one case per entry of teamOfficerConstraints:
+// a type key, name or charter its CHECKs refuse, an officer id, mode or
+// escalation list its CHECKs refuse, an officer whose type is missing —
+// answers 400 with the sentence that says what to change, and the page carries
+// none of the database's words (its message, the constraint's name). This is
+// the constraint NAMES the page's table is keyed by, measured: a CHECK's name
+// that drifted from the migrations would show the plain fallback here, not the
+// sentence (the foreign key's sentence is also its fallback's, so that case
+// pins the sentence only). CONTROL: the same type with a good key lands.
+//
+// 🔴 RED on the base branch: the page drew "builtin: invalid: new row for
+// relation \"officer_types\" violates check constraint …".
+func TestATeamOfficerRefusalShowsNoDatabaseText(t *testing.T) {
+	w := newIsoWorld(t)
+	team := w.aTeam
+	t.Cleanup(func() {
+		_, _ = w.pool.Exec(authz.System(context.Background()), `DELETE FROM officer_defs WHERE owner_id = $1`, team)
+		_, _ = w.pool.Exec(authz.System(context.Background()), `DELETE FROM officer_types WHERE owner_id = $1`, team)
+	})
+	page := "/teams/" + strconv.FormatInt(team, 10) + "/officers"
+	refused := func(what, path string, form url.Values, want string) {
+		t.Helper()
+		rec := w.do(w.h, "POST", path, form.Encode(), cred{sessionUser: w.a.uid})
+		body := rec.Body.String()
+		// The page escapes the sentence (problemNode): an apostrophe is &#39;.
+		shown := strings.Contains(body, html.EscapeString(want))
+		if rec.Code != http.StatusBadRequest || !shown {
+			t.Errorf("%s: %d, sentence shown %v; want 400 %q\n%.400s", what, rec.Code, shown, want, body)
+		}
+		main := mainOf(t, body)
+		for _, raw := range []string{"violates", "constraint", "relation", "builtin:", "officer_types", "officer_defs"} {
+			if strings.Contains(main, raw) {
+				t.Errorf("%s: the page carries the database's %q", what, raw)
+			}
+		}
+	}
+	refused("a key the check refuses", page+"/types/new", url.Values{"key": {"Bad Key"}, "name": {"Marketing"}, "charter": {"c"}, "starter_prompts": {tStarterLines}},
+		"Use only lower-case letters, numbers and single dashes in the key, at most 54 characters.")
+	refused("a name too long", page+"/types/new", url.Values{"key": {"mk"}, "name": {strings.Repeat("n", 201)}, "charter": {"c"}, "starter_prompts": {tStarterLines}},
+		"Shorten the name to 200 characters or fewer.")
+	// CONTROL: the same type, well formed, lands.
+	if rec := w.do(w.h, "POST", page+"/types/mk", url.Values{"name": {"Marketing"}, "charter": {"c"}, "starter_prompts": {tStarterLines}}.Encode(), cred{sessionUser: w.a.uid}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("control: a good type: %d %.300s", rec.Code, rec.Body.String())
+	}
+	// A type is never saved without its starter prompts (3 to 5 lines): the
+	// form says the rule in words.
+	refused("a type with no starter prompts", page+"/types/new", url.Values{"key": {"sp"}, "name": {"Starters"}, "charter": {"c"}},
+		StarterPromptsRefused)
+	refused("two starter prompts", page+"/types/mk", url.Values{"name": {"Marketing"}, "charter": {"c"}, "starter_prompts": {"One?\nTwo?"}},
+		StarterPromptsRefused)
+	refused("six starter prompts", page+"/types/mk", url.Values{"name": {"Marketing"}, "charter": {"c"}, "starter_prompts": {"1\n2\n3\n4\n5\n6"}},
+		StarterPromptsRefused)
+	refused("a mode the check refuses", page+"/defs/mk:a", url.Values{"mode": {"sometimes"}},
+		"Choose Live or Trial run.")
+	refused("a charter too long", page+"/types/new", url.Values{"key": {"ch"}, "name": {"Charter"}, "charter": {strings.Repeat("c", 32769)}, "starter_prompts": {tStarterLines}},
+		"Shorten the charter to 32768 characters or fewer.")
+	// The type (mk) exists, so only the officer id's own CHECK refuses it.
+	refused("an officer id the check refuses", page+"/defs/mk:Bad", url.Values{"mode": {"live"}},
+		"That officer's name cannot be saved: use lower-case letters, numbers and dashes.")
+	// This team itself, 21 times: within reach (escalationRefusal), past the
+	// column's cardinality CHECK.
+	esc := strings.TrimSuffix(strings.Repeat(strconv.FormatInt(team, 10)+",", 21), ",")
+	refused("too many escalations", page+"/defs/mk:a", url.Values{"mode": {"live"}, "escalate_to": {esc}},
+		"Escalate to holds at most 20 people or teams.")
+	// No type zz on the team: the foreign key. Its sentence is also the
+	// builtin.ErrNotFound fallback's, so this pins the sentence, not that the
+	// constraint's name still matches.
+	refused("an officer whose type is missing", page+"/defs/zz:a", url.Values{"mode": {"live"}},
+		TeamOfficerDefineTypeFirst)
 }

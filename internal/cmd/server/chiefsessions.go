@@ -6,7 +6,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/api"
+	"github.com/ZacxDev/muster/internal/mirror"
 )
 
 // ---------------------------------------------------------------------------
@@ -33,6 +35,9 @@ type chiefSessionsConfig struct {
 	Key        string
 	DailyUSD   float64
 	SessionUSD float64 // 0: no per-session cap
+	// FallbackModel is MUSTER_CHIEF_FALLBACK_MODEL in its stored form,
+	// openrouter/<vendor>/<model>; "" for the chief's last used model.
+	FallbackModel string
 }
 
 // applyChiefSessions reads the four variables. It runs after the struct
@@ -42,11 +47,12 @@ func (c *config) applyChiefSessions(getenv func(string) string) error {
 	key := strings.TrimSpace(getenv(envChiefSessionsKey))
 	daily := strings.TrimSpace(getenv(envChiefSessionsDailyUSD))
 	session := strings.TrimSpace(getenv(envChiefSessionsSessionUSD))
+	fallback := strings.TrimSpace(getenv(envChiefFallbackModel))
 	switch sw {
 	case "", "0":
 		var set []string
 		for _, v := range []struct{ name, val string }{{envChiefSessionsKey, key}, {envChiefSessionsDailyUSD, daily},
-			{envChiefSessionsSessionUSD, session}} {
+			{envChiefSessionsSessionUSD, session}, {envChiefFallbackModel, fallback}} {
 			if v.val != "" {
 				set = append(set, v.name)
 			}
@@ -84,8 +90,28 @@ func (c *config) applyChiefSessions(getenv func(string) string) error {
 		}
 		cs.SessionUSD = v
 	}
+	if fallback != "" {
+		m, err := fallbackModelOf(fallback)
+		if err != nil {
+			return fmt.Errorf("invalid %s %q: %v", envChiefFallbackModel, fallback, err)
+		}
+		cs.FallbackModel = m
+	}
 	c.ChiefSessions = cs
 	return nil
+}
+
+// fallbackModelOf is MUSTER_CHIEF_FALLBACK_MODEL in its stored form: an
+// OpenRouter model id, <vendor>/<model>, with or without the openrouter/
+// prefix. Its SHAPE only: whether OpenRouter's catalogue still lists it is
+// checked when a chat is opened on it (the session routes refuse a model the
+// catalogue does not hold), not at boot, which must not need the network.
+func fallbackModelOf(v string) (string, error) {
+	id := strings.TrimPrefix(v, agents.OpenRouterModelPrefix)
+	if !mirror.ValidSpawnModel(id) {
+		return "", fmt.Errorf("want an OpenRouter model id, <vendor>/<model> (openrouter/ in front is optional)")
+	}
+	return agents.OpenRouterModelPrefix + id, nil
 }
 
 // positiveUSD parses a dollar amount above 0.

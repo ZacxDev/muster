@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/plugins"
 )
 
@@ -26,7 +27,9 @@ import (
 //     anything in the window can set, so an agent that clears its window's
 //     @muster-dispatch option is still refused. An unreadable record refuses.
 //   - the caller's own window — as the host lists it — carries no dispatch
-//     tag (a spawn whose reply has not been recorded yet).
+//     tag (a spawn whose reply has not been recorded yet), and does not work in
+//     a directory the host made for an agent (mirror.Window.Started: a session
+//     reopened, of which muster never had the reply).
 //
 // A window that cannot be found is refused (the closed direction).
 //
@@ -64,6 +67,15 @@ func (s *Server) ownersOwnSession(ctx context.Context, c toolCaller) string {
 	if !c.mirroredSession() {
 		return notAMirroredSession
 	}
+	return s.notASpawnedSession(ctx, c)
+}
+
+// notASpawnedSession is ownersOwnSession past its caller check, for ANY
+// mirrored caller (a Claude Code or an opencode session): "" when neither the
+// server's record (spawnedByRecord) nor the caller's window says muster
+// started it, else the refusal. The one rule both ownersOwnSession and the
+// owner's-board task scope (taskScopeOf) ask.
+func (s *Server) notASpawnedSession(ctx context.Context, c toolCaller) string {
 	if why := s.spawnedByRecord(ctx, c); why != "" {
 		return why
 	}
@@ -87,7 +99,7 @@ func (s *Server) ownersOwnSession(ctx context.Context, c toolCaller) string {
 			if w.ID != c.mirrorWindow {
 				continue
 			}
-			if w.Dispatch > 0 {
+			if w.Dispatch > 0 || w.Started {
 				return ownerAuthoritySpawned
 			}
 			return ""
@@ -110,7 +122,10 @@ func (s *Server) spawnedByRecord(ctx context.Context, c toolCaller) string {
 	if st == nil {
 		return ""
 	}
-	host, sid := c.asker.MirrorHost, c.asker.MirrorSession
+	// A dispatch records its session's BARE id: an opencode caller's key
+	// carries its runtime's prefix (opencode:<id>), so it is read without it
+	// (mirror.SessionIDOf), or a session muster started there never matches.
+	host, sid := c.asker.MirrorHost, mirror.SessionIDOf(c.asker.MirrorSession)
 	_, err := st.HostDispatchForSession(ctx, host, sid)
 	switch {
 	case err == nil:

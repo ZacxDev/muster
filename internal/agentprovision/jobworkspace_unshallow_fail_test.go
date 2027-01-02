@@ -56,7 +56,7 @@ func tmpPacks(t *testing.T, dir string) []string {
 // seconds, returning its combined output and exit error.
 func runWorktreeScript(r worktreetest.Repo, root, id, sha, url, up, budget string) (string, error) {
 	args := append([]string{"-c", jobOverlayScript, "muster-job-worktree", r.Checkout, filepath.Join(root, ".muster-jobs", id),
-		sha, url, "7", "", up, "1", "", budget}, JobOverlayRootFiles...)
+		sha, url, "7", "", up, "1", "", budget, "", ""}, JobOverlayRootFiles...)
 	out, err := exec.Command("sh", args...).CombinedOutput()
 	return string(out), err
 }

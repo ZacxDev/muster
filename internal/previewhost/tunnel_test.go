@@ -1071,6 +1071,14 @@ func TestRepeatedBootIDsDoNotGrowPending(t *testing.T) {
 // spliced (the dial is where the test removes it): the re-check under the
 // reload's lock refuses with port_not_allowed instead of splicing a port no
 // longer allowed.
+//
+// DETERMINISTIC: the poll never ticks (Poll is an hour), so the test's own
+// reload is the only one. With the default 50 ms poll a tick that read the
+// OLD two-port file just before the dial hook rewrote it could apply that
+// stale list after the hook's reload, and the re-check then rightly allowed
+// the port (200). That stale apply is the host's to prevent (reloadMu, pinned
+// by TestConcurrentReloadsApplyTheNewerRead); this test is about the
+// re-check after the dial, so it keeps the poll out of the way.
 func TestAPortLeavingTheListBetweenCheckAndDialIsRefused(t *testing.T) {
 	a, _ := echoServer(t, "127.0.0.1:0")
 	gw := newFakeGateway(t, "b1")
@@ -1082,7 +1090,7 @@ func TestAPortLeavingTheListBetweenCheckAndDialIsRefused(t *testing.T) {
 		rig.h.reload()
 		return dialLoopback(ctx, port)
 	}
-	rig = startHost(t, portsJSON(a, 5173), HostConfig{dial: dial}, TunnelConfig{URLs: []string{gw.url}})
+	rig = startHost(t, portsJSON(a, 5173), HostConfig{dial: dial, Poll: time.Hour}, TunnelConfig{URLs: []string{gw.url}})
 	close(ready)
 	gt := gw.next(5 * time.Second)
 	if st, reason, rw := gt.connectRaw(wire.ConnectAuthority(a)); st != 403 || reason != wire.ReasonPortNotAllowed {
@@ -1090,6 +1098,57 @@ func TestAPortLeavingTheListBetweenCheckAndDialIsRefused(t *testing.T) {
 			rw.Close()
 		}
 		t.Fatalf("port removed between check and dial: %d %q; want 403 port_not_allowed", st, reason)
+	}
+}
+
+// TestConcurrentReloadsApplyTheNewerRead: two reloads at once (a second
+// Run's poll, the test's own reload beside the poll) must not apply an older
+// read of previews.json over a newer one. Reload A reads the two-port file
+// and parks inside its read; the file then drops port 3000 and reload B
+// runs. Without reloadMu, B reads and applies the one-port list while A is
+// parked, then A applies its stale two-port list last: port 3000 is allowed
+// again. With it, B waits for A, then reads and applies the newer file.
+//
+// The outcome with reloadMu does not depend on timing: B cannot read before
+// A has applied. bWait only bounds how long a correct host is given to show
+// B finishing early (without reloadMu B finishes in microseconds).
+func TestConcurrentReloadsApplyTheNewerRead(t *testing.T) {
+	const bWait = 500 * time.Millisecond
+	file := filepath.Join(t.TempDir(), FileName)
+	cfg := writePreviews(t, file, portsJSON(3000, 5173))
+	aRead, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	load := func(path string) (Config, error) {
+		c, err := Load(path)
+		if calls.Add(1) == 1 { // reload A: its read finishes last
+			close(aRead)
+			<-release
+		}
+		return c, err
+	}
+	h := NewHost(HostConfig{Config: cfg, File: file, load: load, Logger: log.New(io.Discard, "", 0)})
+	aDone, bDone := make(chan struct{}), make(chan struct{})
+	go func() { defer close(aDone); h.reload() }()
+	<-aRead
+	writePreviews(t, file, portsJSON(5173))
+	go func() { defer close(bDone); h.reload() }()
+	select {
+	case <-bDone:
+	case <-time.After(bWait):
+	}
+	close(release)
+	for _, ch := range []chan struct{}{aDone, bDone} {
+		select {
+		case <-ch:
+		case <-time.After(5 * time.Second):
+			t.Fatal("instrument: a reload never returned")
+		}
+	}
+	if got, _ := h.config(); got.Ports.String() != "5173" {
+		t.Fatalf("after concurrent reloads the allowlist is %q; want \"5173\" (an older read was applied last)", got.Ports.String())
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("instrument: %d reads of previews.json; want 2", calls.Load())
 	}
 }
 

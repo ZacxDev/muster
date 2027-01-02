@@ -29,7 +29,7 @@ import (
 // REPLY DRAFTS, THE OWNER'S AND THE PLUGIN'S HALVES (internal/plugins/drafts.go
 // holds the rules; reply_draft_tool.go is the chief's half).
 //
-//   - The OWNER decides on the Asks page's Reply drafts tab (/attention,
+//   - The OWNER decides on the Asks page's Reply drafts tab (/asks,
 //     asks_drafts.go — they used to be on /plugins): each pending draft is a card showing the
 //     message it answers (untrusted, escaped) and the EXACT text that will be
 //     sent (textscreen.VisibleEscape, with its length). Approve needs a FRESH
@@ -155,7 +155,7 @@ func (s *Server) handlePluginDraftClaim(w http.ResponseWriter, r *http.Request) 
 }
 
 // handlePluginDraftResult is POST /plugin/v1/drafts/{id}/result {ok,
-// external_ref, detail, nothing_sent?, transient?}: settle a draft this plugin
+// external_ref, detail, nothing_sent?, transient?, post_id?}: settle a draft this plugin
 // claimed as sent (ok) or failed. 200 {draft_id, status}; a failed outbound
 // draft whose result said nothing_sent and transient is retried on its own
 // (plugins draft_retry.go), as a new draft the next claim hands out. The same
@@ -176,6 +176,7 @@ func (s *Server) handlePluginDraftResult(w http.ResponseWriter, r *http.Request)
 		RetryAt     json.RawMessage `json:"retry_at"`
 		NothingSent bool            `json:"nothing_sent"`
 		Transient   bool            `json:"transient"`
+		PostID      string          `json:"post_id"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, plugins.MaxResultRequestBytes)).Decode(&in); err != nil || in.OK == nil {
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": `the body is {"ok": true|false, "external_ref", "detail", "nothing_sent"?, "transient"?}`})
@@ -183,10 +184,15 @@ func (s *Server) handlePluginDraftResult(w http.ResponseWriter, r *http.Request)
 	}
 	p := pluginFromContext(r.Context())
 	d, fresh, err := s.ext.Plugins.FinishDraft(r.Context(), p.ID, id, plugins.DraftResult{OK: *in.OK, ExternalRef: in.ExternalRef, Detail: in.Detail,
-		NothingSent: in.NothingSent, Transient: in.Transient})
+		NothingSent: in.NothingSent, Transient: in.Transient, PostID: in.PostID})
 	switch {
 	case err == nil:
 		s.draftStatusMoved(messagesOwner(p), d.ID)
+		if fresh && d.RetryOf != nil {
+			// A retry chain's attempt is out of the claim's hands: the phone's
+			// "Stop retrying" on it would decide nothing (phone_decisions.go).
+			s.settlePhoneDecisions(r.Context(), messagesOwner(p), strconv.FormatInt(d.ID, 10), phoneDecideRetrying)
+		}
 		if fresh && d.Status == plugins.DraftFailed {
 			// Once, on the result that made it failed: a repeat changes nothing.
 			// 🔴 A FAILURE WITH A SUCCESSOR (plugin_draft_retry.go) is not a
@@ -277,6 +283,7 @@ func (s *Server) handlePluginDraftChecks(w http.ResponseWriter, r *http.Request)
 		s.writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "the drafts could not be read"})
 		return
 	}
+	s.withTaskMediaPaths(r.Context(), list)
 	s.writeJSON(w, http.StatusOK, map[string]any{"drafts": list})
 }
 
@@ -557,32 +564,43 @@ func (s *Server) draftStatusMoved(owner, id int64) {
 // message queued: the chief is not taking turns, and the next claim will try
 // again. One retry per owner at a time in this process.
 func (s *Server) retryQueuedPluginMessages(r *http.Request, p plugins.Plugin) {
-	if s.pluginDeliverer == nil || messagesOwner(p) <= 0 {
+	s.retryQueuedForOwner(r.Context(), messagesOwner(p))
+}
+
+// retryQueuedForOwner is retryQueuedPluginMessages for owner, from a context
+// acting as that owner: a plugin's claim, or the chief on a host's window
+// seen idle (chief_host_turns.go retryHostChiefTurns).
+func (s *Server) retryQueuedForOwner(parent context.Context, owner int64) {
+	if s.pluginDeliverer == nil || owner <= 0 || s.ext.Plugins == nil {
 		return
 	}
-	if _, busy := s.pluginRetrying.LoadOrStore(messagesOwner(p), true); busy {
+	if _, busy := s.pluginRetrying.LoadOrStore(owner, true); busy {
 		return
 	}
-	ctx, cancel := s.streamContext(context.WithoutCancel(r.Context()))
+	ctx, cancel := s.streamContext(context.WithoutCancel(parent))
 	s.pluginInFlight.Add(1)
 	safeGoDone(s.logger, "plugin retry", &s.pluginInFlight, func() {
 		defer cancel()
-		defer s.pluginRetrying.Delete(messagesOwner(p))
-		msgs, err := s.ext.Plugins.QueuedForOwner(ctx, messagesOwner(p), pluginRetryBatch)
+		defer s.pluginRetrying.Delete(owner)
+		msgs, err := s.retryablePluginMessages(ctx, owner)
 		if err != nil {
-			s.logger.Printf("plugins: owner %d: list queued messages: %v", messagesOwner(p), err)
+			s.logger.Printf("plugins: owner %d: list queued messages: %v", owner, err)
 			return
 		}
 		if len(msgs) == 0 {
 			return
 		}
-		chief, err := s.chiefAgent(ctx)
+		// The chief a turn is delivered to: a chief on a host too (turnChief).
+		chief, err := s.turnChief(ctx)
 		if err != nil && !errors.Is(err, ErrNoChief) {
-			s.logger.Printf("plugins: owner %d retry: resolve the chief: %v", messagesOwner(p), err)
+			s.logger.Printf("plugins: owner %d retry: resolve the chief: %v", owner, err)
 		}
+		// Stops at the chief's own refusal (busy, not running); never at one
+		// message's (plugins.Deliverer.DeliverQueued).
+		s.pluginDeliverer.DeliverQueued(ctx, msgs, chief)
 		for _, m := range msgs {
-			if s.pluginDeliverer.Deliver(ctx, m.PluginID, m.ID, chief).Outcome == plugins.OutcomePending {
-				return
+			if plugins.IsTaskEvent(m) {
+				s.taskTurnEnded(ctx, m.ID)
 			}
 		}
 	})
@@ -618,7 +636,7 @@ func (s *Server) decideDraft(w http.ResponseWriter, r *http.Request, how string)
 	// page as `return`: the decision is THIS one, and only where the browser
 	// lands differs.
 	back, onOfficer := officerReturn(r)
-	if how != "reject" && !stepup.Fresh(r.Context(), s.stepUpNow()) {
+	if how != "reject" && !stepup.Admit(r.Context(), s.stepUpNow()) {
 		if isDocumentNavigation(r) {
 			w.Header().Set("X-Muster-Step-Up", "required")
 			if onOfficer && s.renderOfficerReturn(w, r, back, http.StatusForbidden, DraftStepUpRequired) {
@@ -736,6 +754,9 @@ func (s *Server) decideDraftQuoting(ctx context.Context, id int64, dec plugins.D
 		owner = requestOwner(ctx) // a store that does not read the column (a test fake)
 	}
 	s.draftSettled(owner, d.ID)
+	// Its phone decision cards go with it (phone_decisions.go): decided on
+	// any door, the phone's buttons would decide nothing.
+	s.settlePhoneDecisions(ctx, owner, strconv.FormatInt(d.ID, 10), phoneDecideDraft, phoneDecideRetrying, phoneDecideRetryEnded)
 	// 🔴 AND EVERY OPEN STEP-UP CARD ABOUT IT SETTLES (stepup_draft_actions.go):
 	// it leaves the Open feed saying what was decided and where, and a Confirm
 	// on the phone afterwards is refused as not open.
@@ -928,6 +949,8 @@ func draftStatusText(d plugins.Draft) string {
 		return "Replaced by a newer draft, or another reply to this message was sent"
 	case plugins.DraftExpired:
 		return "Expired unsent"
+	case plugins.DraftShadow:
+		return "Would have sent · its officer is in shadow mode, so nothing was sent"
 	}
 	return string(d.Status)
 }
@@ -1081,7 +1104,7 @@ func draftCardHTMLIn(c plugins.DraftCard, now time.Time, p cardPlace) string {
 	}
 	b.WriteString(p.requestContext)
 	pills := []string{
-		`<span class="` + ui.AsksPillClass + ` whitespace-normal" data-draft-state>` + esc(draftStatusText(d)) + `</span>`,
+		`<span class="` + ui.DraftStatePillClass + `" data-draft-state>` + esc(draftStatusText(d)) + `</span>`,
 	}
 	if exp := draftExpiryText(d, now); exp != "" {
 		pills = append(pills, `<span class="`+ui.AsksPillClass+`" data-draft-expiry><time datetime="`+d.ExpiresAt.UTC().Format(time.RFC3339)+`">`+esc(exp)+`</time></span>`)

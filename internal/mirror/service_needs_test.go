@@ -27,30 +27,33 @@ import (
 // TestEveryServiceMethodSaysItsNeed fails when a method that reads its owner
 // is added, removed or changes how, so a new one is a decision.
 var serviceNeeds = map[string]string{
-	"AgentState":         "viewer",
-	"WatchWindow":        "viewer",
-	"ScrollWindow":       "viewer",
-	"SubagentTail":       "viewer",
-	"HostRanks":          "viewer",
-	"AttachWindow":       "need",
-	"SpawnAgent":         "operator",
-	"CloseAgent":         "operator",
-	"PasteWindow":        "operator",
-	"CatalogWindow":      "operator",
-	"CancelAsk":          "operator",
-	"AnswerWindow":       "operator",
-	"AgentClones":        "operator",
-	"AnswerOpenCodeAsk":  "operator",
-	"OpenCodeForm":       "operator",
-	"AnswerOpenCodeForm": "operator",
-	"SpawnResume":        "operator",
-	"Hosts":              "own",
-	"VisibleHosts":       "own",
-	"HostToken":          "own",
-	"LiveTokenHosts":     "own",
-	"HeldReplacements":   "own",
-	"ConfirmCode":        "own",
-	"HeldHere":           "own",
+	"AgentState":           "viewer",
+	"WatchWindow":          "viewer",
+	"ScrollWindow":         "viewer",
+	"SubagentTail":         "viewer",
+	"HostRanks":            "viewer",
+	"AttachWindow":         "need",
+	"SpawnAgent":           "operator",
+	"CloseAgent":           "operator",
+	"PasteWindow":          "operator",
+	"CatalogWindow":        "operator",
+	"CancelAsk":            "operator",
+	"AnswerWindow":         "operator",
+	"AgentClones":          "operator",
+	"AnswerOpenCodeAsk":    "operator",
+	"OpenCodeForm":         "operator",
+	"AnswerOpenCodeForm":   "operator",
+	"DismissCodexQuestion": "operator",
+	"SpawnResume":          "operator",
+	"Hosts":                "own",
+	"CairnArc":             "own",
+	"CairnSearch":          "own",
+	"VisibleHosts":         "own",
+	"HostToken":            "own",
+	"LiveTokenHosts":       "own",
+	"HeldReplacements":     "own",
+	"ConfirmCode":          "own",
+	"HeldHere":             "own",
 }
 
 // TestEveryServiceMethodSaysItsNeed walks this package's Service methods and
@@ -99,9 +102,11 @@ func TestEveryServiceMethodSaysItsNeed(t *testing.T) {
 				switch id.Name {
 				case "owner":
 					classes = append(classes, "own")
-				case "access":
+				case "access", "accessWindow":
+					// accessWindow (a method naming one window) is access with
+					// a session grant's arm: the same need, at the same place.
 					class := "need"
-					if len(call.Args) == 2 {
+					if len(call.Args) >= 2 {
 						if sel, ok := call.Args[1].(*ast.SelectorExpr); ok {
 							switch sel.Sel.Name {
 							case "TeamViewer":

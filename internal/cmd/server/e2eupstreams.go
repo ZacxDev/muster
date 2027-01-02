@@ -25,6 +25,9 @@ func init() {
 	if u := os.Getenv(envE2EOpenRouterModels); u != "" {
 		api.UseOpenRouterModelsURL(u)
 	}
+	// Chat inside previews: a fake OpenRouter (key management and messages),
+	// e2e/tests/preview-chat.spec.ts.
+	e2ePreviewChatAPI = os.Getenv(envE2EOpenRouterAPI)
 	// The suggested replies' model: a fake chat-completions endpoint the spec
 	// runs (e2e/tests/suggested-replies.spec.ts), on a fixed invented key, so
 	// no owner needs an OpenRouter key and nothing real is ever called.

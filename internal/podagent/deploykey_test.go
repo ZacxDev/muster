@@ -173,3 +173,50 @@ func TestTheHolderCommandIsTheScriptInALoop(t *testing.T) {
 		t.Fatal("a key path the ssh command would have to quote was accepted")
 	}
 }
+
+// TestTheHolderRefreshesTheMirrorsDefaultBranchForEveryJob: a mirror cloned
+// when trunk was at one commit, asked for a pull request after trunk moved,
+// has its default branch at trunk's NEW tip (the job script keeps that tip as
+// common ground for its fetches from the mirror). The control is the mirror's
+// trunk before the job: the old tip, so the fixture does move it.
+func TestTheHolderRefreshesTheMirrorsDefaultBranchForEveryJob(t *testing.T) {
+	gh := localGitHub(t)
+	publish(t, gh, "o/r", map[string]string{"README": "one\n"})
+	worktreetest.FakeSSH(t, os.Getenv("PATH"), gh, false)
+	keyDir := t.TempDir()
+	key, hosts := filepath.Join(keyDir, "ssh-privatekey"), filepath.Join(keyDir, "known_hosts")
+	if err := os.WriteFile(key, []byte("fixture-deploy-key-bytes-77a0\n"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hosts, []byte(GitHubKnownHosts), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	mirror := filepath.Join(t.TempDir(), "shared", "repo.git")
+	if out, err := runMirrorScript(t, mirror, key, hosts, "", ""); err != nil {
+		t.Fatalf("mirror: %v: %s", err, out)
+	}
+	old := gitT(t, mirror, "rev-parse", "HEAD")
+
+	bare := filepath.Join(gh, "o", "r.git")
+	work := filepath.Join(t.TempDir(), "work")
+	gitT(t, "", "clone", "-q", bare, work)
+	for _, f := range []string{"two", "three"} {
+		if err := os.WriteFile(filepath.Join(work, f), []byte(f+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitT(t, work, "add", "--", f)
+		gitT(t, work, "commit", "-q", "-m", f)
+	}
+	tip := gitT(t, work, "rev-parse", "HEAD")
+	gitT(t, work, "push", "-q", "origin", "HEAD:trunk", "HEAD:refs/pull/7/head")
+	if got := gitT(t, mirror, "rev-parse", "HEAD"); got != old || got == tip {
+		t.Fatalf("control: the mirror's trunk is %s before the job, want the clone's %s", got, old)
+	}
+
+	if out, err := runMirrorScript(t, mirror, key, hosts, "7", ""); err != nil {
+		t.Fatalf("job: %v: %s", err, out)
+	}
+	if got := gitT(t, mirror, "rev-parse", "HEAD"); got != tip {
+		t.Fatalf("the mirror's default branch is %s after the job, want trunk's tip %s (it was %s)", got, tip, old)
+	}
+}

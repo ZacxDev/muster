@@ -80,7 +80,7 @@ func RenderMorningReport(w io.Writer, v MorningReportView) error {
 
 func morningReport(v MorningReportView) g.Node {
 	if v.Missing {
-		return Section(Class("flex flex-col gap-3 p-4"), g.Attr("data-testid", "morning-report"),
+		return Section(Class("flex flex-col gap-3 py-4 "+proseWidth()), g.Attr("data-testid", "morning-report"),
 			H1(Class("text-base font-semibold text-fg"), g.Text("Morning report")),
 			P(Class("text-sm text-fg2"), g.Attr("data-testid", "morning-missing"),
 				g.Text("There is no report for this day yet. One is written every morning; you are notified only when something happened overnight.")),
@@ -90,16 +90,21 @@ func morningReport(v MorningReportView) g.Node {
 	if v.Quiet {
 		intro += " Nothing happened, so no notification was sent."
 	}
-	return Section(Class("mx-auto flex w-full max-w-2xl flex-col gap-4 p-4"), g.Attr("data-testid", "morning-report"),
-		Div(Class("flex flex-col gap-1"),
+	// The report's sections flow into columns as the page widens (the
+	// card grid, NavCardGridClass): what waits on you, what was done, what is
+	// stuck and the usage, side by side on a wide screen.
+	return Section(Class("flex w-full min-w-0 flex-col gap-4 py-4"), g.Attr("data-testid", "morning-report"),
+		Div(Class("flex flex-col gap-1 "+proseWidth()),
 			H1(Class("text-balance text-base font-semibold text-fg"), g.Text("While you were away")),
 			P(Class("text-sm text-fg2"), g.Text(v.Heading+". "+intro)),
 		),
-		g.If(v.Notice != "", P(Class("rounded-lg bg-s2 px-3 py-2 text-sm text-fg"), g.Attr("role", "status"), g.Text(v.Notice))),
-		morningQuestions(v),
-		morningLines(MorningSectionDone, "Done overnight", "Nothing was finished overnight.", v.Done),
-		morningLines(MorningSectionStuck, "Stuck", "Nothing is stuck.", v.Stuck),
-		morningUsage(v),
+		g.If(v.Notice != "", P(Class("rounded-lg bg-s2 px-3 py-2 text-sm text-fg "+proseWidth()), g.Attr("role", "status"), g.Text(v.Notice))),
+		Div(Class(NavCardGridClass),
+			morningQuestions(v),
+			morningLines(MorningSectionDone, "Done overnight", "Nothing was finished overnight.", v.Done),
+			morningLines(MorningSectionStuck, "Stuck", "Nothing is stuck.", v.Stuck),
+			morningUsage(v),
+		),
 	)
 }
 

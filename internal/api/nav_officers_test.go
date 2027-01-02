@@ -62,13 +62,14 @@ func TestTheSidebarsOfficerFieldIsTheServersBindingRule(t *testing.T) {
 // navCountingReads is navOfficerReads that counts its calls, answering fixed
 // maps or failing.
 type navCountingReads struct {
-	counts, spends, unreads, raises int
-	countErr, spendErr, unreadErr   error
-	queued                          map[builtin.OfficerRef]int
-	spent                           map[builtin.OfficerRef]float64
-	raised                          map[builtin.OfficerRef]float64
-	unread                          map[builtin.OfficerRef]int
-	countOwners                     [][]int64
+	counts, spends, unreads, raises, stateReads int
+	countErr, spendErr, unreadErr, stateErr     error
+	states                                      map[builtin.OfficerRef]builtin.NavState
+	queued                                      map[builtin.OfficerRef]int
+	spent                                       map[builtin.OfficerRef]float64
+	caps                                        map[builtin.OfficerRef]officers.DailyCap
+	unread                                      map[builtin.OfficerRef]int
+	countOwners                                 [][]int64
 }
 
 func (c *navCountingReads) UnreadCounts(context.Context, []int64, time.Time) (map[builtin.OfficerRef]int, error) {
@@ -77,6 +78,14 @@ func (c *navCountingReads) UnreadCounts(context.Context, []int64, time.Time) (ma
 		return nil, c.unreadErr
 	}
 	return c.unread, nil
+}
+
+func (c *navCountingReads) NavStates(context.Context, []int64, time.Time) (map[builtin.OfficerRef]builtin.NavState, error) {
+	c.stateReads++
+	if c.stateErr != nil {
+		return nil, c.stateErr
+	}
+	return c.states, nil
 }
 
 func (c *navCountingReads) ItemCounts(_ context.Context, owners []int64, _ []string) (map[builtin.OfficerRef]int, error) {
@@ -96,9 +105,9 @@ func (c *navCountingReads) SpentOn(context.Context, []int64, time.Time) (map[bui
 	return c.spent, nil
 }
 
-func (c *navCountingReads) RaisedCapsOn(context.Context, []int64, time.Time) (map[builtin.OfficerRef]float64, error) {
+func (c *navCountingReads) DailyCapsOn(context.Context, []int64, time.Time) (map[builtin.OfficerRef]officers.DailyCap, error) {
 	c.raises++
-	return c.raised, nil
+	return c.caps, nil
 }
 
 const navTeam int64 = 900
@@ -115,13 +124,13 @@ func navRosterServer(t *testing.T, n int) *Server {
 	for i := 0; i < n; i++ {
 		o := officers.Officer{ID: "scout:area" + string(rune('a'+i)), Owner: 1, MaxInstances: 1, Backend: officers.BackendBuiltin}
 		if i%2 == 0 {
-			o.Budget.DailyUSD = 7.5 + float64(i)
+			o.Budget.DeclaredUSD = 7.5 + float64(i)
 		}
 		env = append(env, o)
 	}
 	env = append(env,
-		officers.Officer{ID: "ops:watch", Owner: navTeam, MaxInstances: 1, Backend: officers.BackendBuiltin, Budget: officers.Budget{DailyUSD: 9}},
-		officers.Officer{ID: "hidden:other", Owner: 77, MaxInstances: 1, Backend: officers.BackendBuiltin, Budget: officers.Budget{DailyUSD: 3}},
+		officers.Officer{ID: "ops:watch", Owner: navTeam, MaxInstances: 1, Backend: officers.BackendBuiltin, Budget: officers.Budget{DeclaredUSD: 9}},
+		officers.Officer{ID: "hidden:other", Owner: 77, MaxInstances: 1, Backend: officers.BackendBuiltin, Budget: officers.Budget{DeclaredUSD: 3}},
 	)
 	s.officerRT = &officerRuntime{reg: officers.NewRegistry(env), env: env, now: func() time.Time { return time.Date(2000, 1, 2, 3, 0, 0, 0, time.UTC) },
 		loaded: true, declared: map[string]declaredState{
@@ -236,5 +245,48 @@ func TestNoOfficerStoreNoRoster(t *testing.T) {
 	s := navRosterServer(t, 2)
 	if got := s.navOfficers(navViewer(t)); got != nil {
 		t.Errorf("roster with the officer store off: %+v", got)
+	}
+}
+
+// TestTheOfficersSectionIsDrawnExactlyWhenTheRosterHasRows: for every viewer the
+// in-memory check that draws the sidebar's Officers section (navOfficersVisible,
+// ui.Features.OfficerRows and OfficerCount) counts exactly the rows of the
+// roster the section lists — over viewers who see their own officers (1), only a team's (a
+// member of navTeam who owns none), only another user's own (77), and none at
+// all (42). With the officer store off it is no for everyone, as the roster
+// is empty then too (TestNoOfficerStoreNoRoster).
+func TestTheOfficersSectionIsDrawnExactlyWhenTheRosterHasRows(t *testing.T) {
+	s := navRosterServer(t, 2)
+	s.officerStore = &builtin.Store{} // officersOn: never read by either side here
+	viewer := func(uid int64, team bool) context.Context {
+		p := authz.Principal{UserID: uid, Role: authz.RoleMember, Via: authz.ViaSession}
+		if team {
+			ms, err := authz.NewMemberships([]authz.Membership{{Team: navTeam, Role: authz.TeamViewer}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.Teams = ms
+		}
+		return authz.WithPrincipal(context.Background(), p)
+	}
+	for _, c := range []struct {
+		name string
+		ctx  context.Context
+		want bool
+	}{
+		{"own officers", viewer(1, false), true},
+		{"a team's only", viewer(43, true), true},
+		{"another user's own", viewer(77, false), true},
+		{"none", viewer(42, false), false},
+	} {
+		rows := len(s.navOfficerRoster(c.ctx, &navCountingReads{}))
+		got := s.navOfficersVisible(c.ctx)
+		if got > 0 != c.want || got != rows {
+			t.Errorf("%s: the section counts %d, the roster has %d rows (want drawn = %v)", c.name, got, rows, c.want)
+		}
+	}
+	s.officerStore = nil
+	if s.navOfficersVisible(viewer(1, false)) != 0 {
+		t.Error("the Officers section is drawn with the officer store off")
 	}
 }

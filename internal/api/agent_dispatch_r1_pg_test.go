@@ -22,7 +22,7 @@ import (
 // TestTheAttentionOfferNamesATargetAndTheOwnersClickBindsIt: the click path.
 // task_route_attention offers agent_dispatch once per target that exists now
 // (each label names its target); the owner picks the pod/gateway one on
-// /attention; that answer reaches the chief on a turn the owner did not type,
+// /asks; that answer reaches the chief on a turn the owner did not type,
 // so owner_asked cannot be passed — and agent_dispatch on the task, with no
 // owner_asked and EXACTLY the target the owner chose, starts that agent. Any
 // other target on that task is refused with the owner's choice named.
@@ -32,7 +32,7 @@ func TestTheAttentionOfferNamesATargetAndTheOwnersClickBindsIt(t *testing.T) {
 	text := f.call(f.chief, taskRouteAttentionTool, map[string]any{"task_id": n.ID, "note": "where should it run?"})
 	var out struct {
 		ID      int64    `json:"id"`
-		Offered []string `json:"actions_offered"`
+		Offered offeredTools `json:"actions_offered"`
 	}
 	if err := json.Unmarshal([]byte(text), &out); err != nil || out.ID <= 0 {
 		t.Fatalf("task_route_attention: %s", text)
@@ -41,7 +41,7 @@ func TestTheAttentionOfferNamesATargetAndTheOwnersClickBindsIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"agent_dispatch on pod/gateway: start a new agent on it", "agent_dispatch on pod/claude-code: start a new agent on it"}
+	want := []string{"Start a new agent on OpenRouter", "Start a new agent on Claude Code"}
 	if strings.Join(ask.Options, "|") != strings.Join(want, "|") {
 		t.Fatalf("the ask's options %q\nwant one per target %q", ask.Options, want)
 	}

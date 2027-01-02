@@ -84,7 +84,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ZacxDev/muster/internal/cichecks"
 	"github.com/ZacxDev/muster/internal/connectors"
 	"github.com/ZacxDev/muster/internal/github"
 )
@@ -499,6 +498,33 @@ func agentMintRequest(repoName string, access Access) mintRequest {
 	return mintRequest{Repositories: []string{repoName}, Permissions: p}
 }
 
+// OwnToken is a token for repo with every permission THIS App was granted, for
+// an App that serves one purpose of muster's own (the Lander's: internal/api
+// lander.go), whose grants are that purpose's and nothing more. 🔴 NEVER FOR AN
+// AGENT: agentMintRequest is the agents', and names each permission.
+func (a *App) OwnToken(ctx context.Context, repo string) (string, error) {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+		return "", fmt.Errorf("%w: %q is not owner/name", connectors.ErrTargetRefused, repo)
+	}
+	key := tokenKey{repo: "own:" + strings.ToLower(repo)}
+	a.mintMu.Lock()
+	defer a.mintMu.Unlock()
+	if t, ok := a.cached(key); ok {
+		return t, nil
+	}
+	inst, err := a.installationFor(ctx, owner)
+	if err != nil {
+		return "", err
+	}
+	t, err := a.mint(ctx, inst, map[string]any{"repositories": []string{name}}, "minting the App's own token for "+repo)
+	if err != nil {
+		return "", err
+	}
+	a.store(key, t)
+	return t.value, nil
+}
+
 // listingMintRequest is the body of the installation-wide token muster itself
 // uses to LIST repositories and read a default branch. Metadata read only: it
 // can see which repositories exist, and nothing in them. It is never injected
@@ -812,6 +838,100 @@ type PRState struct {
 	// Title is the pull request's title as GitHub has it: text its author
 	// wrote, so a reader escapes it and treats it as untrusted.
 	Title string
+	// HeadRef is the head's branch name (without refs/heads/), HeadRepo the
+	// owner/name of the repository that branch is on ("" when GitHub names
+	// none: a deleted fork), BaseRepo the pull request's own repository's
+	// owner/name. HeadRepo == BaseRepo (case-insensitively) is a pull request
+	// from a branch of the same repository. A job's worktree reads them when
+	// its pull ref lags (internal/agentprovision, "THE LAGGING PULL REF").
+	HeadRef, HeadRepo, BaseRepo string
+}
+
+// pullJSON is the part of GitHub's pull-request JSON (GET
+// /repos/{owner}/{name}/pulls/{n}) a PRState is read from (prState): the one
+// parser for both reads of it, the App's (PullRequestState) and the
+// unauthenticated one (PublicPullRequestState).
+type pullJSON struct {
+	State  string `json:"state"`
+	Merged bool   `json:"merged"`
+	Head   struct {
+		SHA  string `json:"sha"`
+		Ref  string `json:"ref"`
+		Repo *struct {
+			FullName string `json:"full_name"`
+		} `json:"repo"`
+	} `json:"head"`
+	Base struct {
+		Repo struct {
+			FullName string `json:"full_name"`
+		} `json:"repo"`
+	} `json:"base"`
+	ClosedAt *time.Time `json:"closed_at"`
+	Title    string     `json:"title"`
+}
+
+// prState is r as a PRState, refusing a state other than open or closed.
+func prState(r pullJSON, repo string, n int64) (PRState, error) {
+	if r.State != "open" && r.State != "closed" {
+		return PRState{}, fmt.Errorf("GitHub's answer for %s pull request #%d has state %q", repo, n, r.State)
+	}
+	st := PRState{State: r.State, Merged: r.Merged, Title: r.Title, HeadRef: r.Head.Ref, BaseRepo: r.Base.Repo.FullName}
+	if r.Head.Repo != nil {
+		st.HeadRepo = r.Head.Repo.FullName
+	}
+	if validCommitSHA(r.Head.SHA) {
+		st.HeadSHA = r.Head.SHA
+	}
+	if r.ClosedAt != nil && r.State == "closed" {
+		st.ClosedAt = r.ClosedAt.UTC()
+	}
+	return st, nil
+}
+
+// splitPull splits repo into owner and name, refusing a malformed one or n <= 0.
+func splitPull(repo string, n int64) (owner, name string, err error) {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") || n <= 0 {
+		return "", "", fmt.Errorf("%q #%d is not owner/name and a pull request number", repo, n)
+	}
+	return owner, name, nil
+}
+
+// pullURL is pull request n of owner/name under the API base.
+func pullURL(base, owner, name string, n int64) string {
+	return base + "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name) + "/pulls/" + strconv.FormatInt(n, 10)
+}
+
+// PublicPullRequestState reads pull request n of repo from the API at base
+// with NO credential, through client, and parses it as PullRequestState does.
+// GitHub answers it for a PUBLIC repository only (rate-limited per address);
+// every failure is an error. A job's worktree falls back to it when there is no
+// App or the App cannot read the repository (internal/cmd/server
+// jobPullHeads).
+func PublicPullRequestState(ctx context.Context, client *http.Client, base, repo string, n int64) (PRState, error) {
+	owner, name, err := splitPull(repo, n)
+	if err != nil {
+		return PRState{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pullURL(strings.TrimRight(base, "/"), owner, name, n), nil)
+	if err != nil {
+		return PRState{}, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	resp, err := client.Do(req)
+	if err != nil {
+		return PRState{}, fmt.Errorf("could not reach GitHub while reading %s pull request #%d: %v", repo, n, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return PRState{}, fmt.Errorf("GitHub answered %d reading %s pull request #%d without a credential", resp.StatusCode, repo, n)
+	}
+	var r pullJSON
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&r); err != nil {
+		return PRState{}, fmt.Errorf("GitHub's answer for %s pull request #%d is not the expected JSON: %v", repo, n, err)
+	}
+	return prState(r, repo, n)
 }
 
 // prReadMintRequest is the body of the token muster itself uses to read one
@@ -838,7 +958,7 @@ func (a *App) prReadToken(ctx context.Context, owner, name string) (string, erro
 }
 
 // scopedReadToken is prReadToken's shape for any of muster's own one-repository
-// read tokens (the pull-request read, the CI read): cached under prefix+repo,
+// read tokens (the pull-request read): cached under prefix+repo,
 // minted with req, never waiting for the mint lock.
 func (a *App) scopedReadToken(ctx context.Context, owner, name, prefix string, req map[string]any, op string) (string, error) {
 	key := tokenKey{repo: prefix + strings.ToLower(owner+"/"+name)}
@@ -870,135 +990,20 @@ func (a *App) scopedReadToken(ctx context.Context, owner, name, prefix string, r
 // no allowlisted installation, a 404, a 5xx, ctx's deadline, a busy mint lock —
 // is an error, which the caller reads as "unknown".
 func (a *App) PullRequestState(ctx context.Context, repo string, n int64) (PRState, error) {
-	owner, name, ok := strings.Cut(repo, "/")
-	if !ok || owner == "" || name == "" || strings.Contains(name, "/") || n <= 0 {
-		return PRState{}, fmt.Errorf("%q #%d is not owner/name and a pull request number", repo, n)
+	owner, name, err := splitPull(repo, n)
+	if err != nil {
+		return PRState{}, err
 	}
 	tok, err := a.prReadToken(ctx, owner, name)
 	if err != nil {
 		return PRState{}, err
 	}
-	var r struct {
-		State  string `json:"state"`
-		Merged bool   `json:"merged"`
-		Head   struct {
-			SHA string `json:"sha"`
-		} `json:"head"`
-		ClosedAt *time.Time `json:"closed_at"`
-		Title    string     `json:"title"`
-	}
-	if err := a.do(ctx, http.MethodGet, a.cfg.BaseURL+"/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(name)+"/pulls/"+
-		strconv.FormatInt(n, 10), "token "+tok, nil, &r, "reading "+repo+" pull request #"+strconv.FormatInt(n, 10), owner); err != nil {
+	var r pullJSON
+	if err := a.do(ctx, http.MethodGet, pullURL(a.cfg.BaseURL, owner, name, n), "token "+tok, nil, &r,
+		"reading "+repo+" pull request #"+strconv.FormatInt(n, 10), owner); err != nil {
 		return PRState{}, err
 	}
-	if r.State != "open" && r.State != "closed" {
-		return PRState{}, fmt.Errorf("GitHub's answer for %s pull request #%d has state %q", repo, n, r.State)
-	}
-	st := PRState{State: r.State, Merged: r.Merged, Title: r.Title}
-	if validCommitSHA(r.Head.SHA) {
-		st.HeadSHA = r.Head.SHA
-	}
-	if r.ClosedAt != nil && r.State == "closed" {
-		st.ClosedAt = r.ClosedAt.UTC()
-	}
-	return st, nil
-}
-
-// ciReadMintRequest is the body of the token muster itself uses to read one
-// repository's CI (CommitChecks): that repository only, metadata, checks and
-// commit statuses READ — the two the App's registration already has
-// (docs/github-app.md's table). A token of its own, not prReadMintRequest's:
-// an App registered without them then loses only the CI read (every check
-// unknown), never the pull-request state read beside it. Never injected into
-// an agent's request.
-func ciReadMintRequest(name string) map[string]any {
-	return map[string]any{"repositories": []string{name},
-		"permissions": map[string]string{"metadata": "read", "checks": "read", "statuses": "read"}}
-}
-
-// ciPages bounds CommitChecks' reads: 100 statuses and 100 check runs a page,
-// so at most 2,000 of each. A commit with exactly that many is read whole (a
-// full last page is followed by one probe of the next, whose items are never
-// kept); one with more is read as TRUNCATED (cichecks.Checks.Truncated):
-// pending, never done or green. ⚠ The fleet's whole read shares ONE deadline
-// (fleet_answers.go fleetCIRead: fleetPRReadTimeout, 4 s), so a commit near the
-// cap may not finish its pages in time: it then reads as unknown — no card —
-// never as green. Both ways fail closed.
-const ciPages = 20
-
-// CommitChecks reads commit sha of repo's CI — its commit statuses (the
-// latest per context) and its check runs (every attempt) — with a token
-// limited to that repository and checks + statuses read (ciReadMintRequest):
-// muster's own server-side read (the fleet's CI read), never handed to an
-// agent. Every failure is an error, which the caller reads as "unknown". It
-// never waits on the mint lock (ErrMintBusy), as PullRequestState does not.
-func (a *App) CommitChecks(ctx context.Context, repo, sha string) (cichecks.Checks, error) {
-	owner, name, ok := strings.Cut(repo, "/")
-	if !ok || owner == "" || name == "" || strings.Contains(name, "/") || !validCommitSHA(sha) {
-		return cichecks.Checks{}, fmt.Errorf("%q at %q is not owner/name and a commit", repo, sha)
-	}
-	tok, err := a.scopedReadToken(ctx, owner, name, "ci-read:", ciReadMintRequest(name), "minting a CI read token for "+owner+"/"+name)
-	if err != nil {
-		return cichecks.Checks{}, err
-	}
-	base := a.cfg.BaseURL + "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name) + "/commits/" + sha
-	out := cichecks.Checks{Statuses: map[string]cichecks.Status{}}
-	for page := 1; ; page++ {
-		var r struct {
-			Statuses []struct {
-				Context   string    `json:"context"`
-				State     string    `json:"state"`
-				UpdatedAt time.Time `json:"updated_at"`
-			} `json:"statuses"`
-		}
-		if err := a.do(ctx, http.MethodGet, base+"/status?per_page=100&page="+strconv.Itoa(page), "token "+tok, nil, &r,
-			"reading the commit statuses of "+repo+" "+sha[:12], owner); err != nil {
-			return cichecks.Checks{}, err
-		}
-		if page > ciPages {
-			// The probe past a full last page: anything here is unread.
-			out.Truncated = out.Truncated || len(r.Statuses) > 0
-			break
-		}
-		for _, st := range r.Statuses {
-			if _, seen := out.Statuses[st.Context]; !seen {
-				out.Statuses[st.Context] = cichecks.Status{State: st.State, UpdatedAt: st.UpdatedAt.UTC()}
-			}
-		}
-		if len(r.Statuses) < 100 {
-			break
-		}
-	}
-	for page := 1; ; page++ {
-		var r struct {
-			CheckRuns []struct {
-				ID          int64      `json:"id"`
-				Name        string     `json:"name"`
-				Status      string     `json:"status"`
-				Conclusion  string     `json:"conclusion"`
-				CompletedAt *time.Time `json:"completed_at"`
-			} `json:"check_runs"`
-		}
-		if err := a.do(ctx, http.MethodGet, base+"/check-runs?filter=all&per_page=100&page="+strconv.Itoa(page), "token "+tok, nil, &r,
-			"reading the check runs of "+repo+" "+sha[:12], owner); err != nil {
-			return cichecks.Checks{}, err
-		}
-		if page > ciPages {
-			out.Truncated = out.Truncated || len(r.CheckRuns) > 0
-			break
-		}
-		for _, c := range r.CheckRuns {
-			run := cichecks.Run{ID: c.ID, Name: c.Name, Status: c.Status, Conclusion: c.Conclusion}
-			if c.CompletedAt != nil {
-				run.CompletedAt = c.CompletedAt.UTC()
-			}
-			out.Runs = append(out.Runs, run)
-		}
-		if len(r.CheckRuns) < 100 {
-			break
-		}
-	}
-	return out, nil
+	return prState(r, repo, n)
 }
 
 // validCommitSHA reports whether s is a full hex commit id (40 for SHA-1, 64
@@ -1077,6 +1082,42 @@ func (a *App) Slug(ctx context.Context) (string, error) {
 		return "", errors.New("GitHub's answer for the App carried no slug")
 	}
 	return out.Slug, nil
+}
+
+// BotUserID reads the user id of the App's bot account, `<slug>[bot]` (GET
+// /users/<slug>[bot]): the id GitHub's noreply address for the bot carries,
+// `<id>+<slug>[bot]@users.noreply.github.com`. The read is PUBLIC and sent
+// with no credential (an App's JWT cannot read /users), so it counts against
+// the unauthenticated rate limit: call it rarely.
+func (a *App) BotUserID(ctx context.Context, slug string) (int64, error) {
+	u := a.cfg.BaseURL + "/users/" + url.PathEscape(slug+"[bot]")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	resp, err := a.cfg.HTTP.Do(req)
+	if err != nil {
+		return 0, fmt.Errorf("could not reach GitHub while reading the App's bot user: %v", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode/100 != 2 {
+		return 0, fmt.Errorf("GitHub answered %d reading the App's bot user %s[bot]", resp.StatusCode, slug)
+	}
+	var out struct {
+		ID    int64  `json:"id"`
+		Login string `json:"login"`
+		Type  string `json:"type"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return 0, fmt.Errorf("GitHub's answer for the App's bot user is not the expected JSON: %v", err)
+	}
+	if out.ID <= 0 || !strings.EqualFold(out.Login, slug+"[bot]") || out.Type != "Bot" {
+		return 0, fmt.Errorf("GitHub's answer for %s[bot] is not that bot account (login %q, type %q, id %d)", slug, out.Login, out.Type, out.ID)
+	}
+	return out.ID, nil
 }
 
 // CreatedAt reads when the App was created (GET /app's created_at, as the

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -65,6 +66,10 @@ const (
 	DraftFailed      DraftStatus = "failed"
 	DraftUnconfirmed DraftStatus = "unconfirmed"
 	DraftExpired     DraftStatus = "expired"
+	// DraftShadow: filed by (or, at its claim, held for) an officer in
+	// shadow mode — what it WOULD have sent. Never checked, approved,
+	// claimed or sent (migration 0214).
+	DraftShadow DraftStatus = "shadow"
 )
 
 const (
@@ -203,6 +208,12 @@ type Draft struct {
 	// ContentEntryID is the content entry an outbound post was filed for
 	// (migration 0199, content_sets.go); nil for every other draft.
 	ContentEntryID *int64 `json:"contentEntryId,omitempty"`
+	// ContentTemplateID and ContentTemplateVars are the content template an
+	// outbound DM was filed from and the slot values it was rendered with
+	// (migration 0214, content_templates.go: a JSON object); nil for every
+	// other draft.
+	ContentTemplateID   *int64 `json:"contentTemplateId,omitempty"`
+	ContentTemplateVars []byte `json:"-"`
 	// ContentApproved and ContentRefusal are what CheckDraft DECIDED for a
 	// draft filed for a content entry, in the transaction that recorded its
 	// sendable verdict: approved with no click (the owner's standing
@@ -323,7 +334,13 @@ type Claim struct {
 	ApprovedAt        time.Time `json:"approved_at"`
 	// Kind is "reply" (a reply draft) or "outbound" (outbound.go). Only an
 	// outbound claim carries the fields below (Claim.MarshalJSON).
-	Kind       string `json:"kind"`
+	Kind string `json:"kind"`
+	// ReplyTo is, for a reply, the upstream id of the message it answers, when the plugin
+	// said what its delivery carries (ReplyToRef); "" otherwise.
+	ReplyTo string `json:"reply_to,omitempty"`
+	// AgentCode is, for a reply, the mark of the session or agent that wrote it
+	// (SessionCode, AgentMarks): the plugin sends it, and cannot know it.
+	AgentCode  string `json:"agent_code,omitempty"`
 	BodySHA256 string `json:"body_sha256,omitempty"`
 	OutboundFields
 	Media []ClaimMedia `json:"media"`
@@ -352,6 +369,80 @@ type OutboundFields struct {
 	// bound media (GET /plugin/v1/content-entries/{id}/media/{n}) and uploads
 	// exactly those. nil (no key on the wire) for every other draft.
 	ContentEntry *ContentEntryRef `json:"content_entry,omitempty"`
+	// Origin is where the draft's TEXT came from (DraftOrigin): an approved
+	// template, a content entry, or the officer's exact text. Always set on
+	// an outbound listing.
+	Origin DraftOrigin `json:"origin"`
+	// Approval is how it is, or will be, approved: ApprovalPending in the
+	// check listing (nothing is approved before its check: the owner's
+	// approval is refused and a set's runs only at a sendable verdict), and
+	// in a claim ApprovalAuto (a content set approved it with no click) or
+	// ApprovalOwner (the owner approved its exact text).
+	Approval string `json:"approval"`
+}
+
+// The origins of an outbound draft's text (DraftOrigin.Kind).
+const (
+	OriginTemplate     = "template"
+	OriginContentEntry = "content_entry"
+	OriginExact        = "exact"
+)
+
+// The approvals a listing names (OutboundFields.Approval).
+const (
+	ApprovalPending = "pending"
+	ApprovalAuto    = "auto"
+	ApprovalOwner   = "owner"
+)
+
+// DraftOrigin is where an outbound draft's text came from, as both listings
+// name it: {kind: "template", set_id, template_key, step} for a DM filed from
+// a content template, {kind: "content_entry", set_id, entry_key} for a post
+// filed for a content entry, {kind: "exact"} for text the officer wrote. A
+// retry successor names its chain root's. It says nothing about whether the
+// draft was approved with no click: that is Approval (a template draft whose
+// set's rules did not hold is approved by the owner, on its exact text).
+type DraftOrigin struct {
+	Kind        string `json:"kind"`
+	SetID       int64  `json:"set_id,omitempty"`
+	TemplateKey string `json:"template_key,omitempty"`
+	Step        int    `json:"step,omitempty"`
+	EntryKey    string `json:"entry_key,omitempty"`
+}
+
+// listingRead is what both listings read beside a draft's columns
+// (contentEntrySelect, in order): its content entry, its template, and
+// whether a content set approved its chain root with no click.
+type listingRead struct {
+	ceID, ceSet  int64
+	ceKey        string
+	ctSet        int64
+	ctKey        string
+	ctStep       int
+	autoApproved bool
+}
+
+func (l *listingRead) dest() []any {
+	return []any{&l.ceID, &l.ceKey, &l.ceSet, &l.ctSet, &l.ctKey, &l.ctStep, &l.autoApproved}
+}
+
+// origin is the draft's DraftOrigin from l.
+func (l listingRead) origin() DraftOrigin {
+	switch {
+	case l.ctKey != "":
+		return DraftOrigin{Kind: OriginTemplate, SetID: l.ctSet, TemplateKey: l.ctKey, Step: l.ctStep}
+	case l.ceID > 0:
+		return DraftOrigin{Kind: OriginContentEntry, SetID: l.ceSet, EntryKey: l.ceKey}
+	}
+	return DraftOrigin{Kind: OriginExact}
+}
+
+// claimApproval is a claimed draft's Approval from l.
+func (l listingRead) claimApproval() string {
+	if l.autoApproved {
+		return ApprovalAuto
+	}
+	return ApprovalOwner
 }
 
 // ContentEntryRef is a content entry as a plugin's listing names it.
@@ -363,10 +454,19 @@ type ContentEntryRef struct {
 // contentEntryJoin is the listings' read of a draft's content entry: its own
 // (content_entry_id), or for a retry successor its chain root's; d is the
 // draft's alias. Select contentEntrySelect after the draft's columns.
+//
+// It also reads the draft's content template (its own, or its chain
+// root's) and whether a content set approved the chain root with no click —
+// a template use, or a content entry consumed by it (listingRead).
 const (
 	contentEntryJoin = ` LEFT JOIN plugin_content_entries ce ON ce.id = coalesce(d.content_entry_id,
-		(SELECT r.content_entry_id FROM plugin_reply_drafts r WHERE r.id = d.retry_of))`
-	contentEntrySelect = `, coalesce(ce.id, 0), coalesce(ce.key, '')`
+		(SELECT r.content_entry_id FROM plugin_reply_drafts r WHERE r.id = d.retry_of))
+		  LEFT JOIN plugin_content_templates ct ON ct.id = coalesce(d.content_template_id,
+		(SELECT r.content_template_id FROM plugin_reply_drafts r WHERE r.id = d.retry_of))`
+	contentEntrySelect = `, coalesce(ce.id, 0), coalesce(ce.key, ''), coalesce(ce.set_id, 0),
+		coalesce(ct.set_id, 0), coalesce(ct.key, ''), coalesce(ct.step, 0),
+		(EXISTS (SELECT 1 FROM plugin_content_template_uses u WHERE u.draft_id = coalesce(d.retry_of, d.id))
+		 OR coalesce(ce.consumed_draft_id = coalesce(d.retry_of, d.id), false))`
 )
 
 // withContentEntry sets d's ContentEntryRef from the listing's read (id 0:
@@ -402,6 +502,7 @@ func (f OutboundFields) put(out map[string]any) {
 	if f.Project != "" {
 		out["project"] = f.Project
 	}
+	out["origin"], out["approval"] = f.Origin, f.Approval
 }
 
 // The draft kinds a claim or a check listing names.
@@ -417,12 +518,41 @@ const (
 func (c Claim) MarshalJSON() ([]byte, error) {
 	out := map[string]any{"draft_id": c.DraftID, "message_external_id": c.MessageExternalID, "body": c.Body,
 		"approved_at": c.ApprovedAt, "kind": c.Kind}
+	putReply(out, c.ReplyTo, c.AgentCode)
 	if c.Kind == DraftKindOutbound {
 		out["body_sha256"], out["media"] = c.BodySHA256, c.Media
 		c.OutboundFields.put(out)
 	}
 	return json.Marshal(out)
 }
+
+// putReply writes a reply draft's reply_to and agent_code into a listing's wire form.
+func putReply(out map[string]any, replyTo, agentCode string) {
+	if replyTo != "" {
+		out["reply_to"] = replyTo
+	}
+	if agentCode != "" {
+		out["agent_code"] = agentCode
+	}
+}
+
+// writerCode is the mark of who wrote reply draft d: the session its route went to
+// (target, "" for none), else the agent that drafted it, whose mark is mark. "" for an
+// outbound one, whose officer is no party of a conversation.
+func writerCode(d Draft, target, mark string) string {
+	switch {
+	case d.IsOutbound():
+		return ""
+	case target != "":
+		return SessionCode(target)
+	}
+	return mark
+}
+
+// draftWriter selects the session reply draft d's route went to, and the mark of the agent
+// that filed it.
+const draftWriter = `coalesce((SELECT r.target_key FROM session_routes r WHERE r.route_id = d.route_id AND r.target_kind = 'mirror'), ''),
+	coalesce((SELECT g.message_mark FROM agents g WHERE g.id = d.agent_id), '')`
 
 // DraftResult is what a plugin reports after trying to send a claimed draft.
 //
@@ -439,7 +569,16 @@ type DraftResult struct {
 	Detail      string `json:"detail"`
 	NothingSent bool   `json:"nothing_sent"`
 	Transient   bool   `json:"transient"`
+	// PostID (migration 0247) is the venue's own id of the post a sent draft
+	// became, beside ExternalRef (which is unchanged: often a URL for a
+	// person). Optional, with OK true only; what a post_metrics plugin reads
+	// the post's counters by (post_metrics.go). A draft sent without one is
+	// never read.
+	PostID string `json:"post_id"`
 }
+
+// postIDRE is a venue's post id: no spaces, no URL (0247's CHECK).
+var postIDRE = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,200}$`)
 
 // DraftCard is a draft with the message it answers and its plugin, for /plugins.
 type DraftCard struct {
@@ -560,6 +699,10 @@ const (
 	// DraftViaMCP: plugin_draft_decide, from one of the owner's mirrored Claude
 	// Code sessions (internal/api/plugin_draft_tools.go).
 	DraftViaMCP = "mcp"
+	// DraftViaPhone: a button on the owner's paired phone, signed with its
+	// step-up key (internal/api phone_decisions.go). Like an MCP decision,
+	// an approval names the body_sha256 of the text it decides.
+	DraftViaPhone = "phone"
 )
 
 // DraftDecisionSource is where a decision was made: Via (DraftViaBrowser,
@@ -692,6 +835,10 @@ func (r DraftResult) Validate() error {
 		return invalid("nothing_sent and transient go with ok: false only")
 	case r.Transient && !r.NothingSent:
 		return invalid("transient goes with nothing_sent: true only (a cause that clears matters only when nothing was sent)")
+	case r.PostID != "" && !r.OK:
+		return invalid("post_id goes with ok: true only")
+	case r.PostID != "" && !postIDRE.MatchString(r.PostID):
+		return invalid("post_id is the venue's id of the post: 1-200 letters, digits, '_', '.', ':' and '-'")
 	}
 	return nil
 }
@@ -709,7 +856,7 @@ const draftCols = `id, owner_id, message_id, agent_id, agent_name, body, status,
 	plugin_id, venue, target_kind, target_ref, media_refs, media, officer, officer_item_id, approved_body_sha256, approved_media_sha256,
 	decision_reason, requested_by_user, because_ref, contact_id, outreach_reason,
 	retry_of, attempt, not_before, retry_last_detail, nothing_sent, auto_from, reply_context,
-	origin_agent_id, origin_session_id, origin_message_id, content_entry_id, project`
+	origin_agent_id, origin_session_id, origin_message_id, content_entry_id, project, content_template_id, content_template_vars`
 
 func draftDest(d *Draft, st *string) []any {
 	return []any{&d.ID, &d.OwnerID, (*zeroIfNull)(&d.MessageID), &d.AgentID, &d.AgentName, &d.Body, st, &d.CreatedAt, &d.ExpiresAt,
@@ -718,7 +865,8 @@ func draftDest(d *Draft, st *string) []any {
 		&d.PluginID, &d.Venue, &d.TargetKind, &d.TargetRef, &d.MediaRefs, &d.Media, &d.Officer, &d.OfficerItemID,
 		&d.ApprovedBodySHA256, &d.ApprovedMediaSHA256, &d.DecisionReason, &d.RequestedByUser, &d.BecauseRef, &d.ContactID, &d.OutreachReason,
 		&d.RetryOf, &d.Attempt, &d.NotBefore, &d.RetryLastDetail, &d.NothingSent, &d.AutoFrom, &d.ReplyContext,
-		(*zeroIfNull)(&d.Origin.AgentID), (*zeroIfNull)(&d.Origin.SessionID), (*zeroIfNull)(&d.Origin.MessageID), &d.ContentEntryID, &d.Project}
+		(*zeroIfNull)(&d.Origin.AgentID), (*zeroIfNull)(&d.Origin.SessionID), (*zeroIfNull)(&d.Origin.MessageID), &d.ContentEntryID, &d.Project,
+		&d.ContentTemplateID, &d.ContentTemplateVars}
 }
 
 // zeroIfNull scans a nullable bigint as 0 for NULL: an outbound draft's
@@ -864,6 +1012,11 @@ func (s *PGStore) sweepDrafts(ctx context.Context, tx pgx.Tx) (retryEnded []Draf
 	return retryEnded, nil
 }
 
+// replyInFlight is THE predicate on a plugin_reply_drafts row for a reply
+// approved and on its way (ErrReplyInFlight): lockMessage's, and
+// RouteBlocked's read of it.
+const replyInFlight = `status = 'approved' AND (claimed_at IS NULL OR lease_until > now())`
+
 // lockMessage locks message id's row and answers ErrReplyInFlight when another
 // draft for it (not except) is approved and unsettled: not yet claimed, or
 // claimed within its lease. (A lapsed lease is unconfirmed, whether or not the
@@ -885,8 +1038,7 @@ func lockMessage(ctx context.Context, tx pgx.Tx, id, except int64) (Message, err
 	}
 	var inFlight bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM plugin_reply_drafts
-		WHERE message_id = $1 AND status = 'approved' AND id <> $2
-		  AND (claimed_at IS NULL OR lease_until > now()))`, id, except).Scan(&inFlight); err != nil {
+		WHERE message_id = $1 AND id <> $2 AND `+replyInFlight+`)`, id, except).Scan(&inFlight); err != nil {
 		return Message{}, err
 	}
 	if inFlight {
@@ -1005,8 +1157,30 @@ func (s *PGStore) SentByOfficer(ctx context.Context, owner int64, officer string
 		limit = 50
 	}
 	rows, err := s.pool.Query(ctx, `SELECT `+draftCols+` FROM plugin_reply_drafts
-		WHERE owner_id = $1 AND officer = $2 AND status = 'sent' AND coalesce(finished_at, created_at) < $3
+		WHERE owner_id = $1 AND officer = $2 AND status IN ('sent', 'shadow') AND coalesce(finished_at, created_at) < $3
 		ORDER BY coalesce(finished_at, created_at) DESC, id DESC LIMIT $4`, owner, officer, before, limit)
+	if err != nil {
+		return nil, err
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Draft, error) { return scanDraft(r) })
+	if out == nil {
+		out = []Draft{}
+	}
+	return out, err
+}
+
+// PostedByOfficer is owner's officer's SENT posts and replies (target kinds
+// TargetPost and TargetReply; no shadow draft, DM, follow or like) finished
+// before before, newest first, at most limit (1..200; else 50): the officer
+// page's Posted section, filtered here so a page of it is exact however many
+// other drafts are newer.
+func (s *PGStore) PostedByOfficer(ctx context.Context, owner int64, officer string, before time.Time, limit int) ([]Draft, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := s.pool.Query(ctx, `SELECT `+draftCols+` FROM plugin_reply_drafts
+		WHERE owner_id = $1 AND officer = $2 AND status = 'sent' AND target_kind IN ($5, $6) AND coalesce(finished_at, created_at) < $3
+		ORDER BY coalesce(finished_at, created_at) DESC, id DESC LIMIT $4`, owner, officer, before, limit, TargetPost, TargetReply)
 	if err != nil {
 		return nil, err
 	}
@@ -1300,6 +1474,13 @@ func (s *PGStore) DecideDraftFrom(ctx context.Context, id int64, dec DraftDecisi
 		if dec.Via.Host != "" || dec.Via.Session != "" {
 			return Draft{}, invalid("only an MCP decision names a host and session")
 		}
+	case DraftViaPhone:
+		if dec.Via.Host != "" || dec.Via.Session != "" {
+			return Draft{}, invalid("only an MCP decision names a host and session")
+		}
+		if dec.Approve && dec.BodySHA256 == "" {
+			return Draft{}, invalid("a phone's approval names the body_sha256 of the text it showed")
+		}
 	case DraftViaMCP:
 		if dec.Via.Host == "" || dec.Via.Session == "" {
 			return Draft{}, invalid("an MCP decision names its host and session")
@@ -1457,10 +1638,12 @@ const maxClaimTries = 5
 // nothing is handed out and the approval is withdrawn, audited.
 func (s *PGStore) claimOne(ctx context.Context, pluginID int64) (c Claim, found, retry bool, err error) {
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
-		var ext, ceKey string
-		var ceID int64
+		var ext string
+		var refs []MessageRef
+		var target, mark string
+		var lr listingRead
 		d, err := scanDraftWith(tx.QueryRow(ctx, `
-			SELECT `+prefixed("d", draftCols)+`, coalesce(m.external_id, '')`+contentEntrySelect+`
+			SELECT `+prefixed("d", draftCols)+`, coalesce(m.external_id, ''), m.refs, `+draftWriter+contentEntrySelect+`
 			  FROM plugin_reply_drafts d
 			  LEFT JOIN plugin_messages m ON m.id = d.message_id AND m.owner_id = d.owner_id`+contentEntryJoin+`
 			 WHERE coalesce(m.plugin_id, d.plugin_id) = $1 AND d.status = 'approved' AND d.claimed_at IS NULL
@@ -1468,13 +1651,40 @@ func (s *PGStore) claimOne(ctx context.Context, pluginID int64) (c Claim, found,
 			   AND (d.not_before IS NULL OR d.not_before <= now())
 			 ORDER BY d.approved_at, d.id
 			 LIMIT 1
-			   FOR UPDATE OF d SKIP LOCKED`, pluginID), &ext, &ceID, &ceKey)
-		d = withContentEntry(d, ceID, ceKey)
+			   FOR UPDATE OF d SKIP LOCKED`, pluginID), append([]any{&ext, &refs, &target, &mark}, lr.dest()...)...)
+		d = withContentEntry(d, lr.ceID, lr.ceKey)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
+		}
+		if d.IsOutbound() && d.Officer != nil && s.officers == nil {
+			// 🔴 FAIL CLOSED: no officer link, no read of its mode — nothing
+			// of an officer's is handed out.
+			return ErrOfficerUnavailable
+		}
+		if d.IsOutbound() && d.Officer != nil {
+			// 🔴 THE OFFICER'S MODE IS RE-CHECKED AT THE CLAIM: an officer put
+			// back in shadow mode after this draft was approved sends
+			// nothing — the draft is held as DraftShadow (what it would have
+			// sent), never handed out, and its item settled quietly.
+			shadow, err := s.officers.ShadowTx(ctx, tx, d.OwnerID, *d.Officer)
+			if err != nil {
+				return err
+			}
+			if shadow {
+				held, err := scanDraft(tx.QueryRow(ctx, `UPDATE plugin_reply_drafts SET status = 'shadow', finished_at = now(), detail = $2
+					WHERE id = $1 RETURNING `+draftCols, d.ID, ShadowHeldDetail))
+				if err != nil {
+					return err
+				}
+				retry = true
+				if err := audit(ctx, tx, "plugin.draft.shadowed", DraftObject(d.ID), map[string]any{"plugin_id": pluginID, "officer": *d.Officer}); err != nil {
+					return err
+				}
+				return s.outboundEnded(ctx, tx, []Draft{held}, OutboundShadowed)
+			}
 		}
 		if d.IsOutbound() && d.ContactID != nil {
 			// 🔴 THE PERSON IS RE-CHECKED AT THE CLAIM (outreach.go): one who
@@ -1515,9 +1725,11 @@ func (s *PGStore) claimOne(ctx context.Context, pluginID int64) (c Claim, found,
 			d.ID, LeaseDuration.Seconds()); err != nil {
 			return err
 		}
-		c = Claim{DraftID: d.ID, MessageExternalID: ext, Body: d.Body, ApprovedAt: d.ApprovedAt.UTC(), Kind: DraftKindReply}
+		c = Claim{DraftID: d.ID, MessageExternalID: ext, Body: d.Body, ApprovedAt: d.ApprovedAt.UTC(), Kind: DraftKindReply,
+			ReplyTo: ReplyToRef(refs), AgentCode: writerCode(d, target, mark)}
 		if d.IsOutbound() {
 			c.Kind, c.BodySHA256, c.OutboundFields, c.Media = DraftKindOutbound, *d.ApprovedBodySHA256, outboundFieldsOf(d), claimMediaOf(d)
+			c.OutboundFields.Origin, c.OutboundFields.Approval = lr.origin(), lr.claimApproval()
 		}
 		found = true
 		return audit(ctx, tx, "plugin.draft.claimed", DraftObject(d.ID), map[string]any{"plugin_id": pluginID})
@@ -1680,8 +1892,8 @@ func (s *PGStore) FinishDraft(ctx context.Context, pluginID, draftID int64, r Dr
 			return err
 		}
 		if d, err = scanDraft(tx.QueryRow(ctx, `UPDATE plugin_reply_drafts
-			SET status = $2, finished_at = now(), external_ref = $3, detail = $4, nothing_sent = $5
-			WHERE id = $1 RETURNING `+draftCols, draftID, string(want), r.ExternalRef, r.Detail, r.NothingSent)); err != nil {
+			SET status = $2, finished_at = now(), external_ref = $3, detail = $4, nothing_sent = $5, post_id = nullif($6, '')
+			WHERE id = $1 RETURNING `+draftCols, draftID, string(want), r.ExternalRef, r.Detail, r.NothingSent, r.PostID)); err != nil {
 			return err
 		}
 		detail := map[string]any{"plugin_id": pluginID, "external_ref": r.ExternalRef, "late": late || cur.Status == DraftUnconfirmed}
@@ -1924,6 +2136,9 @@ type AwaitingCheck struct {
 	MessageExternalID string    `json:"message_external_id"`
 	Body              string    `json:"body"`
 	CreatedAt         time.Time `json:"created_at"`
+	// ReplyTo and AgentCode are Claim's.
+	ReplyTo   string `json:"reply_to,omitempty"`
+	AgentCode string `json:"agent_code,omitempty"`
 	// Kind is DraftKindReply or DraftKindOutbound; only an outbound entry
 	// carries the fields below (AwaitingCheck.MarshalJSON).
 	Kind string `json:"kind"`
@@ -1936,6 +2151,7 @@ type AwaitingCheck struct {
 func (a AwaitingCheck) MarshalJSON() ([]byte, error) {
 	out := map[string]any{"draft_id": a.DraftID, "message_external_id": a.MessageExternalID, "body": a.Body,
 		"created_at": a.CreatedAt, "kind": a.Kind}
+	putReply(out, a.ReplyTo, a.AgentCode)
 	if a.Kind == DraftKindOutbound {
 		out["media"] = a.Media
 		a.OutboundFields.put(out)
@@ -1957,7 +2173,7 @@ func (s *PGStore) DraftsAwaitingCheck(ctx context.Context, pluginID int64, limit
 	if err := s.sweep(ctx); err != nil {
 		return nil, err
 	}
-	rows, err := s.pool.Query(ctx, `SELECT `+prefixed("d", draftCols)+`, coalesce(m.external_id, '')`+contentEntrySelect+`
+	rows, err := s.pool.Query(ctx, `SELECT `+prefixed("d", draftCols)+`, coalesce(m.external_id, ''), m.refs, `+draftWriter+contentEntrySelect+`
 		  FROM plugin_reply_drafts d
 		  LEFT JOIN plugin_messages m ON m.id = d.message_id AND m.owner_id = d.owner_id`+contentEntryJoin+`
 		 WHERE coalesce(m.plugin_id, d.plugin_id) = $1 AND d.status = 'pending' AND d.check_state = 'awaiting' AND d.expires_at > now()
@@ -1966,13 +2182,18 @@ func (s *PGStore) DraftsAwaitingCheck(ctx context.Context, pluginID int64, limit
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (AwaitingCheck, error) {
-		var ext, ceKey string
-		var ceID int64
-		d, err := scanDraftWith(r, &ext, &ceID, &ceKey)
-		d = withContentEntry(d, ceID, ceKey)
-		a := AwaitingCheck{DraftID: d.ID, MessageExternalID: ext, Body: d.Body, CreatedAt: d.CreatedAt.UTC(), Kind: DraftKindReply}
+		var ext, target, mark string
+		var refs []MessageRef
+		var lr listingRead
+		d, err := scanDraftWith(r, append([]any{&ext, &refs, &target, &mark}, lr.dest()...)...)
+		d = withContentEntry(d, lr.ceID, lr.ceKey)
+		a := AwaitingCheck{DraftID: d.ID, MessageExternalID: ext, Body: d.Body, CreatedAt: d.CreatedAt.UTC(), Kind: DraftKindReply,
+			ReplyTo: ReplyToRef(refs), AgentCode: writerCode(d, target, mark)}
 		if d.IsOutbound() {
 			a.Kind, a.OutboundFields, a.Media = DraftKindOutbound, outboundFieldsOf(d), checkMediaOf(d)
+			// nothing is approved before its check (DecideDraft refuses it;
+			// a content set approves only at a sendable verdict)
+			a.OutboundFields.Origin, a.OutboundFields.Approval = lr.origin(), ApprovalPending
 		}
 		return a, err
 	})
@@ -2052,8 +2273,9 @@ func (s *PGStore) CheckDraft(ctx context.Context, pluginID, draftID int64, v Dra
 			return err
 		}
 		fresh = true
-		if v.Sendable && d.ContentEntryID != nil {
-			// 🔴 A DRAFT FILED FOR A CONTENT ENTRY (content_sets.go): approved
+		if v.Sendable && (d.ContentEntryID != nil || d.ContentTemplateID != nil) {
+			// 🔴 A DRAFT FILED FOR A CONTENT ENTRY (content_sets.go), OR FROM A
+			// CONTENT TEMPLATE (content_templates.go): approved
 			// with no click only if every rule holds, in this transaction —
 			// in a savepoint, so a failure of any part leaves the verdict
 			// written and the draft an ordinary pending one for its owner.

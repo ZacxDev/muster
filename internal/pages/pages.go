@@ -24,6 +24,7 @@ import (
 	"errors"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/authz"
@@ -80,6 +81,8 @@ const (
 	reviewDecisionFraming = 56
 	// MaxTitleRunes bounds a page's title (0116's CHECK).
 	MaxTitleRunes = 200
+	// MaxSummaryRunes bounds a version's summary (0263's CHECK).
+	MaxSummaryRunes = 200
 )
 
 // DefaultUploadBytesPerPage bounds the files one page may hold in all
@@ -95,8 +98,8 @@ var (
 	// or any page an owner published to over the API: Store
 	// .AddVersionAsOwner): its newest 1000, dropping the oldest version
 	// nothing references instead of refusing the next (rollingDrop). At worst
-	// 1000 × MaxVersionBytes (500 MiB of blocks) a page; MaxPagesPerOwner
-	// bounds an owner's pages of either kind. A real version is a few KiB.
+	// 1000 × MaxVersionBytes (500 MiB of blocks) a page. A
+	// real version is a few KiB.
 	// No screen draws them all at once: VersionListLimit.
 	MaxRollingVersions = 1000
 	// VersionListLimit is how many of a page's versions a list shows before
@@ -106,14 +109,15 @@ var (
 	// VersionListLimit and the current one, with the page's total. Store
 	// .Versions itself returns every version.
 	VersionListLimit = 50
-	// MaxPagesPerOwner bounds an owner's pages.
-	MaxPagesPerOwner = 200
 	// MaxOpenLinksPerPage bounds a page's pending and live links together.
 	MaxOpenLinksPerPage = 10
 	// MaxResponsesPerLink bounds what one link may record, uploads included.
+	// The link caps here (this, MaxResponseBytesPerLink, MaxUploadsPerLink)
+	// are a share link's only: the owner's own responses from their view
+	// count toward none and are stopped by none (insertResponse).
 	MaxResponsesPerLink = 1000
 	// MaxResponseBytesPerLink bounds the bytes one link's submits may hold in
-	// all (their data as JSON text), and so do the owner's own: 64 MiB. A
+	// all (their data as JSON text): 64 MiB. A
 	// review's Save may be MaxReviewSubmitBytes (1216 KiB), and
 	// MaxResponsesPerLink of those would be 1.2 GiB from one stranger's
 	// link; 64 MiB is 53 worst-case Saves, or thousands of real ones (a
@@ -122,13 +126,6 @@ var (
 	MaxResponseBytesPerLink int64 = 64 << 20
 	// MaxUploadsPerLink bounds the files one link may record.
 	MaxUploadsPerLink = 50
-	// MaxFeedbackPerLink bounds the feedback messages one link may record
-	// (KindFeedback) in any FeedbackCapWindow, apart from MaxResponsesPerLink:
-	// feedback never uses up the room a page's form has, nor the form
-	// feedback's. Rolling, not lifetime, so one viewer of a shared link cannot
-	// close it to every other for good. The owner's own feedback has no such
-	// cap (only its rate limit).
-	MaxFeedbackPerLink = 200
 )
 
 // CapWords is a byte bound as a refusal names it: "64 MiB" for whole MiB,
@@ -140,9 +137,6 @@ func CapWords(n int64) string {
 	return strconv.FormatInt(n>>10, 10) + " KiB"
 }
 
-// FeedbackCapWindow is MaxFeedbackPerLink's window.
-const FeedbackCapWindow = 24 * time.Hour
-
 // The errors a caller turns into words. Every "not yours" reads as
 // ErrNotFound, exactly as a missing id.
 var (
@@ -151,12 +145,8 @@ var (
 	// answer for all of them.
 	ErrLinkNotFound = errors.New("pages: no such link")
 	ErrInvalid      = errors.New("pages: invalid")
-	// ErrTooMany is a cap reached (pages, versions, links, responses).
+	// ErrTooMany is a cap reached (versions, links, responses).
 	ErrTooMany = errors.New("pages: too many")
-	// ErrFeedbackFull is a link at MaxFeedbackPerLink in FeedbackCapWindow (a
-	// cap of its own, so its sender is told it is feedback that is full, not
-	// the page).
-	ErrFeedbackFull = errors.New("pages: this link has sent as much feedback as it may")
 	// ErrNotPending is a decision on a link that is no longer pending.
 	ErrNotPending = errors.New("pages: that link is no longer waiting for a decision")
 	// ErrLinkUnreadable is a page's reusable link whose sealed token does not
@@ -166,8 +156,8 @@ var (
 	// ErrClosing is a new link asked of a page whose delete has begun
 	// (CloseLinks ran): it gets none — press Delete again to finish it.
 	ErrClosing = errors.New("pages: this page is being deleted; it takes no new link")
-	// ErrLinkDataFull is a submit that would take its link (or the owner's
-	// own view) past MaxResponseBytesPerLink of stored responses.
+	// ErrLinkDataFull is a submit that would take its link past
+	// MaxResponseBytesPerLink of stored responses.
 	ErrLinkDataFull = errors.New("pages: this link holds as much as it may")
 	// ErrResponseTooLarge is a response its stored form is too large to keep
 	// (the data column's CHECK), whatever its JSON text's size.
@@ -199,6 +189,102 @@ type OwnerPublish struct {
 	// any other refuses the publish with a *StaleVersionError, checked under
 	// the page row's lock.
 	IfVersion *int
+	// Summary is the version's, as WithSummary: nil keeps the current one.
+	Summary *string
+	// Cover is the version's, as WithCover: nil keeps the current one.
+	Cover *string
+	// Preview is the page's, as WithPreview, and PreviewVideo the version's,
+	// as WithPreviewVideo: nil keeps the current one.
+	Preview      *string
+	PreviewVideo *PreviewVideo
+	// CurrentBlocks publishes the current version's blocks again, as
+	// WithCurrentBlocks.
+	CurrentBlocks bool
+}
+
+// VersionOption is an optional part of a new version (Store.Create,
+// Store.AddVersion).
+type VersionOption func(*versionExtras)
+
+type versionExtras struct {
+	summary, cover, preview *string
+	video                   *PreviewVideo
+	currentBlocks           bool
+	embeds                  map[int64]bool
+}
+
+// WithSummary sets the version's summary (CleanSummary's output); "" is none.
+// nil, like no option at all, keeps the page's current version's.
+func WithSummary(s *string) VersionOption {
+	return func(x *versionExtras) { x.summary = s }
+}
+
+// WithCover sets the version's cover: the id of one of the page's own image
+// assets, which an embed of the page and its link preview show; "" is none.
+// nil, like no option at all, keeps the page's current version's.
+func WithCover(id *string) VersionOption {
+	return func(x *versionExtras) { x.cover = id }
+}
+
+// WithPreview sets, with the version, what the PAGE's link preview is made of
+// (CleanPreview's output), for this version and every other. nil, like no
+// option at all, leaves it.
+func WithPreview(p *string) VersionOption {
+	return func(x *versionExtras) { x.preview = p }
+}
+
+// WithPreviewVideo sets the version's preview video: one of the page's own MP4
+// assets, with the size the caller read from the file; a zero one is none.
+// nil, like no option at all, keeps the page's current version's.
+func WithPreviewVideo(v *PreviewVideo) VersionOption {
+	return func(x *versionExtras) { x.video = v }
+}
+
+// WithCurrentBlocks makes the version of the blocks that are current when it
+// is written, read under the page row's lock: the blocks and size given beside
+// it are ignored. They were checked when they were published, and are not
+// again: a page block vouched for then (WithEmbeddable) stays.
+func WithCurrentBlocks() VersionOption {
+	return func(x *versionExtras) { x.currentBlocks = true }
+}
+
+// WithEmbeddable lets the version's page blocks name pages ids beside the
+// ones its creator made: what the caller has checked its writer may read
+// (internal/api: the chief, by page_get's own rule).
+func WithEmbeddable(ids []int64) VersionOption {
+	return func(x *versionExtras) {
+		x.embeds = map[int64]bool{}
+		for _, id := range ids {
+			x.embeds[id] = true
+		}
+	}
+}
+
+// extrasOf is what opts give.
+func extrasOf(opts []VersionOption) versionExtras {
+	var x versionExtras
+	for _, o := range opts {
+		o(&x)
+	}
+	return x
+}
+
+// CleanCover reads a cover as its author writes one — asset:<id>, the ref
+// page_asset_upload returned, or the bare id — and returns the id, "" for
+// none. That it is an image of the page's own is the store's check.
+func CleanCover(s string) (string, error) { return cleanAssetRef("cover", "images", s) }
+
+// cleanAssetRef is field's asset as its author names it, for a field that
+// takes one of the page's own kind.
+func cleanAssetRef(field, kind, s string) (string, error) {
+	if s = strings.TrimSpace(s); s == "" {
+		return "", nil
+	}
+	id := strings.TrimPrefix(s, AssetScheme)
+	if !galleryAssetPattern.MatchString(AssetScheme + id) {
+		return "", invalid("%s %q is not an asset reference (asset:<id>, one of the page's own %s)", field, cutRunes(s, 40), kind)
+	}
+	return id, nil
 }
 
 // Creator is who made a page, and so who a tool may act on it as: a
@@ -240,10 +326,32 @@ type Creator struct {
 	// publish over the API makes a page rolling later (AddVersionAsOwner).
 	// Every other page keeps the cap.
 	RollingVersions bool
+	// APITokenID is the owner-asks key that made the page (migration 0226:
+	// pages.api_token_id), the third kind of creator beside an agent and a
+	// mirrored host. As a scope (creatorClause) it reaches only that key's
+	// pages. Set ONLY by internal/api token_asks.go, from the authenticated
+	// key.
+	APITokenID int64
+	// AsOwner is the page OWNER acting over their own API (a personal token:
+	// internal/api page_asset_api.go, POST /api/pages/{id}/assets) — not a
+	// creator. As a scope (creatorClause) it reaches the pages that owner
+	// owns, whoever made them, and ONLY when no creator is named: a Creator
+	// with any creator field set is scoped to that creator, AsOwner or not.
+	// It is never Valid, so no page is ever created by it. Set ONLY from an
+	// authenticated personal token's user.
+	AsOwner int64
 }
 
 // Valid reports whether c names exactly one creator.
-func (c Creator) Valid() bool { return (c.AgentID > 0) != (c.MirrorHost != "") }
+func (c Creator) Valid() bool {
+	n := 0
+	for _, set := range []bool{c.AgentID > 0, c.MirrorHost != "", c.APITokenID > 0} {
+		if set {
+			n++
+		}
+	}
+	return n == 1
+}
 
 // SessionRef names ONE session whose pages are listed (Store.SessionPages): a
 // dispatched agent (AgentID), or a mirrored WINDOW on its host — MirrorHost,
@@ -302,6 +410,11 @@ type Page struct {
 	CreatorInTeam bool
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+	// Preview is what its share link's preview is made of: "" a picture from
+	// the page, PreviewTitle nothing from it. 🔴 THE PAGE'S, NOT A VERSION'S:
+	// whoever turned the picture off meant every version, so a rollback to one
+	// from before must not show it.
+	Preview string
 }
 
 // MayManage reports whether p may MANAGE page pg: delete it, change its
@@ -352,18 +465,33 @@ type Summary struct {
 	LiveLinks int
 	Pending   int
 	Responses int
+	// Line is the current version's summary, "" for none.
+	Line string
 }
 
 // Version is one immutable version of a page.
 type Version struct {
-	ID        int64
-	PageID    int64
-	Version   int
-	Title     string
-	Blocks    []Block
-	SizeBytes int
-	CreatedBy string
-	CreatedAt time.Time
+	ID      int64
+	PageID  int64
+	Version int
+	Title   string
+	// Summary is the one line its author wrote for a share link's preview
+	// (preview.go), "" for none. 🔴 It is PUBLIC: chat apps copy it.
+	Summary string
+	// Cover is the id of the page's own image asset that stands for it, in an
+	// embed (embed.go) and in a share link's preview (preview.go), "" for
+	// none. 🔴 PUBLIC while the page has a live link.
+	Cover string
+	// Preview is the PAGE's (Page.Preview) as it was when this was read: one
+	// read gives both, so a preview is never made of a version and another
+	// moment's choice.
+	Preview string
+	// PreviewVideo is the video its author picked for that preview.
+	PreviewVideo PreviewVideo
+	Blocks       []Block
+	SizeBytes    int
+	CreatedBy    string
+	CreatedAt    time.Time
 }
 
 // LinkState is a share link's state.
@@ -428,6 +556,12 @@ const (
 	KindSubmit ResponseKind = "submit"
 	// KindUpload is a file: UploadPublicID names the uploads row.
 	KindUpload ResponseKind = "upload"
+	// KindFeedback is a message from the page viewer's former Feedback pill
+	// (migration 0191; the pill and its routes are gone): Data is
+	// {"text": "<the message>"}, component "__feedback". Nothing records one
+	// any more; rows already stored stay readable (DescribeFeedback) and
+	// outside the form's response cap (linkCapsLocked).
+	KindFeedback ResponseKind = "feedback"
 )
 
 // Response is one thing a viewer — or the page's owner — sent.

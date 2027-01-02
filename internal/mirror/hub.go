@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -78,6 +79,14 @@ type hostKey struct {
 // PER-SESSION host (an older muster-mirror) has no Windows, and those four are
 // what it sent.
 type HostView struct {
+	// TmuxServer is the tmux server identity a CONNECTED host reports
+	// (Msg.TmuxServer), "" for none and for an offline host.
+	TmuxServer string
+	// Build is the muster-mirror release a CONNECTED host said it runs (the
+	// hello's Msg.MirrorVersion, CleanVersion): "" for none — a host older
+	// than the field — and for an offline host. Display only: the sidebar's
+	// "older muster-mirror" count (internal/api updates.go).
+	Build string
 	// Owner is the user (a person, or a team) whose host this is: the owner
 	// half of the hub's (owner, host) key. Two entries named alike are two
 	// owners' hosts (Service.VisibleHosts), and a caller acts on one by its
@@ -117,6 +126,13 @@ type HostView struct {
 	// -opencode-send, an opencode token): a message can be sent to its
 	// launcher-bound opencode windows (Window.AgentSend).
 	OpenCodeSend bool
+	// CodexSend: the host advertised Msg.CodexSend (-interactive, v2,
+	// -codex-send): a message can be sent to its Codex windows whose binding it
+	// verified (Window.AgentBind).
+	CodexSend bool
+	// CodexAnswer: the host advertised Msg.CodexAnswer (-interactive, v2): it takes
+	// the answer to an ask of one of its Codex windows (codex_asks.go).
+	CodexAnswer bool
 	// OpenCodeForms: the host advertised Msg.OpenCodeForms — it sends a
 	// pending opencode question's whole form and takes its answer
 	// (opencode_form.go).
@@ -146,6 +162,9 @@ type HostView struct {
 	// an older or read-only muster-mirror, one without -resume-spawn, and an
 	// offline host.
 	ResumeSpawn bool
+	// ResumeRuntimes is the other runtimes whose ended sessions it resumes
+	// (Msg.ResumeRuntimes); ResumesOn reads both.
+	ResumeRuntimes []string
 	// AgentSpawn is the runtimes the host advertised it starts for the chief
 	// (Msg.AgentSpawn), for an -interactive host only; nil otherwise.
 	AgentSpawn []string
@@ -189,6 +208,14 @@ type HostView struct {
 	// it sent none. Kept offline, like Repos: it is the window's identity, not
 	// its state.
 	Colors map[string]string
+	// CairnArcs is the arc per WINDOW ID the host last pushed (TypeCairnArcs,
+	// cairnarcs.go), restricted to its windows when it arrived; nil when it
+	// pushed none (an older muster-mirror, or one without
+	// MUSTER_MIRROR_CAIRN). Entries copies each onto its SessionView.Arc only
+	// while the window runs the session it was read for. 🔴 NEVER KEPT FOR AN
+	// OFFLINE HOST, like Work. 🔴 THE CHIEF'S FLEET READS ONLY: no card draws
+	// it.
+	CairnArcs map[string]WindowArc
 	// OfflineSince is when an offline host disconnected; zero while Online.
 	// Its Windows keep the Status they last reported only when it reported
 	// status (StatusReport) — the attention queue keeps such a host's waiting
@@ -238,9 +265,15 @@ type Hub struct {
 	statusNotify func(owner int64)
 	// jobsNotify and jobResultNotify are scheduled host jobs' inputs
 	// (hostjobs.go): each jobs message and each job-result.
-	jobsNotify      func(owner int64, host string, r HostJobsReport)
-	jobResultNotify func(owner int64, host string, r JobResult)
-	now             func() time.Time
+	jobsNotify func(owner int64, host string, r HostJobsReport)
+	// hostErrorNotify is the error log's input (hosterror.go): each host-error
+	// report, with the connection's versions filled in.
+	hostErrorNotify func(owner int64, host string, r HostErrorReport)
+	// hostErrorWindows is each host's error-report minute (hostErrorReported):
+	// how many it sent since when. Under mu.
+	hostErrorWindows map[hostKey]*hostErrorWindow
+	jobResultNotify  func(owner int64, host string, r JobResult)
+	now              func() time.Time
 	// maxHosts is MaxHosts; a test lowers it.
 	maxHosts int
 	// debounce coalesces change nudges (notifyDebounce; a test shortens it), and
@@ -327,6 +360,80 @@ func (h *Hub) SetNotify(fn func(owner int64)) {
 	h.mu.Unlock()
 }
 
+// SetHostErrorNotify installs the error log's input (hosterror.go): called
+// on the read loop's goroutine with each host-error report a host sends,
+// cleaned, its versions filled in from the connection. It must not block.
+func (h *Hub) SetHostErrorNotify(fn func(owner int64, host string, r HostErrorReport)) {
+	h.mu.Lock()
+	h.hostErrorNotify = fn
+	h.mu.Unlock()
+}
+
+// hostErrorReported hands m's report to the error log's hook. Read loop.
+func (h *Hub) hostErrorReported(hc *hostConn, m Msg) {
+	now := h.now()
+	r, ok := CleanHostError(m.HostError, now)
+	if !ok {
+		return
+	}
+	// The window is the HOST's (owner and name), kept on the hub, so a host
+	// that reconnects does not start a fresh minute.
+	h.mu.Lock()
+	if h.hostErrorWindows == nil {
+		h.hostErrorWindows = map[hostKey]*hostErrorWindow{}
+	}
+	w := h.hostErrorWindows[hc.key]
+	if w == nil || now.Sub(w.since) >= time.Minute {
+		// A fresh minute: forget every host whose minute is over, so the map
+		// holds only the hosts reporting now.
+		for k, o := range h.hostErrorWindows {
+			if now.Sub(o.since) >= time.Minute {
+				delete(h.hostErrorWindows, k)
+			}
+		}
+		w = &hostErrorWindow{since: now}
+		h.hostErrorWindows[hc.key] = w
+	}
+	if w.n >= HostErrorsPerMinute {
+		h.mu.Unlock()
+		return
+	}
+	w.n++
+	fn := h.hostErrorNotify
+	h.mu.Unlock()
+	if fn == nil {
+		return
+	}
+	hc.mu.Lock()
+	r.MirrorVersion = hc.mirrorVersion
+	if r.ClaudeVersion == "" {
+		r.ClaudeVersion = hc.claudeVersion
+	}
+	hc.mu.Unlock()
+	fn(hc.key.owner, hc.key.host, r)
+}
+
+// hostErrorWindow is one host's error-report minute.
+type hostErrorWindow struct {
+	since time.Time
+	n     int
+}
+
+// HostVersions is a connected host's muster-mirror and Claude Code versions,
+// as its hello (and sessions messages) said: "" when not connected or not
+// said.
+func (h *Hub) HostVersions(owner int64, host string) (mirrorVersion, claudeVersion string) {
+	h.mu.Lock()
+	hc := h.hosts[hostKey{owner, host}]
+	h.mu.Unlock()
+	if hc == nil {
+		return "", ""
+	}
+	hc.mu.Lock()
+	defer hc.mu.Unlock()
+	return hc.mirrorVersion, hc.claudeVersion
+}
+
 // SetWaitingNotify installs the hook called (on its own goroutine) with a
 // host's owner whenever the set of that host's windows whose Claude Code
 // session reports StatusWaiting changes — a change no card draws, so the
@@ -339,7 +446,8 @@ func (h *Hub) SetWaitingNotify(fn func(owner int64)) {
 
 // SetStatusNotify installs the hook called (on its own goroutine) with a
 // host's owner whenever the status of any of that host's agent windows changes
-// — busy, idle or waiting, or a window arriving or leaving with a status. The
+// — busy, idle or waiting, or a window arriving or leaving with a status — and
+// whenever the ask one waits on is another. The
 // waiting-set hook (SetWaitingNotify) does not fire for a window going from
 // busy to idle, which is exactly where a turn ends: the ask log
 // (internal/api's askLogMirrorChanged) reads a plain-text question there.
@@ -350,12 +458,16 @@ func (h *Hub) SetStatusNotify(fn func(owner int64)) {
 }
 
 // statusWindows is the sorted (address, status) pairs of ws's agent windows
-// that report a status.
+// that report a status, with the ask each waits on when it is named.
 func statusWindows(ws []Window) []string {
 	var out []string
 	for _, w := range ws {
 		if w.AgentRuntime() != "" && w.Status != "" {
-			out = append(out, w.Session+"\x00"+w.ID+"\x00"+w.Status)
+			k := w.Session + "\x00" + w.ID + "\x00" + w.Status
+			if w.Pending != nil && w.Pending.PromptID != "" {
+				k += "\x00" + w.Pending.PromptID // one named ask after another is news too
+			}
+			out = append(out, k)
 		}
 	}
 	slices.Sort(out)
@@ -375,7 +487,8 @@ func waitingWindows(ws []Window) []string {
 				k += "\x00" + p.Summary + "\x00" + p.Tool + "\x00" + p.Last
 				// And which ask it is: a new opencode question or permission in the
 				// same window, or one that became answerable, moves the queue.
-				k += "\x00" + p.Kind + "\x00" + p.PromptID + "\x00" + p.Options
+				k += "\x00" + p.Kind + "\x00" + p.PromptID + "\x00" + p.Options + "\x00" + p.Choices +
+					"\x00" + p.Dir + "\x00" + strconv.FormatInt(p.TurnOver, 10)
 			}
 			out = append(out, k)
 		}
@@ -441,8 +554,22 @@ type hostConn struct {
 	// hostLimit is the usage limit the host last reported for all its Claude
 	// windows (Msg.HostLimit); nil for none. Read only with statusReport.
 	hostLimit *HostLimit
+	// agentLimits are the limits its windows name (Msg.AgentLimits).
+	agentLimits []AgentLimit
+	// tmuxServer is the tmux server identity the host last reported
+	// (Msg.TmuxServer, CleanTmuxServer), "" for none.
+	tmuxServer string
+	// mirrorVersion and claudeVersion are the host's muster-mirror and
+	// Claude Code versions (the hello's; claudeVersion also a sessions
+	// message's), for its errors (hosterror.go). Under mu.
+	mirrorVersion, claudeVersion string
 	// catalogReport: the host advertised Msg.CatalogReport and speaks v2.
 	catalogReport bool
+	// cairnReport: the host advertised Msg.CairnReport and speaks v2.
+	cairnReport bool
+	// cairnSearchReport: the host advertised Msg.CairnSearchReport and speaks
+	// v2 (cairnsearch.go).
+	cairnSearchReport bool
 	// subagentReport: the host advertised Msg.SubagentReport and speaks v2.
 	subagentReport bool
 	// askAnswer: the host advertised Msg.AskAnswer, speaks v2 and is
@@ -454,6 +581,8 @@ type hostConn struct {
 	// resumeSpawn: the host advertised Msg.ResumeSpawn, speaks v2 and is
 	// -interactive.
 	resumeSpawn bool
+	// resumeRuntimes: Msg.ResumeRuntimes, those this muster knows, likewise.
+	resumeRuntimes []string
 	// agentSpawn: the runtimes the host advertised it spawns (Msg.AgentSpawn),
 	// for a v2 -interactive host only (agentspawn.go).
 	agentSpawn []string
@@ -465,7 +594,7 @@ type hostConn struct {
 	// v2 and is -interactive.
 	runtimeAnswers map[string]bool
 	// gatedSends: per runtime with a gated send (RuntimeSpec.Sends), whether
-	// the host advertised it (Msg.OpenCodeSend), speaks v2 and is
+	// the host advertised it (Msg.OpenCodeSend, Msg.CodexSend), speaks v2 and is
 	// -interactive.
 	gatedSends map[string]bool
 
@@ -492,15 +621,24 @@ type hostConn struct {
 	// outcomes is the host's last TypeOutcomes map (NormalizeOutcomes over
 	// windows, re-restricted at every listing: outcomesApplied).
 	outcomes map[string]WindowOutcome
-	streams  map[uint32]*stream
-	watches  map[uint32]*watch
-	pastes   map[uint32]chan error
+	// fleetArcs is the host's last TypeCairnArcs map (NormalizeCairnArcs over
+	// windows; cairnarcs.go).
+	fleetArcs map[string]WindowArc
+	streams   map[uint32]*stream
+	watches   map[uint32]*watch
+	pastes    map[uint32]chan error
 	// scrolls are the scroll requests waiting for the host's scrolled, by id
 	// (the same id space as streams and pastes).
 	scrolls map[uint32]chan error
 	// catalogs are the catalog requests waiting for the host's cataloged, by
 	// id (the same id space).
 	catalogs map[uint32]chan catalogAnswer
+	// cairnArcs are the arc reads waiting for the host's cairn-arced, by id
+	// (the same id space; cairnarc.go).
+	cairnArcs map[uint32]chan cairnAnswer
+	// cairnSearches are the searches waiting for the host's cairn-searched,
+	// by id (the same id space; cairnsearch.go).
+	cairnSearches map[uint32]chan cairnSearchAnswer
 	// tails are the subagent tail requests waiting for the host's
 	// subagent-tailed, by id (the same id space).
 	tails map[uint32]chan tailAnswer
@@ -566,11 +704,12 @@ func (h *Hub) Hosts(owner int64) []HostView {
 		}
 		hc.mu.Lock()
 		out = append(out, HostView{Owner: owner, Host: k.host, Sessions: append([]string(nil), hc.sessions...), Windows: slices.Clone(hc.windows),
-			Claude: append([]string(nil), hc.claude...), Labels: maps.Clone(hc.labels), Activity: maps.Clone(hc.activity), Repos: maps.Clone(hc.repos), GitHubRepos: maps.Clone(hc.githubRepos), Work: maps.Clone(hc.work), Previews: maps.Clone(hc.previews), Colors: maps.Clone(hc.colors), Rendered: hc.version >= 2, Online: true, Interactive: hc.interactive, PanePaste: hc.panePaste, PaneScroll: hc.paneScroll,
-			StatusReport: hc.statusReport, AskAnswer: hc.askAnswer, AskCancel: hc.askCancel, ResumeSpawn: hc.resumeSpawn, AgentSpawn: slices.Clone(hc.agentSpawn), AgentSpawnSkipPermissions: hc.agentSpawnSkip, AgentSpawnClones: hc.agentSpawnClones, AgentClose: hc.agentClose,
+			Claude: append([]string(nil), hc.claude...), Labels: maps.Clone(hc.labels), Activity: maps.Clone(hc.activity), Repos: maps.Clone(hc.repos), GitHubRepos: maps.Clone(hc.githubRepos), Work: maps.Clone(hc.work), Previews: maps.Clone(hc.previews), Colors: maps.Clone(hc.colors), CairnArcs: maps.Clone(hc.fleetArcs), Rendered: hc.version >= 2, Online: true, Interactive: hc.interactive, PanePaste: hc.panePaste, PaneScroll: hc.paneScroll,
+			StatusReport: hc.statusReport, AskAnswer: hc.askAnswer, AskCancel: hc.askCancel, ResumeSpawn: hc.resumeSpawn, ResumeRuntimes: slices.Clone(hc.resumeRuntimes), AgentSpawn: slices.Clone(hc.agentSpawn), AgentSpawnSkipPermissions: hc.agentSpawnSkip, AgentSpawnClones: hc.agentSpawnClones, AgentClose: hc.agentClose,
 			SpawnReady:     hc.spawnReady.clone(),
-			OpenCodeAnswer: hc.runtimeAnswers[RuntimeOpenCode], OpenCodeSend: hc.gatedSends[RuntimeOpenCode],
-			OpenCodeForms: hc.openCodeForms && hc.version >= 2})
+			OpenCodeAnswer: hc.runtimeAnswers[RuntimeOpenCode], OpenCodeSend: hc.gatedSends[RuntimeOpenCode], CodexSend: hc.gatedSends[RuntimeCodex],
+			CodexAnswer:   hc.runtimeAnswers[RuntimeCodex],
+			OpenCodeForms: hc.openCodeForms && hc.version >= 2, TmuxServer: hc.tmuxServer, Build: hc.mirrorVersion})
 		hc.mu.Unlock()
 	}
 	now := h.now()
@@ -591,7 +730,7 @@ func (h *Hub) Hosts(owner int64) []HostView {
 }
 
 // UsageCounts is every owner's connected hosts, and the windows on them
-// running an agent (Claude Code, or opencode): the usage ping's two counts
+// running an agent (Claude Code, opencode or Codex): the usage ping's two counts
 // (internal/usageping, which bands them). Disconnected hosts are not counted.
 func (h *Hub) UsageCounts() (hosts, agents int) {
 	h.mu.Lock()
@@ -600,7 +739,7 @@ func (h *Hub) UsageCounts() (hosts, agents int) {
 		hosts++
 		hc.mu.Lock()
 		for _, w := range hc.windows {
-			if w.Claude || w.Command == "opencode" {
+			if w.AgentRuntime() != "" || w.Command == "opencode" {
 				agents++
 			}
 		}
@@ -656,7 +795,7 @@ func (hc *hostConn) target(session, window string) (id string, claude bool, err 
 }
 
 // targetRuntime is target with the agent runtime of the window it resolved to
-// (Window.AgentRuntime): RuntimeClaude, RuntimeOpenCode or "" for none. A
+// (Window.AgentRuntime): RuntimeClaude, RuntimeOpenCode, RuntimeCodex or "" for none. A
 // per-session host reports Claude Code only (Msg.Claude).
 func (hc *hostConn) targetRuntime(session, window string) (id, runtime string, err error) {
 	hc.mu.Lock()
@@ -850,10 +989,12 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 	key := hostKey{owner, host}
 	hc := &hostConn{key: key, ws: ws, ctx: ctx, cancel: cancel, interactive: hello.Interactive, version: hello.Version,
 		streams: map[uint32]*stream{}, watches: map[uint32]*watch{}, pastes: map[uint32]chan error{}, scrolls: map[uint32]chan error{},
-		catalogs: map[uint32]chan catalogAnswer{}, answers: map[uint32]chan error{}, tails: map[uint32]chan tailAnswer{}, forms: map[uint32]chan formAnswer{},
+		catalogs: map[uint32]chan catalogAnswer{}, cairnArcs: map[uint32]chan cairnAnswer{}, cairnSearches: map[uint32]chan cairnSearchAnswer{}, answers: map[uint32]chan error{}, tails: map[uint32]chan tailAnswer{}, forms: map[uint32]chan formAnswer{},
 		resumes: map[uint32]chan resumeAnswer{}, spawns: map[uint32]chan spawnAnswer{}, closes: map[uint32]chan closeAnswer{}, cloneLists: map[uint32]chan clonesAnswer{}}
 	hc.sessions, hc.windows, hc.claude, hc.labels, hc.activity = hc.list(hello, h.now().Unix())
-	hc.hostLimit = CleanHostLimit(hello.HostLimit)
+	hc.hostLimit, hc.agentLimits = CleanHostLimit(hello.HostLimit), hello.AgentLimits
+	hc.tmuxServer = CleanTmuxServer(hello.TmuxServer)
+	hc.mirrorVersion, hc.claudeVersion = CleanVersion(hello.MirrorVersion), CleanVersion(hello.ClaudeVersion)
 	h.observe(owner, host, hc.windows, h.now())
 	if hc.version >= 2 {
 		// A read-only host cannot be pasted into whatever it claims.
@@ -866,6 +1007,10 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 		// Read-only or not: the catalog is names and descriptions shown to the
 		// host's own owner, never a write into the pane.
 		hc.catalogReport = hello.CatalogReport
+		// Like the catalog: a read on the host, answered to its own owner.
+		hc.cairnReport = hello.CairnReport
+		// Its own capability: a host that reads arcs may predate the search.
+		hc.cairnSearchReport = hello.CairnSearchReport
 		// Like the catalog: a read of the host's own transcripts, shown to its
 		// owner.
 		hc.subagentReport = hello.SubagentReport
@@ -879,6 +1024,7 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 		// Starting a process on the host is more than a write into a pane:
 		// -interactive hosts only, and only those that opted in (resume.go).
 		hc.resumeSpawn = hello.ResumeSpawn && hello.Interactive
+		hc.resumeRuntimes = resumeRuntimesOf(hello)
 		// Starting an agent likewise, and only the runtimes this muster knows.
 		hc.agentSpawn = spawnRuntimesOf(hello)
 		hc.agentSpawnSkip = hello.AgentSpawnSkipPermissions && len(hc.agentSpawn) > 0
@@ -945,7 +1091,8 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 	}
 	// The welcome names the version this connection SPEAKS: the host's own,
 	// which readHello accepted. A v1 host is never sent anything newer.
-	if err := writeJSON(ctx, ws, Msg{Type: TypeWelcome, Version: hc.version, Host: host}); err != nil {
+	// A v2 connection is told muster takes its error reports (hosterror.go).
+	if err := writeJSON(ctx, ws, Msg{Type: TypeWelcome, Version: hc.version, Host: host, ErrorReport: hc.version >= 2, CodexAsks: hc.runtimeAnswers[RuntimeCodex]}); err != nil {
 		return err
 	}
 
@@ -1031,6 +1178,10 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 		}
 	}()
 
+	// A frame the host sent and this loop cannot use is counted and logged
+	// once per reason (framedrop.go) — never skipped silently.
+	drops := NewFrameDrops(fmt.Sprintf("host %s (owner %d)", hc.key.host, hc.key.owner), h.logger.Printf,
+		func(r FrameDrop) { metrics.MirrorFramesDropped.WithLabelValues(string(r)).Inc() })
 	reads := 0
 	for {
 		if reads == 1 {
@@ -1049,12 +1200,14 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 		case websocket.MessageBinary:
 			id, p, err := DecodeData(data)
 			if err != nil {
+				drops.Drop(DropShortData, len(data), "")
 				continue
 			}
 			hc.deliver(id, p)
 		case websocket.MessageText:
 			var m Msg
 			if json.Unmarshal(data, &m) != nil {
+				drops.Drop(DropNotJSON, len(data), "")
 				continue
 			}
 			switch m.Type {
@@ -1065,11 +1218,19 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 				list, windows, claude, labels, activity := hc.list(m, h.now().Unix())
 				order, shown := listed(h.Hosts(hc.key.owner))
 				hc.mu.Lock()
-				same := slices.Equal(hc.sessions, list) && slices.Equal(hc.claude, claude) && maps.Equal(hc.labels, labels) && sameWindows(hc.windows, windows)
+				// 🔴 A NEW TMUX SERVER IS A CHANGE even when every name and id
+				// matches: a restarted server reissues @0, @1… (TmuxServer).
+				server := CleanTmuxServer(m.TmuxServer)
+				same := slices.Equal(hc.sessions, list) && slices.Equal(hc.claude, claude) && maps.Equal(hc.labels, labels) && sameWindows(hc.windows, windows) &&
+					hc.tmuxServer == server
 				waitingMoved := !slices.Equal(waitingWindows(hc.windows), waitingWindows(windows))
 				statusMoved := !slices.Equal(statusWindows(hc.windows), statusWindows(windows))
 				hc.sessions, hc.windows, hc.labels, hc.activity, hc.claude = list, windows, labels, activity, claude
-				hc.hostLimit = CleanHostLimit(m.HostLimit)
+				hc.hostLimit, hc.agentLimits = CleanHostLimit(m.HostLimit), m.AgentLimits
+				hc.tmuxServer = server
+				if v := CleanVersion(m.ClaudeVersion); v != "" {
+					hc.claudeVersion = v
+				}
 				hc.mu.Unlock()
 				// 🔴 A STATUS-ONLY CHANGE NUDGES NO CARD (sameWindows ignores
 				// Status), so it gets its own hook: the attention queue must hear
@@ -1173,6 +1334,16 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 					hc.mu.Unlock()
 					h.outcomesApplied(hc)
 				}
+			case TypeCairnArcs:
+				// The host's pushed arcs (cairnarcs.go), restricted to the
+				// windows it lists now, each to the session it was read for.
+				// Nothing a card draws: only the chief's fleet reads show them,
+				// so no view is nudged.
+				if hc.version >= 2 {
+					hc.mu.Lock()
+					hc.fleetArcs = NormalizeCairnArcs(m.CairnArcs, hc.windows)
+					hc.mu.Unlock()
+				}
 			case TypeEvents:
 				if hc.version >= 2 {
 					hc.deliverEvents(m, len(data))
@@ -1188,6 +1359,14 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 			case TypeCataloged:
 				if hc.version >= 2 {
 					hc.cataloged(m)
+				}
+			case TypeCairnArced:
+				if hc.version >= 2 {
+					hc.cairnArced(m)
+				}
+			case TypeCairnSearched:
+				if hc.version >= 2 {
+					hc.cairnSearched(m)
 				}
 			case TypeSubagentTailed:
 				if hc.version >= 2 {
@@ -1245,12 +1424,20 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 						h.changed(hc.key.owner)
 					}
 				}
+			case TypeHostError:
+				// One of the host's own errors (hosterror.go): to the error log,
+				// at most HostErrorsPerMinute a minute from one connection.
+				if hc.version >= 2 {
+					h.hostErrorReported(hc, m)
+				}
 			case TypeClosed:
 				var why error
 				if m.Error != "" {
 					why = fmt.Errorf("%w: %s", ErrHostEnded, m.Error)
 				}
 				hc.finish(m.ID, why)
+			default:
+				drops.Drop(DropUnknownType, len(data), m.Type)
 			}
 		}
 	}
@@ -1343,6 +1530,14 @@ func (h *Hub) drop(hc *hostConn) {
 	for id, ch := range hc.catalogs {
 		ch <- catalogAnswer{err: ErrHostDisconnected}
 		delete(hc.catalogs, id)
+	}
+	for id, ch := range hc.cairnArcs {
+		ch <- cairnAnswer{err: ErrHostDisconnected}
+		delete(hc.cairnArcs, id)
+	}
+	for id, ch := range hc.cairnSearches {
+		ch <- cairnSearchAnswer{err: ErrHostDisconnected}
+		delete(hc.cairnSearches, id)
 	}
 	for id, ch := range hc.answers {
 		ch <- ErrHostDisconnected

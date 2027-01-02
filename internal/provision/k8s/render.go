@@ -1064,5 +1064,11 @@ func renderResources(r provision.Resources) (corev1.ResourceRequirements, error)
 	if err := set(&out.Limits, corev1.ResourceMemory, r.MemoryLimit, "MemoryLimit"); err != nil {
 		return out, err
 	}
+	if err := set(&out.Requests, corev1.ResourceEphemeralStorage, r.EphemeralStorageRequest, "EphemeralStorageRequest"); err != nil {
+		return out, err
+	}
+	if err := set(&out.Limits, corev1.ResourceEphemeralStorage, r.EphemeralStorageLimit, "EphemeralStorageLimit"); err != nil {
+		return out, err
+	}
 	return out, nil
 }

@@ -21,11 +21,12 @@ const MaxStatusPages = 400
 
 // StatusRead is StatusesOf's answer.
 type StatusRead struct {
-	// Of is the status of each wanted item seen. An item absent from it was
-	// listed under no status read — unless Bounded is non-empty.
-	Of map[ItemID]string
+	// Item is each wanted item seen, as the list of its status gave it (its
+	// Status is that status). An item absent from it was listed under no
+	// status read — unless Bounded is non-empty.
+	Item map[ItemID]Item
 	// Bounded names each status whose read stopped at MaxStatusPages with
-	// pages still left: an item absent from Of may be beyond the bound, so
+	// pages still left: an item absent from Item may be beyond the bound, so
 	// its absence does not say HQ lacks it.
 	Bounded []string
 }
@@ -44,9 +45,9 @@ type StatusRead struct {
 //     it as such.
 //   - A status with pages still left after MaxStatusPages is named in
 //     Bounded, and the next status is read.
-//   - Any other read failure is returned (nil Of): the caller retries later.
+//   - Any other read failure is returned (nil Item): the caller retries later.
 func StatusesOf(ctx context.Context, items func(context.Context, ItemsQuery) (ItemsPage, error), statuses []string, want map[ItemID]bool) (StatusRead, error) {
-	out := StatusRead{Of: map[ItemID]string{}}
+	out := StatusRead{Item: map[ItemID]Item{}}
 	if len(want) == 0 {
 		return out, nil
 	}
@@ -72,10 +73,10 @@ func StatusesOf(ctx context.Context, items func(context.Context, ItemsQuery) (It
 			pages++
 			for _, it := range page.Items {
 				if want[it.ID] {
-					out.Of[it.ID] = it.Status
+					out.Item[it.ID] = it
 				}
 			}
-			if len(out.Of) == len(want) {
+			if len(out.Item) == len(want) {
 				return out, nil
 			}
 			if page.NextCursor == "" || len(page.Items) == 0 {

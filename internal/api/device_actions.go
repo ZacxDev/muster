@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -105,6 +106,9 @@ func (s *Server) registerDeviceActionRoutes(mux Mux) {
 	mux.HandleFunc(deviceAskCancelRoute, s.logDeviceRoute(s.requireDeviceToken(s.handleDeviceAskCancel), "signed action"))
 	mux.HandleFunc(deviceConnectorApproveRoute, s.logDeviceRoute(s.requireDeviceToken(s.handleDeviceConnectorApprove), "signed action"))
 	mux.HandleFunc(deviceConnectorDenyRoute, s.logDeviceRoute(s.requireDeviceToken(s.handleDeviceConnectorDeny), "signed action"))
+	// The message to the chief (device_chief_message.go). A literal pattern: the
+	// provisioner seam's ledger derives its wrapped routes from the source.
+	mux.HandleFunc("POST /api/device/chief/message", s.logDeviceRoute(s.requireDeviceToken(s.requireGatewayProvisioner(s.handleDeviceChiefMessage)), "signed action"))
 }
 
 // actionRefuse answers a refused signed request: {error, code}.
@@ -261,24 +265,32 @@ func (s *Server) handleDeviceChallenge(w http.ResponseWriter, r *http.Request) {
 		s.actionRefuse(w, http.StatusBadRequest, actionCodeBadRequest, `the body is {"action","target","text_sha256"}`)
 		return
 	}
-	if _, ok := deviceActionRoutes[body.Action]; !ok {
+	if _, ok := deviceActionRoutes[body.Action]; !ok && body.Action != actionChiefMessage {
 		s.actionRefuse(w, http.StatusBadRequest, actionCodeBadRequest, "unknown action "+strconv.Quote(body.Action))
 		return
 	}
 	// Only a known action id is logged (never the request's own string).
 	noteDeviceRequest(w, r, body.Action, 0)
-	target, err := strconv.ParseInt(body.Target, 10, 64)
-	if err != nil || target <= 0 || strconv.FormatInt(target, 10) != body.Target {
+	var target int64
+	if body.Action == actionChiefMessage {
+		// A person has one chief: the target is the word, never an id.
+		if body.Target != chiefMessageTarget {
+			s.actionRefuse(w, http.StatusBadRequest, actionCodeBadRequest, "the target of "+actionChiefMessage+" is "+strconv.Quote(chiefMessageTarget))
+			return
+		}
+	} else if id, err := strconv.ParseInt(body.Target, 10, 64); err == nil && id > 0 && strconv.FormatInt(id, 10) == body.Target {
+		target = id
+	} else {
 		s.actionRefuse(w, http.StatusBadRequest, actionCodeBadRequest, "the target is an id: an ask's, or a connector request's")
 		return
 	}
 	noteDeviceRequest(w, r, "", target)
 	var text []byte
 	switch body.Action {
-	case actionAskAnswer:
+	case actionAskAnswer, actionChiefMessage:
 		b, err := hex.DecodeString(body.TextSHA256)
 		if err != nil || len(b) != 32 || strings.ToLower(body.TextSHA256) != body.TextSHA256 {
-			s.actionRefuse(w, http.StatusBadRequest, actionCodeBadRequest, "ask_answer needs text_sha256: the lowercase hex sha256 of the answer's UTF-8 bytes")
+			s.actionRefuse(w, http.StatusBadRequest, actionCodeBadRequest, body.Action+" needs text_sha256: the lowercase hex sha256 of the text's UTF-8 bytes")
 			return
 		}
 		text = b
@@ -310,10 +322,22 @@ func (s *Server) handleDeviceChallenge(w http.ResponseWriter, r *http.Request) {
 	// name a card. A connector request's challenge carries the request
 	// instead (connectorRequestConfirms), display only too.
 	confirms := ""
-	if isConnectorAction(body.Action) {
+	switch {
+	case body.Action == actionChiefMessage:
+		// The phone's prompt shows the message itself.
+	case isConnectorAction(body.Action):
 		confirms = s.connectorRequestConfirms(r.Context(), target)
-	} else {
+	default:
 		confirms = s.stepUpCardConfirms(r.Context(), body.Target)
+		if confirms == "" && body.Action == actionAskAnswer {
+			// An officer's task's approval card (officer_card.go):
+			// what an Approve and start (or Don't start) of it decides.
+			confirms = s.officerCardConfirms(r.Context(), body.Target)
+		}
+		if confirms == "" && body.Action == actionAskAnswer {
+			// A phone decision card (phone_decisions.go): what it decides.
+			confirms = s.phoneDecisionConfirms(r.Context(), body.Target)
+		}
 	}
 	if confirms != "" {
 		out["confirms"] = confirms
@@ -352,25 +376,33 @@ func (s *Server) deviceSignedAction(w http.ResponseWriter, r *http.Request, acti
 		s.actionRefuse(w, http.StatusNotFound, actionCodeNotFound, "no such "+noun)
 		return 0, devices.Challenge{}, false
 	}
-	sigBytes, err := devices.DecodeSignature(*sig)
+	c, ok := s.spendDeviceChallenge(w, r, action, noun, strconv.FormatInt(id, 10), *nonce, *sig, text())
+	return id, c, ok
+}
+
+// spendDeviceChallenge spends nonce and verifies sig for action on target with
+// text's hash: THE one check of every signed route. It reports false, the
+// request answered, on any refusal.
+func (s *Server) spendDeviceChallenge(w http.ResponseWriter, r *http.Request, action, noun, target, nonce, sig string, text []byte) (devices.Challenge, bool) {
+	sigBytes, err := devices.DecodeSignature(sig)
 	if err != nil {
 		s.actionRefuse(w, http.StatusUnauthorized, actionCodeBadSignature, "the signature is not base64")
-		return 0, devices.Challenge{}, false
+		return devices.Challenge{}, false
 	}
 	d := deviceFromContext(r.Context())
-	c := devices.Challenge{DeviceID: d.ID, Action: action, Target: strconv.FormatInt(id, 10), TextSHA256: text()}
-	if err := s.ext.Devices.SpendChallenge(r.Context(), *nonce, c, sigBytes, s.ext.AllowPINKeys); err != nil {
+	c := devices.Challenge{DeviceID: d.ID, Action: action, Target: target, TextSHA256: text}
+	if err := s.ext.Devices.SpendChallenge(r.Context(), nonce, c, sigBytes, s.ext.AllowPINKeys); err != nil {
 		if s.challengeRefusal(w, err) {
 			if !errors.Is(err, devices.ErrBadToken) {
-				s.logger.Printf("devices: device %d %s on %s %d refused: %v", d.ID, action, noun, id, err)
+				s.logger.Printf("devices: device %d %s on %s %s refused: %v", d.ID, action, noun, target, err)
 			}
-			return 0, devices.Challenge{}, false
+			return devices.Challenge{}, false
 		}
-		s.logger.Printf("devices: device %d %s on %s %d: %v", d.ID, action, noun, id, err)
+		s.logger.Printf("devices: device %d %s on %s %s: %v", d.ID, action, noun, target, err)
 		s.actionRefuse(w, http.StatusInternalServerError, actionCodeFailed, "the action could not be checked")
-		return 0, devices.Challenge{}, false
+		return devices.Challenge{}, false
 	}
-	return id, c, true
+	return c, true
 }
 
 // verifiedDeviceActionKey carries, on an action's context, that its paired
@@ -400,9 +432,16 @@ func verifiedDeviceActionAt(ctx context.Context) (time.Time, bool) {
 // (devices.RecordAction): the ask's new status, or the refusal's code.
 func (s *Server) askActionResult(w http.ResponseWriter, r *http.Request, c devices.Challenge, a attention.Ask, err error) {
 	outcome := string(a.Status)
+	var refused phoneRefusal
 	switch {
 	case err == nil:
 		s.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": a.ID, "status": a.Status})
+	case errors.As(err, &refused):
+		// A phone decision card answered, its decision refused by the
+		// subject's own path (phone_decisions.go): the card is closed, so
+		// the buttons go, and the phone says why.
+		outcome = actionCodeNotOpen
+		s.actionRefuse(w, http.StatusConflict, actionCodeNotOpen, refused.msg)
 	case errors.Is(err, errTeamAskNotOperator):
 		outcome = actionCodeNotOperator
 		s.actionRefuse(w, http.StatusForbidden, actionCodeNotOperator, TeamAskPhoneNotOperator)
@@ -442,8 +481,19 @@ func (s *Server) handleDeviceAskAnswer(w http.ResponseWriter, r *http.Request) {
 		Nonce     string `json:"nonce"`
 		Signature string `json:"signature"`
 		Answer    string `json:"answer"`
+		// Shown: what a draft_media phone drew of an officer's draft, with
+		// its answer to the draft's phone decision card (phone_decisions.go
+		// ShownDraft). When present, the signed text is shownAnswerText —
+		// the answer AND these hashes — not the answer alone.
+		Shown *ShownDraft `json:"shown"`
 	}
-	id, c, ok := s.deviceAskAction(w, r, actionAskAnswer, &body, &body.Nonce, &body.Signature, func() []byte { return devices.TextHash(body.Answer) })
+	signed := func() []byte {
+		if body.Shown != nil {
+			return devices.TextHash(shownAnswerText(body.Answer, *body.Shown))
+		}
+		return devices.TextHash(body.Answer)
+	}
+	id, c, ok := s.deviceAskAction(w, r, actionAskAnswer, &body, &body.Nonce, &body.Signature, signed)
 	if !ok {
 		return
 	}
@@ -451,11 +501,30 @@ func (s *Server) handleDeviceAskAnswer(w http.ResponseWriter, r *http.Request) {
 		s.askActionResult(w, r, c, attention.Ask{}, err)
 		return
 	}
+	if body.Shown != nil && !s.isDraftPhoneCard(r.Context(), id) {
+		// Hashes of a drawn draft answer a draft's card and nothing else.
+		s.askActionResult(w, r, c, attention.Ask{}, fmt.Errorf("%w: only a draft's card on your phone is answered with what it showed", attention.ErrInvalid))
+		return
+	}
 	// 🔴 SIGNED AND VERIFIED (deviceAskAction): the decision's proof travels
-	// with it to its session wake, as a fresh sign-in at this moment.
-	ctx := withVerifiedDeviceAction(r.Context(), s.stepUpNow())
-	a, err := s.answerAskFrom(ctx, id, body.Answer, attention.AnswerSource{})
+	// with it to its session wake, as a fresh sign-in at this moment — and
+	// what the phone signed it drew, to the card's check (shownRefusal).
+	ctx := withShownDraft(withVerifiedDeviceAction(r.Context(), s.stepUpNow()), body.Shown)
+	// Its channel (migration 0255): the notification's signed button, or the
+	// app's own screen when it drew the draft in full first.
+	ch := attention.ChannelShadeButton
+	if body.Shown != nil {
+		ch = attention.ChannelApp
+	}
+	a, err := s.answerAskFrom(attention.WithAnswerChannel(ctx, ch), id, body.Answer, attention.AnswerSource{})
 	s.askActionResult(w, r, c, a, err)
+}
+
+// isDraftPhoneCard reports whether ask id is a phone decision card on an
+// officer's draft, read under the caller's principal.
+func (s *Server) isDraftPhoneCard(ctx context.Context, id int64) bool {
+	a, err := s.ext.Attention.Get(ctx, id)
+	return err == nil && a.PhoneDecision != nil && a.PhoneDecision.Kind == phoneDecideDraft
 }
 
 // TeamAskPhoneNotOperator is why a paired phone's answer to — or dismissal
@@ -580,7 +649,7 @@ func (s *Server) handleDeviceAskCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := withVerifiedDeviceAction(r.Context(), s.stepUpNow())
-	a, err := s.cancelAsk(ctx, id)
+	a, err := s.cancelAsk(attention.WithCancelActor(ctx, attention.CancelledByOwner), id)
 	if err == nil {
 		// The owner's Dismiss from their phone: as the Asks page's
 		// (session_wake.go).

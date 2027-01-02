@@ -37,6 +37,10 @@ func TestTheDefaultBuildCarriesNoUpstreamHooks(t *testing.T) {
 		t.Fatal("e2eCharterSummarizer is set in a build without -tags e2eterm; a deployable binary would let " +
 			"MUSTER_E2E_CHARTER_SUMMARY_URL replace the officer charter summary's model")
 	}
+	if e2ePreviewChatAPI != "" {
+		t.Fatal("e2ePreviewChatAPI is set in a build without -tags e2eterm; a deployable binary would let " +
+			"MUSTER_E2E_OPENROUTER_API redirect the preview chats' key minting and model calls")
+	}
 }
 
 // TestTheDefaultBuildCannotChangeTheGoTrueSkew: without the e2eterm tag the

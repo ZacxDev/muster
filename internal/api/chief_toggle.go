@@ -10,6 +10,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/ui"
 )
 
 // ---------------------------------------------------------------------------
@@ -181,9 +182,11 @@ func (s *Server) chiefToggleAvailable(owner int64, list []agents.Agent) bool {
 func (s *Server) accountChiefSection(r *http.Request) string {
 	ctx := r.Context()
 	owner := requestOwner(ctx)
-	const head = `<section id="chief" data-testid="chief-settings" class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
+	head := `<section id="chief" data-testid="chief-settings" data-settings-card class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
 <h2 class="text-base font-semibold text-fg">Chief</h2>
-<p class="text-sm text-fg2">Optional. The chief is an agent that reports on and manages the rest of your agents: plugin messages and your sessions' questions go to it, and home opens its chat. Off, nothing is sent to it and it is hidden; its history is kept.</p>
+<div class="flex items-center gap-1"><p class="text-sm text-fg2">Optional: an agent that reports on and manages your other agents.</p>` +
+		ui.InfoSheetHTML(ui.InfoSheet{ID: "chief-about", Label: "What the chief does", Heading: "What the chief does",
+			Lead: "Plugin messages and your sessions' questions go to it, and home opens its chat. Off, nothing is sent to it and it is hidden; its history is kept.", Inline: true}) + `</div>
 `
 	state := func(id, text string) string {
 		return `<p id="chief-state" data-state="` + id + `" class="text-sm text-fg">` + text + `</p>
@@ -210,8 +213,27 @@ func (s *Server) accountChiefSection(r *http.Request) string {
 	if owner > 0 && s.ext.ComposeChief != nil && !composeChiefOwner(owner) {
 		return head + state("unavailable", ComposeChiefNotYours) + `</section>`
 	}
+	// The chief on a host (chief_host.go): which machine, with
+	// MUSTER_CHIEF_RUNTIME=host only ("" otherwise).
+	hostBlock := s.accountChiefHostBlock(r, owner)
+	hostNotice := ""
+	// end closes the card. The Runs on form's "Confirm it's you" dialog is
+	// drawn AFTER it, outside the card, never in it: the settings filter hides
+	// a card that does not match, and a dialog inside a hidden card opens
+	// invisible (ui.SettingsCardAttr). The Devices card draws the page's one
+	// dialog when it is served (accountDevicesSection); otherwise it is here.
+	end := `</section>`
+	if hostBlock != "" {
+		hostNotice = accountChiefHostNotice(r.URL.Query().Get("chief"))
+		if s.ext.Devices == nil {
+			end += s.stepUpFormsHTML(r, ChiefHostStepUpWhy())
+		}
+	}
 	if owner <= 0 || !s.chiefToggleAvailable(owner, list) {
-		return head + chiefNotSetUpHTML(authz.IsAdmin(ctx)) + `</section>`
+		if hostBlock != "" {
+			return head + hostNotice + hostBlock + end
+		}
+		return head + s.chiefNotSetUpHTML(authz.IsAdmin(ctx)) + `</section>`
 	}
 	notice := ""
 	switch r.URL.Query().Get("chief") {
@@ -235,11 +257,19 @@ func (s *Server) accountChiefSection(r *http.Request) string {
 	case "stopfailed":
 		notice = `<p role="alert" class="text-sm font-semibold text-fg">The chief is off and gets no work, but its pod could not be stopped. Turn it off again to retry.</p>
 `
+	case "hostoff":
+		notice = `<p role="alert" class="text-sm font-semibold text-fg">Nothing was changed: your chief is set up on a machine this install no longer runs it on.</p>
+`
+	}
+	// A chief left on a machine by an install that no longer offers the chief
+	// on a host (three components PR 5c): said plainly, with the way back.
+	if chief, has := primaryChief(ownedBy(list, owner)); has && !chief.Provisioned() && !s.hostChiefOn() {
+		return head + notice + state("hostoff", html.EscapeString(ChiefHostOffState(chief.RunsOnHost))) + `</section>`
 	}
 	on, err := s.chiefOn(ctx, owner, list)
 	if err != nil {
 		s.logger.Printf("chief: account: read the toggle: %v", err)
-		return head + state("unknown", "Your chief setting could not be read. Reload the page to try again.") + `</section>`
+		return head + state("unknown", "Your chief setting could not be read. Reload the page to try again.") + end
 	}
 	details := ""
 	if s.ext.ComposeChief != nil {
@@ -247,9 +277,9 @@ func (s *Server) accountChiefSection(r *http.Request) string {
 		details = s.composeChiefDetails(ctx, owner, chief, has, on)
 	}
 	if on {
-		return head + notice + state("on", "On.") + details + form(false, "Turn the chief off") + `</section>`
+		return head + notice + hostNotice + state("on", "On.") + details + hostBlock + form(false, "Turn the chief off") + end
 	}
-	return head + notice + state("off", "Off.") + details + form(true, "Turn the chief on") + `</section>`
+	return head + notice + hostNotice + state("off", "Off.") + details + hostBlock + form(true, "Turn the chief on") + end
 }
 
 // chiefSwitchLock is owner's switch lock: every POST /account/chief of one
@@ -330,6 +360,14 @@ func (s *Server) handleAccountChief(w http.ResponseWriter, r *http.Request) {
 		return true
 	}
 	switch {
+	case on && has && !chief.Provisioned() && !s.hostChiefOn():
+		// 🔴 A CHIEF LEFT ON A MACHINE BY AN INSTALL THAT NO LONGER OFFERS IT
+		// (MUSTER_CHIEF_RUNTIME unset or none beside a provisioner, three
+		// components PR 5c): its row is no instance's and no window's chief, so
+		// "on" would save a switch over nothing. Refused, saying the way out
+		// (replace it: a pod chief here), and nothing is stored.
+		back("hostoff")
+		return
 	case on && !has:
 		// chiefToggleAvailable already said a provisioner exists when there is
 		// no chief; checked here too, at the call that needs it.
@@ -349,7 +387,9 @@ func (s *Server) handleAccountChief(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case on:
-		if s.ext.Provisioner != nil {
+		// A chief on a host (chief_host.go) has no instance to start: its
+		// row is never the provisioner's, which would refuse it.
+		if s.ext.Provisioner != nil && chief.Provisioned() {
 			if err := s.ext.Provisioner.Start(opCtx, chief.ID); err != nil {
 				s.logger.Printf("chief: owner %d: start %d: %v (left off)", owner, chief.ID, err)
 				back("startfailed")
@@ -363,7 +403,7 @@ func (s *Server) handleAccountChief(w http.ResponseWriter, r *http.Request) {
 		if !save() {
 			return
 		}
-		if has && s.ext.Provisioner != nil {
+		if has && s.ext.Provisioner != nil && chief.Provisioned() {
 			if err := s.ext.Provisioner.Stop(opCtx, chief.ID); err != nil {
 				s.logger.Printf("chief: owner %d: stop %d: %v (off, still running)", owner, chief.ID, err)
 				s.agentChangedFor(owner, chief.Name)

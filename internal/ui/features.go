@@ -52,13 +52,22 @@ type Features struct {
 	// routes behind them would only answer 404.
 	Attention bool
 	// Pages is true when shareable pages are served (internal/pages, the
-	// feature not called off). It draws the sidebar's Pages link; false draws
+	// feature not called off). It draws the sidebar's Pages tab; false draws
 	// none, since /pages would only answer that the feature is off.
 	Pages bool
 	// Officers is true when the server keeps officers (the built-in officer
 	// store: a database). It draws the sidebar's Officers link; false draws
 	// none, since /officers would only answer that there are none here.
 	Officers bool
+	// OfficerRows is true when the viewer can see at least one declared
+	// officer — their own or a team's — by the roster internal/api's
+	// Officers rows are drawn from (navOfficerEntries: in memory, no read).
+	// With Officers it draws the Agents tab's Officers SECTION
+	// (nav_officers.go): a viewer who can see no officer gets none.
+	OfficerRows bool
+	// OfficerCount is how many officers those are: the section's number, and
+	// the room it keeps, on a page whose rows come with the list's own load.
+	OfficerCount int
 	// SnapUser and SnapBuild are the signed-in user and the running build: the
 	// key, and the check, of the mirrored view's snapshot store
 	// (mirror_snap.go). A zero SnapUser draws no snapshot script at all.
@@ -68,10 +77,11 @@ type Features struct {
 	// internal/api fleet_digest.go). It draws the digest card's slot in the
 	// chief panel; false draws none, since its route would only answer 404.
 	FleetDigest bool
-	// FleetPropose is true when fleet proposals are on
-	// (MUSTER_FLEET_ORCHESTRATION=propose, internal/api fleet_actions.go): the
-	// digest card's skeleton draws the Proposed group.
-	FleetPropose bool
+	// FleetReport is true when session focus is kept (internal/focus), the
+	// history the fleet report is read from (internal/api
+	// fleet_report_read.go). It draws the sidebar's Work report link; false
+	// draws none, since its page would only say the feature is off.
+	FleetReport bool
 	// Brand is the instance's logo and name (brand.go): the header's and the
 	// sidebar's brand, and the shell's favicon. The zero value draws the
 	// wordmark and muster's own icons.
@@ -95,11 +105,31 @@ type Features struct {
 	// events (navAgentsSlot). nil — every session page, any page that built
 	// nothing — is the lazy partial, as before.
 	NavFirst *NavFirstPaint
+	// Settings is what the settings registry reads about this server and
+	// viewer (settings.go): which settings pages exist for them.
+	Settings SettingsAccess
+	// Version is the running build ("0.413.0", "dev"): drawn at the foot of
+	// the sidebar's More for everyone (nav_version.go). "" draws no foot.
+	Version string
+	// UpdateLatest is a release newer than Version that the update check
+	// found (internal/api updates.go), "" for none: how far behind this one
+	// is, and a dot on More's header, for everyone.
+	UpdateLatest string
+	// UpToDate: a check succeeded, lately, and found nothing newer. False when
+	// the check is off, has not answered, or cannot compare (a "dev" build):
+	// the foot then says the version and nothing about it.
+	UpToDate bool
+	// UpdateAction draws "Update with an agent" (UpdatePagePath): an admin's
+	// only, with UpdateLatest. A link only — the route refuses anyone else.
+	UpdateAction bool
+	// OldMirrors is how many of the viewer's connected computers run a
+	// muster-mirror older than Version (0 draws nothing).
+	OldMirrors int
 }
 
 // NavFirstPaint is the sidebar list's entries as its partial would have been
 // handed them (NavAgentsWithOfficers): the agents, the mirrored windows (their
-// preview marks already gated), the Officers group, the clock, and the page's
+// preview marks already gated), the Officers section's roster, the clock, and the page's
 // own URL (the partial's HX-Current-URL: navCurrent marks the row of the page
 // it names — none, on a page that is no session's).
 //
@@ -141,7 +171,9 @@ func FeatureHref(id string) string { return FeaturesPagePath + "#" + FeatureShee
 
 // FeaturesSheetJS opens the ⓘ sheet the Features page's address names
 // (FeatureHref), on load and when the address changes, with the sheet's row
-// scrolled into view. Only an element that IS a sheet is opened; a malformed
+// scrolled into view — opening first the shut group (the Off disclosure) the
+// row is in, for a sheet's address or a row's own. Only an element that IS a
+// sheet is opened; a malformed
 // address opens nothing; the hashchange listener is added once per document.
 const FeaturesSheetJS = `(function(){
   function open(){
@@ -149,7 +181,12 @@ const FeaturesSheetJS = `(function(){
     try { id = decodeURIComponent(location.hash.slice(1)); } catch (e) { return; }
     if (!id) return;
     var el = document.getElementById(id);
-    if (!el || !el.hasAttribute('data-info-sheet') || !el.showPopover) return;
+    if (!el) return;
+    // A row in a shut group (the Off disclosure) is opened first, so the row
+    // the address names — or the row its sheet belongs to — is on screen.
+    var shut = el.closest('details');
+    if (shut && !shut.open) shut.open = true;
+    if (!el.hasAttribute('data-info-sheet') || !el.showPopover) return;
     var row = el.closest('[data-feature]');
     if (row) row.scrollIntoView({block: 'start'});
     if (!el.matches(':popover-open')) el.showPopover();

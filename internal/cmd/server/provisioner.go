@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"k8s.io/client-go/kubernetes"
@@ -27,6 +29,7 @@ import (
 	"github.com/ZacxDev/muster/internal/ccpool"
 	"github.com/ZacxDev/muster/internal/connectors"
 	"github.com/ZacxDev/muster/internal/credentials"
+	"github.com/ZacxDev/muster/internal/githubapp"
 	"github.com/ZacxDev/muster/internal/provision"
 	k8sdriver "github.com/ZacxDev/muster/internal/provision/k8s"
 )
@@ -223,7 +226,7 @@ func buildAgentPlaneWith(cfg config, store agents.Store, pool *ccpool.Pool, plan
 	// 🔴 OFF THE OBJECT, NOT OFF THE CONFIG, FOR THE SAME REASON THE BANNER READS
 	// gw.Runtime() RATHER THAN cfg.agentGateway(): `gw != nil` is what the api
 	// wrappers and api.Extensions.Gateway will branch on, so it is the only claim
-	// that cannot disagree with the deployment's actual behaviour. A buildGateway
+	// that cannot disagree with the deployment's actual behaviour. A buildGatewayWith
 	// that mapped a named runtime to nil would otherwise leave the adapter believing
 	// a kickoff was deliverable and restore the silent-strand behaviour exactly.
 	//
@@ -386,7 +389,7 @@ func buildStatusPromoter(cfg config, store agents.Store, prov *agentprovision.Ad
 	})
 }
 
-// buildGateway builds the agent chat gateway named by cfg over an
+// buildGatewayWith builds the agent chat gateway named by cfg over an
 // already-constructed driver, or (nil, nil) when the configuration names none.
 //
 // 🔴 THE RUNTIME IS NAMED BY CONFIGURATION AND HAS NO DEFAULT, WHICH IS THE WHOLE
@@ -396,14 +399,10 @@ func buildStatusPromoter(cfg config, store agents.Store, prov *agentprovision.Ad
 // kubernetes driver can run any image, and the noop driver can record a spec for
 // one. A deployment that names a driver is saying where instances live; naming a
 // runtime is saying what protocol the thing inside speaks.
-func buildGateway(cfg config, driver provision.Provisioner) (*agentgateway.Gateway, error) {
-	return buildGatewayWith(cfg, driver, nil, nil)
-}
-
-// buildGatewayWith is buildGateway with the claude-code account pool as the
-// gateway's failure marker. A nil pool leaves Accounts nil — NOT a typed nil
-// inside the interface, which would make the gateway's nil check pass and call
-// a method on a nil *Pool.
+//
+// pool is the claude-code account pool, the gateway's failure marker. A nil
+// pool leaves Accounts nil — NOT a typed nil inside the interface, which would
+// make the gateway's nil check pass and call a method on a nil *Pool.
 //
 // store is the agents store, wired as the gateway's Kickoff so a completed turn
 // clears a stale "kickoff failed" record (agentgateway.Gateway.noteSuccess), and
@@ -437,7 +436,7 @@ func buildGatewayWith(cfg config, driver provision.Provisioner, pool *ccpool.Poo
 //
 // 🔴 IT IS ONE FUNCTION BECAUSE THERE ARE NOW TWO CONSUMERS AND THEY MUST NOT
 // DISAGREE — the same argument oneOf and agents.ResolveNamespacePrefix already
-// won in this repository. buildGateway needs the scheme to talk to an instance;
+// won in this repository. buildGatewayWith needs the scheme to talk to an instance;
 // agentSpecConfig needs the SAME scheme's Bearer to tell the instance what
 // credential to accept. Two switches holding the same mapping is how one of them
 // comes to hold a different case, and the observable of that drift is the
@@ -793,6 +792,51 @@ func wireGitHubGrantVeto(cfg config, prov *agentprovision.Adapter, conns connect
 	return nil
 }
 
+// pullStateReader is the GitHub App's pull-request read
+// (githubapp.App.PullRequestState).
+type pullStateReader interface {
+	PullRequestState(ctx context.Context, repo string, n int64) (githubapp.PRState, error)
+}
+
+// publicPullClient bounds jobPullHeads' unauthenticated read.
+var publicPullClient = &http.Client{Timeout: 15 * time.Second}
+
+// jobPullHeads is the GitHub API read a job's worktree asks when its pull
+// request's pull ref lags the pull request (agentprovision, "THE LAGGING PULL
+// REF"): with app (the GitHub App, nil when none is configured), its
+// repository-scoped pull-request read token — which reaches a private
+// repository the App is installed on, the deploy-key pools' case; when there
+// is no App, or it cannot answer (no installation for the owner), an
+// UNAUTHENTICATED read of anonBase (github.APIBaseURL), which GitHub answers for
+// a public repository only — the anonymous fetch's case. Both parse the answer
+// the same way (githubapp's PRState). Neither answering means the job is
+// refused as it always was.
+func jobPullHeads(app pullStateReader, anonBase func() string) agentprovision.PullHeadReader {
+	return func(ctx context.Context, repo string, pr int) (agentprovision.PullHead, error) {
+		var appErr error
+		if app != nil {
+			st, err := app.PullRequestState(ctx, repo, int64(pr))
+			if err == nil {
+				return pullHeadOf(st), nil
+			}
+			appErr = err
+		}
+		st, err := githubapp.PublicPullRequestState(ctx, publicPullClient, anonBase(), repo, int64(pr))
+		if err != nil {
+			if appErr != nil {
+				return agentprovision.PullHead{}, fmt.Errorf("the GitHub App: %v; unauthenticated: %w", appErr, err)
+			}
+			return agentprovision.PullHead{}, err
+		}
+		return pullHeadOf(st), nil
+	}
+}
+
+// pullHeadOf is st's head as agentprovision reads it.
+func pullHeadOf(st githubapp.PRState) agentprovision.PullHead {
+	return agentprovision.PullHead{SHA: st.HeadSHA, Ref: st.HeadRef, Repo: st.HeadRepo, BaseRepo: st.BaseRepo}
+}
+
 // claudeCodeSpecConfig is the claude-code kind's deployment half, or nil when the
 // kind is not enabled. The token map is COPIED, so nothing downstream can mutate
 // the configuration it came from.
@@ -805,6 +849,7 @@ func claudeCodeSpecConfig(cfg config) *agentspec.ClaudeCodeConfig {
 		accounts[k] = v
 	}
 	return &agentspec.ClaudeCodeConfig{Image: cfg.AgentCCImage, Accounts: accounts, StorageSize: cfg.AgentCCStorage,
-		BypassPools: slices.Clone(cfg.AgentCCBypassPools), BypassTasks: cfg.AgentCCBypassTasks, PoolDeployKeys: maps.Clone(cfg.AgentCCPoolDeployKeys),
+		EphemeralStorage: cfg.agentCCEphemeral(),
+		BypassPools:      slices.Clone(cfg.AgentCCBypassPools), BypassTasks: cfg.AgentCCBypassTasks, PoolDeployKeys: maps.Clone(cfg.AgentCCPoolDeployKeys),
 		EgressLockedPools: slices.Clone(cfg.AgentCCEgressLockedPools)}
 }

@@ -220,3 +220,26 @@ func TestTheEncodedFilenameCannotInject(t *testing.T) {
 		}
 	}
 }
+
+// TestPDFReadsAStoredTypeWithItsParameters: a sniffed PDF, and a task
+// attachment's stored type in any case and with parameters, is a PDF; nothing
+// else is.
+func TestPDFReadsAStoredTypeWithItsParameters(t *testing.T) {
+	for ct, want := range map[string]bool{
+		"application/pdf":                     true,
+		"Application/PDF; name=\"brief.pdf\"": true,
+		" application/pdf ":                   true,
+		Sniff([]byte("%PDF-1.4\n%\xe2\xe3")):  true,
+		"application/pdfx":                    false,
+		"application/octet-stream":            false,
+		"image/png":                           false,
+		"":                                    false,
+	} {
+		if got := PDF(ct); got != want {
+			t.Errorf("PDF(%q) = %v, want %v", ct, got, want)
+		}
+	}
+	if got := MediaType("Image/PNG; q=1"); got != "image/png" {
+		t.Errorf("MediaType = %q, want image/png", got)
+	}
+}

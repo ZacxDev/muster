@@ -52,6 +52,11 @@ type seedOpts struct {
 	// hqMCP is podagent.EnvHQMCP as read: "1" offers the HQ MCP server
 	// (hqmcp.go) and allows its tools (podagent.HQAllowEntry).
 	hqMCP string
+	// agentName and gitEmail are envAgentName / envGitEmail as read: the
+	// pod's git identity (gitidentity.go). An empty agentName sets none.
+	agentName, gitEmail string
+	// git runs git for the identity; nil is realGitConfig.
+	git gitConfigRunner
 }
 
 func runSeed(args []string, stdout, stderr io.Writer) int {
@@ -66,6 +71,7 @@ func runSeed(args []string, stdout, stderr io.Writer) int {
 	o.allowMCPTools, o.model = os.Getenv(podagent.EnvAllowMCPTools), os.Getenv(podagent.EnvModel)
 	o.permissionMode = os.Getenv(podagent.EnvPermissionMode)
 	o.hqMCP = os.Getenv(podagent.EnvHQMCP)
+	o.agentName, o.gitEmail = os.Getenv(envAgentName), os.Getenv(envGitEmail)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -355,7 +361,19 @@ func seed(o seedOpts, stderr io.Writer) error {
 		}
 	}
 	stripForbidden(have, setPath, stderr)
-	return writeJSONAtomic(setPath, have)
+	if err := writeJSONAtomic(setPath, have); err != nil {
+		return err
+	}
+	git := o.git
+	if git == nil {
+		git = realGitConfig
+	}
+	// Best effort: a pod whose identity could not be written still starts (its
+	// commits then fail as they always did), rather than crash-looping on it.
+	if err := seedGitIdentity(o.agentName, o.gitEmail, git, stderr); err != nil {
+		fmt.Fprintf(stderr, "ccd seed: git identity NOT set: %v\n", err)
+	}
+	return nil
 }
 
 // seededModelKey is the .claude.json key recording the model seed last wrote

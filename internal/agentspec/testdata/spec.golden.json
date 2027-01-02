@@ -98,7 +98,9 @@
     "CPURequest": "150m",
     "CPULimit": "1250m",
     "MemoryRequest": "384Mi",
-    "MemoryLimit": "1536Mi"
+    "MemoryLimit": "1536Mi",
+    "EphemeralStorageRequest": "",
+    "EphemeralStorageLimit": ""
   },
   "Workspace": {
     "Path": "/srv/agent-work",

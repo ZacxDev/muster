@@ -21,7 +21,7 @@ import (
 // session moves on (reconcileNudge, the same rule a nudge ask had).
 //
 // 🔴 WHERE IT POINTS IS JOINED WHEN DRAWN, NOT COPIED (the rule
-// nudgeSessionPath states): the decision that raised the notice
+// nudgeSessionPathIn states): the decision that raised the notice
 // (chief_nudges.ask_id) names the session, and a mirrored session's window is
 // resolved NOW over the owner's windows by its session key — so a window
 // renumbered since still resolves to its new index, and one that no longer
@@ -114,12 +114,24 @@ func (s *Server) noticeDecisions(ctx context.Context, asks []attention.Ask) (map
 			ids = append(ids, a.ID)
 		}
 	}
-	if len(ids) == 0 || s.ext.ChiefNudges == nil {
+	if len(ids) == 0 {
 		return nil, nil
 	}
-	out, err := s.ext.ChiefNudges.ByAsks(ctx, ids)
+	// A managed session's notice names its session the same way
+	// (managed_sessions.go).
+	out, err := s.managedNotices(ctx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("the sessions of %d notice(s): %w", len(ids), err)
+	}
+	if s.ext.ChiefNudges == nil {
+		return out, nil
+	}
+	nudges, err := s.ext.ChiefNudges.ByAsks(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("the sessions of %d notice(s): %w", len(ids), err)
+	}
+	for id, d := range nudges {
+		out[id] = d
 	}
 	return out, nil
 }
@@ -141,14 +153,18 @@ func (s *Server) noticeItemNow(ctx context.Context, a attention.Ask) attentionIt
 // noticeItem is notice a as an attention item: ds is the decisions behind the
 // owner's notices (noticeDecisions), hosts the owner's windows.
 //
-// 🔴 OWNER-CHECKED, as nudgeSessionPath is: a decision of another owner's that
+// 🔴 OWNER-CHECKED, as nudgeSessionPathIn is: a decision of another owner's that
 // names this ask id is ignored (row-level security reads none; the check holds
 // with it rolled back).
 func noticeItem(a attention.Ask, ds map[int64]chiefnudge.Decision, hosts []mirror.HostView) attentionItem {
+	if a.ChiefSlots {
+		// The chief's slots card points at no session (chief_slots_card.go).
+		return chiefSlotsItem(a)
+	}
 	key := attentionAskKey(a.ID)
-	it := attentionItem{Key: key, Kind: attentionKindNotice, Source: shownAskLabel(a), OfficerID: officerAskID(a), Text: a.Question, Since: a.CreatedAt,
+	it := attentionItem{Key: key, Kind: attentionKindNotice, fromLander: a.Asker.System && a.Asker.Label == landerNoticeLabel, Source: shownAskLabel(a), OfficerID: officerAskID(a), Text: a.Question, Since: a.CreatedAt,
 		Link: attentionPath + "#" + key, AskID: a.ID, systemAsk: true, owner: a.Owner, toChief: a.ToChief,
-		fleetNotice: a.Asker.System && a.Asker.Label == fleetNoticeLabel}
+		Why: a.Why, Context: a.Context, refs: a.Refs}
 	if it.Source == "" {
 		it.Source = chiefNudgeAskLabel
 	}

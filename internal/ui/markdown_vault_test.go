@@ -234,7 +234,7 @@ func hrefsIn(html string) []string {
 func TestRestoreIsSinglePassAtScale(t *testing.T) {
 	// Complexity guard, not a benchmark. Restoring with one ReplaceAll per vaulted
 	// item is quadratic, and markdownHTML batches a whole paragraph block into ONE
-	// mdInline call, so the vault scales with the block. internal/ui/notes.go
+	// mdInlineOpts call, so the vault scales with the block. internal/ui/notes.go
 	// renders every task's full body on the LIST page, so one such row would cost
 	// every viewer tens of seconds of CPU per load.
 	//

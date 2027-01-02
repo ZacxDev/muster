@@ -16,6 +16,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/ZacxDev/muster/internal/uploads"
 )
 
 // APPROVED CONTENT SETS (migration 0199, docs/plugins.md "Approved content
@@ -81,13 +83,32 @@ const (
 	MaxContentMedia = 10
 	// MaxContentTitleRunes bounds a set's title.
 	MaxContentTitleRunes = 200
-	// ContentMediaKeyPrefix begins every bound medium's object key: under
-	// internal/uploads' "uploads/" prefix, so the bucket's lifecycle rule
-	// covers it (docs/uploads.md: it must keep them at least 30 days, since
-	// a medium is bound about a week before its post and the owner reviews
-	// it in its veto window).
-	ContentMediaKeyPrefix = "uploads/plugin-content/"
+	// ContentMediaKeyPrefix begins every NEWLY bound medium's object key:
+	// uploads.ContentMediaPrefix, OUTSIDE the "uploads/" prefix the bucket's
+	// lifecycle rule expires. 🔴 It used to be "uploads/plugin-content/", and
+	// that rule (8 days) deleted every medium of a set bound longer ago
+	// before its posts went out (the plugin's read was then a 502 and
+	// nothing posted). A set lives up to MaxContentSetDays, so NO fixed
+	// expiry is right for its media: muster deletes them itself
+	// (ContentMediaToPurge), and a boot that finds a lifecycle rule expiring
+	// this prefix is refused.
+	ContentMediaKeyPrefix = uploads.ContentMediaPrefix
+	// LegacyContentMediaKeyPrefix is where media bound before the move were
+	// written. Rows naming such keys still validate, serve and are deleted;
+	// nothing new is written there and nothing is moved.
+	LegacyContentMediaKeyPrefix = uploads.LegacyContentMediaPrefix
 )
+
+// IsContentMediaKey reports whether key is one of muster's content-set media
+// keys: under ContentMediaKeyPrefix, or the legacy prefix rows may still name.
+func IsContentMediaKey(key string) bool {
+	for _, p := range []string{ContentMediaKeyPrefix, LegacyContentMediaKeyPrefix} {
+		if strings.HasPrefix(key, p) && len(key) > len(p) {
+			return true
+		}
+	}
+	return false
+}
 
 // Errors of content sets.
 var (
@@ -119,9 +140,17 @@ type NewContentSet struct {
 	// VetoHours and MaxPerDayPerVenue: nil for the defaults.
 	VetoHours, MaxPerDayPerVenue *int
 	Entries                      []NewContentEntry
+	// Templates are the set's opening DM templates (content_templates.go).
+	Templates []NewContentTemplate
 	// PublicLinks are the officer's public links, as for an outbound draft
 	// (NewOutbound.PublicLinks): set by internal/api, never by the caller.
 	PublicLinks []string
+	// Author is the hand-off chain of a set filed through the agent door
+	// (content_policies.go): set by internal/api from the calling agent's
+	// own row, never from a request body; nil for the owner's own token.
+	// With it, the chain is re-read here and the owner's content policy is
+	// applied in the same transaction.
+	Author *ContentAuthor
 }
 
 // ContentMedia is one bound medium of an entry.
@@ -130,6 +159,12 @@ type ContentMedia struct {
 	ContentType string `json:"content_type"`
 	Size        int64  `json:"size"`
 	Key         string `json:"key"`
+	// Width, Height and Duration are a video's, as the binding read them (0
+	// when they could not be read): what CheckVenueMedia checks of a video
+	// when it is bound. Not stored.
+	Width    int           `json:"-"`
+	Height   int           `json:"-"`
+	Duration time.Duration `json:"-"`
 }
 
 // ContentEntry is one row of plugin_content_entries.
@@ -154,6 +189,10 @@ type ContentEntry struct {
 	ConsumedDraftID *int64         `json:"consumed_draft_id,omitempty"`
 	ConsumedAt      *time.Time     `json:"consumed_at,omitempty"`
 	ExternalRef     *string        `json:"external_ref,omitempty"`
+	// MediaPurgedAt is when muster deleted the entry's media objects
+	// (MarkContentMediaPurged, 0233): Media still names them, as the record
+	// of what was bound, but their bytes are gone.
+	MediaPurgedAt *time.Time `json:"media_purged_at,omitempty"`
 	// ConsumedDraftStatus is the status of the latest attempt of the draft
 	// that consumed it (contentEntriesOf); "" when not consumed or not read.
 	ConsumedDraftStatus DraftStatus `json:"consumed_draft_status,omitempty"`
@@ -182,6 +221,23 @@ type ContentSet struct {
 	VetoHours         int            `json:"veto_hours"`
 	MaxPerDayPerVenue int            `json:"max_per_day_per_venue"`
 	Entries           []ContentEntry `json:"entries"`
+	// Templates are its opening DM templates in key order
+	// (content_templates.go); none for a set of posts only.
+	Templates []ContentTemplate `json:"templates,omitempty"`
+	// AuthorOfficer, AuthorAgentID and AuthorTaskID are the hand-off chain
+	// it was filed through (migration 0246); nil for a set the owner's own
+	// token filed. PolicyID is the content policy that approved it; nil for
+	// a set the owner decided.
+	AuthorOfficer *string `json:"author_officer,omitempty"`
+	AuthorAgentID *int64  `json:"author_agent_id,omitempty"`
+	// AuthorDispatchID is the host dispatch whose launch token filed it (the
+	// pod agent's AuthorAgentID otherwise).
+	AuthorDispatchID *int64 `json:"author_dispatch_id,omitempty"`
+	AuthorTaskID  *int64  `json:"author_task_id,omitempty"`
+	PolicyID      *int64  `json:"policy_id,omitempty"`
+	// PolicyRefusal is, on the answer to a filing through the agent door
+	// only, why the owner's content policy did not approve it (not stored).
+	PolicyRefusal string `json:"policy_refusal,omitempty"`
 }
 
 // ContentObject is the audit_log `object` naming a content set.
@@ -209,7 +265,10 @@ func ContentVia(setID int64, key string) string {
 //
 //	<key> <venue> <kind> <body_sha256> <post_on> <tz> <media>
 //
-// where <media> is the media SHA-256s joined by "," or "later". Keys,
+// where <media> is the media SHA-256s joined by "," or "later"; then, for a
+// set with templates, the line "templates" and one line per template
+// (templateLines: key, venue, kind, body_sha256, slots_sha256). A set with
+// none has exactly the lines it had before templates existed. Keys,
 // venues, kinds, days and zones hold no tab or newline (validated), and a
 // body enters by its hash, so no two sets share a binding.
 func ContentSetSHA256(cs ContentSet) string {
@@ -225,6 +284,7 @@ func ContentSetSHA256(cs ContentSet) string {
 		}
 		lines = append(lines, strings.Join([]string{e.Key, e.Venue, e.TargetKind, e.BodySHA256, e.PostOnText(), e.TZ, media}, "\t"))
 	}
+	lines = append(lines, templateLines(cs.Templates)...)
 	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
 	return hex.EncodeToString(sum[:])
 }
@@ -343,18 +403,19 @@ func (e NewContentEntry) validate() error {
 }
 
 const contentSetCols = `id, owner_id, plugin_id, officer, title, set_sha256, status, requested_by_user, decided_by_user, decided_at,
-	decided_via, decision_reason, suspended_at, created_at, expires_at, veto_hours, max_per_day_per_venue`
+	decided_via, decision_reason, suspended_at, created_at, expires_at, veto_hours, max_per_day_per_venue,
+	author_officer, author_agent_id, author_task_id, policy_id, author_dispatch_id`
 
 func scanContentSet(row pgx.Row) (ContentSet, error) {
 	var cs ContentSet
 	err := row.Scan(&cs.ID, &cs.OwnerID, &cs.PluginID, &cs.Officer, &cs.Title, &cs.SetSHA256, &cs.Status, &cs.RequestedByUser,
 		&cs.DecidedByUser, &cs.DecidedAt, &cs.DecidedVia, &cs.DecisionReason, &cs.SuspendedAt, &cs.CreatedAt, &cs.ExpiresAt,
-		&cs.VetoHours, &cs.MaxPerDayPerVenue)
+		&cs.VetoHours, &cs.MaxPerDayPerVenue, &cs.AuthorOfficer, &cs.AuthorAgentID, &cs.AuthorTaskID, &cs.PolicyID, &cs.AuthorDispatchID)
 	return cs, err
 }
 
 const contentEntryCols = `id, owner_id, set_id, key, venue, target_kind, body, body_sha256, post_on, tz, media_sha256, media_pinned, media,
-	media_bound_at, media_bound_by, vetoed_at, veto_reason, consumed_draft_id, consumed_at, external_ref`
+	media_bound_at, media_bound_by, vetoed_at, veto_reason, consumed_draft_id, consumed_at, external_ref, media_purged_at`
 
 func scanContentEntry(row pgx.Row) (ContentEntry, error) { return scanContentEntryWith(row) }
 
@@ -365,7 +426,7 @@ func scanContentEntryWith(row pgx.Row, extra ...any) (ContentEntry, error) {
 	var media []byte
 	err := row.Scan(append([]any{&e.ID, &e.OwnerID, &e.SetID, &e.Key, &e.Venue, &e.TargetKind, &e.Body, &e.BodySHA256, &e.PostOn, &e.TZ,
 		&e.MediaSHA256, &e.MediaPinned, &media, &e.MediaBoundAt, &e.MediaBoundBy, &e.VetoedAt, &e.VetoReason,
-		&e.ConsumedDraftID, &e.ConsumedAt, &e.ExternalRef}, extra...)...)
+		&e.ConsumedDraftID, &e.ConsumedAt, &e.ExternalRef, &e.MediaPurgedAt}, extra...)...)
 	if err == nil && len(media) > 0 {
 		err = json.Unmarshal(media, &e.Media)
 	}
@@ -412,8 +473,10 @@ func (s *PGStore) CreateContentSet(ctx context.Context, in NewContentSet) (Conte
 		return ContentSet{}, invalid("plugin is the name of one of your plugins")
 	case title == "" || utf8.RuneCountInString(title) > MaxContentTitleRunes || !utf8.ValidString(title):
 		return ContentSet{}, invalid("title is 1-%d characters", MaxContentTitleRunes)
-	case len(in.Entries) == 0 || len(in.Entries) > MaxContentEntries:
-		return ContentSet{}, invalid("a content set has 1-%d entries", MaxContentEntries)
+	case len(in.Entries) == 0 && len(in.Templates) == 0:
+		return ContentSet{}, invalid("a content set has 1-%d entries, or 1-%d templates, or both", MaxContentEntries, MaxContentTemplates)
+	case len(in.Entries) > MaxContentEntries:
+		return ContentSet{}, invalid("a content set has at most %d entries", MaxContentEntries)
 	}
 	veto, perDay := DefaultVetoHours, DefaultMaxPerDayPerVenue
 	if in.VetoHours != nil {
@@ -470,8 +533,12 @@ func (s *PGStore) CreateContentSet(ctx context.Context, in NewContentSet) (Conte
 		entries = append(entries, ContentEntry{Key: ne.Key, Venue: ne.Venue, TargetKind: ne.TargetKind, Body: body,
 			BodySHA256: DraftBodySHA256(body), PostOn: day, TZ: ne.TZ, MediaSHA256: ne.Media, MediaPinned: ne.Media != nil})
 	}
+	templates, err := s.prepareTemplates(in.Templates, in.PublicLinks, keys)
+	if err != nil {
+		return ContentSet{}, err
+	}
 	var cs ContentSet
-	err := s.inTx(ctx, func(tx pgx.Tx) error {
+	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		p, err := scanPlugin(tx.QueryRow(ctx, `SELECT `+pluginCols+` FROM plugins WHERE name = $1 AND revoked_at IS NULL AND `+ownedByPrincipal+` FOR SHARE`, in.Plugin))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
@@ -492,11 +559,27 @@ func (s *PGStore) CreateContentSet(ctx context.Context, in NewContentSet) (Conte
 		if err := s.officerDefined(ctx, owner, in.Officer); err != nil {
 			return err
 		}
-		probe := ContentSet{PluginID: p.ID, Officer: in.Officer, ExpiresAt: expires, VetoHours: veto, MaxPerDayPerVenue: perDay, Entries: entries}
+		probe := ContentSet{PluginID: p.ID, Officer: in.Officer, ExpiresAt: expires, VetoHours: veto, MaxPerDayPerVenue: perDay, Entries: entries,
+			Templates: templates}
+		// 🔴 THE CHAIN IS RE-READ HERE, in the filing's transaction: the
+		// agent, its bound task and that task's hand-off by the officer.
+		var authorOfficer *string
+		var authorAgent, authorDispatch, authorTask *int64
+		if in.Author != nil {
+			if err := contentAuthorChainTx(ctx, tx, owner, *in.Author); err != nil {
+				return err
+			}
+			authorOfficer, authorTask = &in.Author.Officer, &in.Author.TaskID
+			if in.Author.DispatchID > 0 {
+				authorDispatch = &in.Author.DispatchID
+			} else {
+				authorAgent = &in.Author.AgentID
+			}
+		}
 		if cs, err = scanContentSet(tx.QueryRow(ctx, `INSERT INTO plugin_content_sets (owner_id, plugin_id, officer, title, set_sha256,
-				created_at, expires_at, veto_hours, max_per_day_per_venue)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING `+contentSetCols,
-			owner, p.ID, in.Officer, title, ContentSetSHA256(probe), now, expires, veto, perDay)); err != nil {
+				created_at, expires_at, veto_hours, max_per_day_per_venue, author_officer, author_agent_id, author_task_id, author_dispatch_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING `+contentSetCols,
+			owner, p.ID, in.Officer, title, ContentSetSHA256(probe), now, expires, veto, perDay, authorOfficer, authorAgent, authorTask, authorDispatch)); err != nil {
 			return err
 		}
 		for _, e := range entries {
@@ -510,9 +593,26 @@ func (s *PGStore) CreateContentSet(ctx context.Context, in NewContentSet) (Conte
 			cs.Entries = append(cs.Entries, got)
 		}
 		sort.Slice(cs.Entries, func(i, j int) bool { return cs.Entries[i].Key < cs.Entries[j].Key })
-		return audit(ctx, tx, "plugin.content_set.created", ContentObject(cs.ID), map[string]any{
-			"plugin_id": p.ID, "officer": in.Officer, "entries": len(entries), "set_sha256": cs.SetSHA256,
-			"expires_at": expires.Format(time.RFC3339), "veto_hours": veto, "max_per_day_per_venue": perDay})
+		if err := insertTemplatesTx(ctx, tx, owner, &cs, templates); err != nil {
+			return err
+		}
+		detail := map[string]any{
+			"plugin_id": p.ID, "officer": in.Officer, "entries": len(entries), "templates": len(templates), "set_sha256": cs.SetSHA256,
+			"expires_at": expires.Format(time.RFC3339), "veto_hours": veto, "max_per_day_per_venue": perDay}
+		if in.Author != nil {
+			detail["author_officer"], detail["author_agent_id"], detail["author_task_id"] = in.Author.Officer, in.Author.AgentID, in.Author.TaskID
+			if in.Author.DispatchID > 0 {
+				detail["author_dispatch_id"], detail["author_host"] = in.Author.DispatchID, in.Author.Host
+			}
+		}
+		if err := audit(ctx, tx, "plugin.content_set.created", ContentObject(cs.ID), detail); err != nil {
+			return err
+		}
+		if in.Author == nil {
+			return nil
+		}
+		cs, _, err = policyApproveTx(ctx, tx, owner, cs, *in.Author)
+		return err
 	})
 	if err != nil {
 		return ContentSet{}, err
@@ -530,7 +630,7 @@ func (s *PGStore) ContentSet(ctx context.Context, id int64) (ContentSet, error) 
 	if err != nil {
 		return ContentSet{}, err
 	}
-	cs.Entries, err = contentEntriesOf(ctx, s.pool, id)
+	err = setChildrenOf(ctx, s.pool, &cs)
 	return cs, err
 }
 
@@ -538,6 +638,13 @@ func (s *PGStore) ContentSet(ctx context.Context, id int64) (ContentSet, error) 
 // named), newest first, at most limit, each with its entries; with officer
 // set, that officer's only.
 func (s *PGStore) ContentSets(ctx context.Context, officer string, statuses []string, limit int) ([]ContentSet, error) {
+	return s.contentSets(ctx, 0, officer, statuses, limit)
+}
+
+// contentSets is ContentSets, and only owner's sets when owner > 0 — an
+// explicit owner predicate, so a set row-level security admits for another
+// reason (a team of the reader's, team_read) is not read as owner's.
+func (s *PGStore) contentSets(ctx context.Context, owner int64, officer string, statuses []string, limit int) ([]ContentSet, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 200
 	}
@@ -545,8 +652,8 @@ func (s *PGStore) ContentSets(ctx context.Context, officer string, statuses []st
 		statuses = []string{}
 	}
 	rows, err := s.pool.Query(ctx, `SELECT `+contentSetCols+` FROM plugin_content_sets
-		WHERE (cardinality($1::text[]) = 0 OR status = ANY ($1)) AND ($2 = '' OR officer = $2)
-		ORDER BY id DESC LIMIT $3`, statuses, officer, limit)
+		WHERE (cardinality($1::text[]) = 0 OR status = ANY ($1)) AND ($2 = '' OR officer = $2) AND ($4::bigint = 0 OR owner_id = $4)
+		ORDER BY id DESC LIMIT $3`, statuses, officer, limit, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -555,7 +662,7 @@ func (s *PGStore) ContentSets(ctx context.Context, officer string, statuses []st
 		return nil, err
 	}
 	for i := range sets {
-		if sets[i].Entries, err = contentEntriesOf(ctx, s.pool, sets[i].ID); err != nil {
+		if err := setChildrenOf(ctx, s.pool, &sets[i]); err != nil {
 			return nil, err
 		}
 	}
@@ -602,7 +709,7 @@ func (s *PGStore) DecideContentSet(ctx context.Context, id int64, dec ContentSet
 		if err != nil {
 			return err
 		}
-		if cur.Entries, err = contentEntriesOf(ctx, tx, id); err != nil {
+		if err := setChildrenOf(ctx, tx, &cur); err != nil {
 			return err
 		}
 		cs = cur
@@ -626,8 +733,8 @@ func (s *PGStore) DecideContentSet(ctx context.Context, id int64, dec ContentSet
 			WHERE id = $1 RETURNING `+contentSetCols, id, status, via, reasonArg, binding)); err != nil {
 			return err
 		}
-		cs.Entries = cur.Entries
-		detail := map[string]any{"set_sha256": binding, "entries": len(cur.Entries)}
+		cs.Entries, cs.Templates = cur.Entries, cur.Templates
+		detail := map[string]any{"set_sha256": binding, "entries": len(cur.Entries), "templates": len(cur.Templates)}
 		if via != "" {
 			detail["decided_via"] = via
 		}
@@ -663,7 +770,7 @@ func (s *PGStore) SuspendContentSet(ctx context.Context, id int64) (ContentSet, 
 		return audit(ctx, tx, "plugin.content_set.suspended", ContentObject(id), map[string]any{})
 	})
 	if err == nil {
-		cs.Entries, err = contentEntriesOf(ctx, s.pool, id)
+		err = setChildrenOf(ctx, s.pool, &cs)
 	}
 	return cs, err
 }
@@ -741,9 +848,9 @@ func (s *PGStore) BindContentMedia(ctx context.Context, id int64, media []Conten
 			return ContentEntry{}, nil, invalid("sha256 is 64 lower-case hex digits")
 		}
 		if max, ok := MediaTypes[m.ContentType]; !ok || m.Size <= 0 || m.Size > max {
-			return ContentEntry{}, nil, invalid("a medium is PNG, JPEG or WebP up to 5 MiB, or MP4 up to 16 MiB")
+			return ContentEntry{}, nil, invalid("a medium is PNG, JPEG or WebP up to 5 MiB, or MP4 up to 100 MiB")
 		}
-		if !strings.HasPrefix(m.Key, ContentMediaKeyPrefix) {
+		if !IsContentMediaKey(m.Key) {
 			return ContentEntry{}, nil, invalid("a medium's object key is muster's")
 		}
 		if slices.Contains(hashes, m.SHA256) {
@@ -765,12 +872,26 @@ func (s *PGStore) BindContentMedia(ctx context.Context, id int64, media []Conten
 		}
 		e = cur
 		switch {
-		case cur.VetoedAt != nil || cur.ConsumedDraftID != nil:
+		case cur.VetoedAt != nil || cur.ConsumedDraftID != nil || cur.MediaPurgedAt != nil:
 			return ErrContentState
 		case cs.Status != ContentSetPending && cs.Status != ContentSetApproved:
 			return ErrContentState
 		case cur.MediaPinned && !slices.Equal(cur.MediaSHA256, hashes):
 			return invalid("entry %s's set named its media's hashes: bind exactly those bytes, in order", cur.Key)
+		}
+		// A video is held to its venue's rules now, when the owner binds it,
+		// not first on its day (an image's are checked at the draft's upload,
+		// as before): its size, a reel's shape, and a reel alone.
+		for _, m := range media {
+			if !strings.HasPrefix(m.ContentType, "video/") {
+				continue
+			}
+			if err := CheckVenueMedia(cur.Venue, m.ContentType, m.Size, m.Width, m.Height, m.Duration); err != nil {
+				return err
+			}
+			if err := CheckVenueVideoAlone(cur.Venue, m.ContentType, len(media)); err != nil {
+				return err
+			}
 		}
 		if cur.MediaBoundAt != nil && slices.Equal(cur.MediaSHA256, hashes) {
 			return nil // the same media again: the stored binding is the answer
@@ -868,6 +989,15 @@ type DueContentEntry struct {
 	VetoEnds  *time.Time        `json:"veto_ends_at,omitempty"`
 	DraftID   *int64            `json:"draft_id,omitempty"`
 	DraftNote string            `json:"draft,omitempty"`
+	// SetDayLeft is how many more entries of this entry's set on this
+	// entry's venue muster would still approve with no click today: the
+	// set's max_per_day_per_venue less the ones already consumed on today's
+	// date in THIS entry's zone (contentConsumedToday, the cap rule's own
+	// count), never below 0. At 0 a draft filed for it waits for the owner.
+	SetDayLeft int `json:"set_day_left"`
+	// SetTitle is the title of the content set the entry belongs to, as its
+	// owner approved it.
+	SetTitle string `json:"set_title"`
 }
 
 // DueContentMedia is one bound medium as officer_content_due lists it.
@@ -920,6 +1050,8 @@ func (s *PGStore) ContentMediaForPlugin(ctx context.Context, pluginID, id int64,
 		return ContentMedia{}, "the entry was vetoed", nil
 	case e.MediaBoundAt == nil:
 		return ContentMedia{}, "the entry's media are not bound yet", nil
+	case e.MediaPurgedAt != nil:
+		return ContentMedia{}, "the entry's media were deleted: it can no longer be posted", nil
 	case n < 1 || n > len(e.Media):
 		return ContentMedia{}, "", ErrNotFound
 	}
@@ -928,8 +1060,9 @@ func (s *PGStore) ContentMediaForPlugin(ctx context.Context, pluginID, id int64,
 
 // ContentDue is officer's entries whose day has come (in their zones) and
 // that may still go out, across its owner's approved, unexpired sets: each
-// with its state (due, waiting_for_media or in_veto) and the live draft
-// already filed for it, if any. Read as ctx's principal (the officer's
+// with its state (due, waiting_for_media or in_veto), the live draft
+// already filed for it, if any, and how many more its set may still approve
+// today on its venue (SetDayLeft). Read as ctx's principal (the officer's
 // owner).
 func (s *PGStore) ContentDue(ctx context.Context, officer string, now time.Time) ([]DueContentEntry, error) {
 	sets, err := s.ContentSets(ctx, officer, []string{ContentSetApproved}, 200)
@@ -937,6 +1070,11 @@ func (s *PGStore) ContentDue(ctx context.Context, officer string, now time.Time)
 		return nil, err
 	}
 	names := map[int64]string{}
+	type dayKey struct {
+		set       int64
+		venue, tz string
+	}
+	consumed := map[dayKey]int{}
 	var out []DueContentEntry
 	for _, cs := range sets {
 		if !now.Before(cs.ExpiresAt) {
@@ -954,8 +1092,17 @@ func (s *PGStore) ContentDue(ctx context.Context, officer string, now time.Time)
 			if st != ContentStateDue && st != ContentStateInVeto && !(st == ContentStateWaitingMedia && !ContentToday(now, e.TZ).Before(e.PostOn)) {
 				continue
 			}
-			d := DueContentEntry{EntryID: e.ID, SetID: cs.ID, Key: e.Key, Plugin: name, Venue: e.Venue, Kind: e.TargetKind, Body: e.Body,
+			d := DueContentEntry{EntryID: e.ID, SetID: cs.ID, SetTitle: cs.Title, Key: e.Key, Plugin: name, Venue: e.Venue, Kind: e.TargetKind, Body: e.Body,
 				PostOn: e.PostOnText(), TZ: e.TZ, State: st, MediaN: len(e.MediaSHA256), Media: dueMediaOf(e), VetoEnds: VetoEndsAt(cs, e)}
+			k := dayKey{cs.ID, e.Venue, e.TZ}
+			n, ok := consumed[k]
+			if !ok {
+				if n, err = contentConsumedToday(ctx, s.pool, cs.ID, e.Venue, e.TZ); err != nil {
+					return nil, err
+				}
+				consumed[k] = n
+			}
+			d.SetDayLeft = max(cs.MaxPerDayPerVenue-n, 0)
 			var draft int64
 			var status string
 			err := s.pool.QueryRow(ctx, `SELECT id, status FROM plugin_reply_drafts WHERE content_entry_id = $1 AND status IN ('pending', 'approved')
@@ -999,6 +1146,24 @@ func contentEntryForFiling(ctx context.Context, tx pgx.Tx, owner, pluginID int64
 // exactly one wins; consumed_draft_id's UNIQUE and the conditional update are
 // the second and third guards.
 func (s *PGStore) autoApproveContentTx(ctx context.Context, tx pgx.Tx, d Draft) (Draft, string, error) {
+	// 🔴 NEVER FOR AN OFFICER IN SHADOW MODE (read now, in this
+	// transaction): its draft waits for its owner, and its claim holds it.
+	if d.Officer != nil && s.officers == nil {
+		// 🔴 FAIL CLOSED: the mode cannot be read, so nothing is approved.
+		return d, "", ErrOfficerUnavailable
+	}
+	if d.Officer != nil {
+		shadow, err := s.officers.ShadowTx(ctx, tx, d.OwnerID, *d.Officer)
+		if err != nil {
+			return d, "", err
+		}
+		if shadow {
+			return d, "its officer is in shadow mode: a content set approves nothing for it", nil
+		}
+	}
+	if d.ContentTemplateID != nil {
+		return s.autoApproveTemplateTx(ctx, tx, d)
+	}
 	if d.ContentEntryID == nil {
 		return d, "", nil
 	}
@@ -1014,10 +1179,8 @@ func (s *PGStore) autoApproveContentTx(ctx context.Context, tx pgx.Tx, d Draft) 
 	if err != nil {
 		return d, "", err
 	}
-	var today int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM plugin_content_entries
-		WHERE set_id = $1 AND venue = $2 AND consumed_at IS NOT NULL
-		  AND (consumed_at AT TIME ZONE $3)::date = (now() AT TIME ZONE $3)::date`, cs.ID, e.Venue, e.TZ).Scan(&today); err != nil {
+	today, err := contentConsumedToday(ctx, tx, cs.ID, e.Venue, e.TZ)
+	if err != nil {
 		return d, "", err
 	}
 	var now time.Time
@@ -1054,6 +1217,20 @@ func (s *PGStore) autoApproveContentTx(ctx context.Context, tx pgx.Tx, d Draft) 
 	return approved, "", nil
 }
 
+// contentConsumedToday is how many entries of set setID on venue were
+// consumed (approved with no click) on today's date in zone tz, by the
+// database's clock: the count ContentAutoApprovalRefusal receives as
+// consumedToday, and the one officer_content_due's set_day_left is computed
+// from (ContentDue). 🔴 ONE QUERY for both, so the number an officer reads is
+// the number the cap is checked against.
+func contentConsumedToday(ctx context.Context, q rowQuerier, setID int64, venue, tz string) (int, error) {
+	var n int
+	err := q.QueryRow(ctx, `SELECT count(*) FROM plugin_content_entries
+		WHERE set_id = $1 AND venue = $2 AND consumed_at IS NOT NULL
+		  AND (consumed_at AT TIME ZONE $3)::date = (now() AT TIME ZONE $3)::date`, setID, venue, tz).Scan(&n)
+	return n, err
+}
+
 // contentSentTx records, in a sent result's transaction, the post's
 // reference on the entry draft d (or the root of its retry chain) consumed.
 func contentSentTx(ctx context.Context, tx pgx.Tx, d Draft, ref string) error {
@@ -1063,4 +1240,76 @@ func contentSentTx(ctx context.Context, tx pgx.Tx, d Draft, ref string) error {
 	_, err := tx.Exec(ctx, `UPDATE plugin_content_entries SET external_ref = left($2, 200)
 		WHERE consumed_draft_id = $1 AND external_ref IS NULL`, d.ChainRoot(), ref)
 	return err
+}
+
+// PurgeableContentMedia is one entry whose media objects no post can need
+// any more (ContentMediaToPurge).
+type PurgeableContentMedia struct {
+	EntryID int64
+	// BoundAt is the binding these keys are (MarkContentMediaPurged marks
+	// only that binding).
+	BoundAt time.Time
+	Keys    []string
+}
+
+// ContentMediaToPurge is up to limit entries, across every owner (call it as
+// authz.System), whose bound media objects are still in the store but can no
+// longer be posted, so muster deletes them (internal/api
+// RunContentMediaSweep):
+//
+//   - the entry was vetoed (final), or
+//   - it was POSTED: it has the post's reference, or the latest attempt of
+//     its draft's retry chain was sent (EntryState's "posted"), or
+//   - its set was rejected or suspended (both final), or
+//   - its set has expired (ContentMediaForPlugin serves nothing past it).
+//
+// 🔴 AN ENTRY STILL SCHEDULED, DUE, IN ITS VETO WINDOW, OR CONSUMED BY A
+// DRAFT THAT HAS NOT GONE OUT IS NEVER LISTED: its plugin may still read its
+// media (a failed draft is retried by re-reading them). Those wait for the
+// post or for the set's expiry. Only terminal states are listed, so nothing
+// listed can become postable again.
+func (s *PGStore) ContentMediaToPurge(ctx context.Context, now time.Time, limit int) ([]PurgeableContentMedia, error) {
+	rows, err := s.pool.Query(ctx, `SELECT e.id, e.media_bound_at, e.media
+		FROM plugin_content_entries e JOIN plugin_content_sets cs ON cs.id = e.set_id
+		WHERE e.media_bound_at IS NOT NULL AND e.media_purged_at IS NULL
+		  AND (e.vetoed_at IS NOT NULL
+		    OR e.external_ref IS NOT NULL
+		    OR (e.consumed_draft_id IS NOT NULL AND coalesce((SELECT d.status FROM plugin_reply_drafts d
+		           WHERE d.id = e.consumed_draft_id OR d.retry_of = e.consumed_draft_id
+		           ORDER BY d.id DESC LIMIT 1), '') = 'sent')
+		    OR cs.status IN ('rejected', 'suspended')
+		    OR cs.expires_at <= $1)
+		ORDER BY e.id LIMIT $2`, now, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (PurgeableContentMedia, error) {
+		var p PurgeableContentMedia
+		var blob []byte
+		if err := r.Scan(&p.EntryID, &p.BoundAt, &blob); err != nil {
+			return p, err
+		}
+		var media []ContentMedia
+		if err := json.Unmarshal(blob, &media); err != nil {
+			return p, err
+		}
+		for _, m := range media {
+			p.Keys = append(p.Keys, m.Key)
+		}
+		return p, nil
+	})
+}
+
+// MarkContentMediaPurged records that entry id's media objects of the binding
+// made at boundAt were deleted (call it as authz.System, AFTER the deletes:
+// a mark that fails leaves the entry listed, and deleting again is a no-op).
+// It reports whether it marked: a binding that changed since it was listed is
+// left for the next pass, which lists the new one.
+func (s *PGStore) MarkContentMediaPurged(ctx context.Context, id int64, boundAt time.Time) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE plugin_content_entries SET media_purged_at = now()
+		WHERE id = $1 AND media_purged_at IS NULL AND media_bound_at = $2`, id, boundAt)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
 }

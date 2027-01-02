@@ -353,3 +353,32 @@ func TestEveryMessageTheSocketReadsIsEchoed(t *testing.T) {
 		t.Fatalf("a refused message's socket messages = %v; want its echo, then the error", msgs)
 	}
 }
+
+// TestAStreamedSessionCardLineIsABlockOnlyOnceTheBubbleEnds: the stream
+// re-renders the bubble as it arrives, so a session card on its still-open
+// last line stays the pill (ui.ChatStreamHTML) rather than flipping block ↔
+// pill word by word; when the bubble ends, its html is sent once more drawn
+// as finished (ui.ChatStreamEndHTML), and the line is the block card.
+func TestAStreamedSessionCardLineIsABlockOnlyOnceTheBubbleEnds(t *testing.T) {
+	r := &recorder{}
+	st := newWSChatStream(r.write, 0)
+	st.mentions = ui.NewMentionIndex(nil, nil).WithSessionCards(func() map[string]ui.SessionCard {
+		return map[string]ui.SessionCard{"agent:41": {Title: "Login fix", Status: ui.SessionCardBusy, Href: "/agents/fix-login"}}
+	})
+	st.emit(agents.StreamEvent{Kind: "text", Text: "- [[session:agent:41]]"})
+	st.emit(agents.StreamEvent{Kind: "text", Text: " — rewriting the"})
+	st.end()
+	got := r.all()
+	if len(got) != 3 {
+		t.Fatalf("%d messages, want two deltas and the end's render:\n%s", len(got), strings.Join(got, "\n"))
+	}
+	for i, m := range got[:2] {
+		if !strings.Contains(m, `data-session-card-form=\"inline\"`) || strings.Contains(m, `data-session-card-form=\"block\"`) {
+			t.Errorf("delta %d: the open last line is not the pill:\n%s", i, m)
+		}
+	}
+	if !strings.Contains(got[2], `data-session-card-form=\"block\"`) || !strings.Contains(got[2], `data-session-card-caption=\"\"`) ||
+		!strings.HasPrefix(got[2], `{"content":"",`) {
+		t.Errorf("the bubble's end is not the block card with its caption:\n%s", got[2])
+	}
+}

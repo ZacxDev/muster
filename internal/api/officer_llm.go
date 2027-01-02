@@ -8,11 +8,13 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/connectors"
 	"github.com/ZacxDev/muster/internal/llmproxy"
 	"github.com/ZacxDev/muster/internal/metrics"
@@ -30,35 +32,37 @@ import (
 // instance of an officer that declares `llm`, and proxies the request with
 // that officer's model, budget and key.
 //
-// 🔴 EXACTLY ONE PATH IS SERVED: POST /llm/v1/messages. It is the only path
-// Claude Code was measured to call against its base URL (no count_tokens, no
-// model list). Every other method or path under /llm/ answers 404, before any
+// 🔴 EXACTLY TWO PATHS ARE SERVED: POST /llm/v1/messages, the only path Claude
+// Code was measured to call against its base URL (no count_tokens, no model
+// list), and POST /llm/v1/responses, a container's Codex's only one
+// (codex_containers.go). Every other method or path under /llm/ answers 404, before any
 // authentication, and is counted as refused (reason path).
 
 // llmPathPrefix is the proxy's mount point on the connect surface.
 const llmPathPrefix = "/llm/"
 
-// LLMMessagesRoute is the one route the proxy serves.
+// LLMMessagesRoute is the route the proxy serves everything but Codex on.
 const LLMMessagesRoute = "POST /llm/v1/messages"
 
 func (s *Server) registerLLMRoutes(mux Mux) {
 	mux.HandleFunc(LLMMessagesRoute, s.requireConnectorAgent(s.serveLLMMessages))
+	mux.HandleFunc(LLMResponsesRoute, s.requireConnectorAgent(s.serveCodexResponses))
 	mux.HandleFunc(llmPathPrefix, s.handleLLMOtherPath)
 	mux.HandleFunc(ChiefSessionModelsRoute, s.requireSession(s.handleChiefSessionModels))
 	// The picker's own answer to the same search (ui.OpenRouterModelsOptionsPath).
 	mux.HandleFunc("GET "+ui.OpenRouterModelsOptionsPath, s.requireSession(s.handleChiefSessionModelOptions))
 }
 
-// handleLLMOtherPath refuses every /llm/ request but POST /llm/v1/messages.
+// handleLLMOtherPath refuses every /llm/ request but the two served.
 func (s *Server) handleLLMOtherPath(w http.ResponseWriter, r *http.Request) {
 	metrics.OfficerLLMRefused.WithLabelValues("none", "path").Inc()
 	// At most one line a minute: this answers before any authentication, so an
 	// unthrottled line per request let anyone write muster's log at line rate.
 	// The metric counts every one.
 	s.llmRefusedLog.do(time.Now(), func(suppressed int) {
-		s.logger.Printf("llm proxy: refused %s on a path it does not serve (only %s)%s", r.Method, LLMMessagesRoute, suppressedNote(suppressed))
+		s.logger.Printf("llm proxy: refused %s on a path it does not serve (only %s and %s)%s", r.Method, LLMMessagesRoute, LLMResponsesRoute, suppressedNote(suppressed))
 	})
-	llmproxy.Refuse(w, http.StatusNotFound, "not_found_error", "only POST /llm/v1/messages is served here")
+	llmproxy.Refuse(w, http.StatusNotFound, "not_found_error", "only POST /llm/v1/messages and POST /llm/v1/responses are served here")
 }
 
 // LLM requests are admitted by requireConnectorAgent, the connector
@@ -130,9 +134,113 @@ func (s *Server) serveLLMMessages(w http.ResponseWriter, r *http.Request) {
 	// THE model pin and the budget are the POOL's: tiers.<pool>.model and
 	// its `llm` block (Officer.PoolLLM).
 	l := pool.PoolLLM()
-	s.officerRT.llm.ServeMessages(w, r, llmproxy.Caller{Officer: o.ID, Pool: pool.Tier, Instance: n, InstanceLabel: pool.InstanceLabel(n),
+	c := llmproxy.Caller{Officer: o.ID, Pool: pool.Tier, Instance: n, InstanceLabel: pool.InstanceLabel(n),
 		AgentID: a.ID, AgentName: a.Name, Model: pool.Model, DailyBudgetUSD: l.DailyBudgetUSD,
-		MaxTokensPerItem: l.MaxTokensPerItem, Key: l.Key()})
+		MaxTokensPerItem: l.MaxTokensPerItem, MaxUSDPerItem: l.MaxUSDPerItem, Key: l.Key()}
+	// 🔴 A CHAT LANE'S REQUEST HOLDS NO ITEM. A chat turn runs in its own
+	// lane on the same instance, under the same token, so only the lane's
+	// own headers tell it from the primary: ccd gives a chat lane's CLI the
+	// session key and lane secret it gives the lane's MCP calls
+	// (ANTHROPIC_CUSTOM_HEADERS, cmd/ccd laneLLMEnv), and they are checked
+	// exactly as an MCP call's are (verifyChatLaneCall):
+	//   - a key that is not an officer chat lane's: IGNORED, the request is
+	//     the primary's (as an MCP call's);
+	//   - a chat lane key with no secret, another secret, or another agent's
+	//     lane: REFUSED (403), never served as the primary;
+	//   - a verified lane WITH A TURN IN FLIGHT on this server (laneTurnSet):
+	//     neither charged to the item the primary holds nor refused by its
+	//     caps (llmproxy.Caller.ChatLane);
+	//   - a verified lane with no turn in flight: the primary's, charged to
+	//     its item. The pod is one trust domain (verifyChatLaneCall), so its
+	//     primary can read a lane's secret; this keeps it from spending
+	//     outside the item caps by forging a lane's headers between turns.
+	// A lane from a ccd that sends no headers reads as the primary's.
+	if key := r.Header.Get(agents.HeaderCCSession); key != "" {
+		lctx, refusal := s.verifyChatLaneCall(r.Context(), a, key, r.Header.Get(agents.HeaderCCLaneSecret))
+		if refusal != "" {
+			metrics.OfficerLLMRefused.WithLabelValues(o.ID, "lane_secret").Inc()
+			s.logger.Printf("llm proxy: refused agent %d (%q): its request names chat session %s without that lane's secret", a.ID, a.Name, key)
+			llmproxy.Refuse(w, http.StatusForbidden, "permission_error", "this request names a chat session, but its lane secret does not match the one muster gave that session")
+			return
+		}
+		_, lane := chatLaneCall(lctx)
+		c.ChatLane = lane && s.officerRT.laneTurns.inFlight(a.ID, key)
+	}
+	if l.MaxUSDPerItem > 0 {
+		instance := a.Name
+		c.EscalateItem = func(ctx context.Context, item string, spent, limit float64) bool {
+			return s.itemUSDCapEscalation(ctx, o, instance, officers.ItemID(item), spent, limit)
+		}
+	}
+	s.officerRT.llm.ServeMessages(w, r, c)
+}
+
+// laneTurnSet counts the officer chat-lane turns in flight on this server, by
+// agent and lane session key. ⚠ This server's only: a turn another replica
+// runs is not in it, and that lane's requests here read as the primary's.
+type laneTurnSet struct {
+	mu sync.Mutex
+	n  map[string]int
+}
+
+func laneTurnKey(agentID int64, sessionKey string) string {
+	return strconv.FormatInt(agentID, 10) + " " + sessionKey
+}
+
+// begin counts a turn of agentID's lane sessionKey in flight, until the
+// function it returns is called (once).
+func (t *laneTurnSet) begin(agentID int64, sessionKey string) func() {
+	k := laneTurnKey(agentID, sessionKey)
+	t.mu.Lock()
+	if t.n == nil {
+		t.n = map[string]int{}
+	}
+	t.n[k]++
+	t.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			t.mu.Lock()
+			defer t.mu.Unlock()
+			if t.n[k]--; t.n[k] <= 0 {
+				delete(t.n, k)
+			}
+		})
+	}
+}
+
+// inFlight reports whether agentID's lane sessionKey has a turn in flight.
+func (t *laneTurnSet) inFlight(agentID int64, sessionKey string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.n[laneTurnKey(agentID, sessionKey)] > 0
+}
+
+// itemUSDCapEscalation is the per-item USD cap's escalation
+// (llmproxy.Caller.EscalateItem): item, held by instance, is completed
+// escalated as instance through o's backend (officers.EscalateHeld, the
+// wall-time and attempt caps' escalation), with
+// officers.ItemUSDCapInvestigation, and the hold is ended
+// (officerItemEnded), so the item is neither worked further nor left to
+// lapse and be claimed again. It answers whether the escalation landed; a
+// refusal (a 409 included: the item is no longer the holder's) is logged.
+func (s *Server) itemUSDCapEscalation(ctx context.Context, o officers.Officer, instance string, item officers.ItemID, spent, limit float64) bool {
+	b := s.officerRT.hq.Backend(o)
+	inv := officers.ItemUSDCapInvestigation(spent, limit)
+	done := officers.Completion{Outcome: officers.StatusEscalated, Summary: officers.ItemUSDCapSummary(instance, spent, limit), Investigation: &inv}
+	err := officers.EscalateHeld(func(d officers.Completion) error {
+		_, err := b.Complete(ctx, item, instance, d)
+		return err
+	}, done)
+	if err != nil {
+		s.logger.Printf("officers: %s: item %s reached max_usd_per_item ($%.4f of $%.2f) but its escalation failed: %v; %s was refused and told to stop",
+			o.ID, item, spent, limit, err, instance)
+		return false
+	}
+	s.officerRT.forgetShadow(o.ID, item)
+	s.officerItemEnded(o, instance, item)
+	s.logger.Printf("officers: %s: escalated item %s at the per-item spend cap: $%.4f of $%.2f (max_usd_per_item), held by %s", o.ID, item, spent, limit, instance)
+	return true
 }
 
 // newLLMProxy builds the proxy when a declared officer has an `llm` block,
@@ -181,6 +289,11 @@ func (s *Server) newLLMProxy(cfg OfficersConfig) (*llmproxy.Proxy, error) {
 // request, its host the provider's (upstream, or llmproxy.DefaultUpstream
 // when ""). The officer and the chief proxies share it.
 func (s *Server) llmAudit(upstream string) func(ctx context.Context, rec llmproxy.Record) {
+	return s.llmAuditAt(upstream, "/api"+llmproxy.UpstreamPath)
+}
+
+// llmAuditAt is llmAudit for requests sent to path.
+func (s *Server) llmAuditAt(upstream, path string) func(ctx context.Context, rec llmproxy.Record) {
 	host := ""
 	if u, err := url.Parse(upstream); err == nil && u.Host != "" {
 		host = u.Host
@@ -193,7 +306,7 @@ func (s *Server) llmAudit(upstream string) func(ctx context.Context, rec llmprox
 			return
 		}
 		if err := s.ext.Connectors.Audit(ctx, connectors.AuditEntry{Kind: "llm", AgentID: rec.AgentID, AgentName: rec.AgentName,
-			Connector: "llm", Method: http.MethodPost, Host: host, Path: "/api" + llmproxy.UpstreamPath, Status: rec.Status,
+			Connector: "llm", Method: http.MethodPost, Host: host, Path: path, Status: rec.Status,
 			Detail: rec.Detail()}); err != nil {
 			s.logger.Printf("llm proxy: audit for agent %q: %v", rec.AgentName, err)
 		}
@@ -289,10 +402,19 @@ const holdCostTimeout = 10 * time.Second
 // is dropped with a log line, never queued or retried.
 const holdCostMaxSends = 64
 
+// holdCostInFlightWait bounds how long a hold that ended with a request still
+// in flight waits, in the background, for that request to be booked before
+// its cost is reported (llmHoldsEnded). A request is booked when the provider
+// closes its stream, which is usually within moments of the instance acting
+// on the response; past this the hold is omitted, as before.
+const holdCostInFlightWait = 5 * time.Second
+
 // holdCostSenders is the hold-cost reports being sent (llmHoldsEnded).
 type holdCostSenders struct {
 	wg sync.WaitGroup
 	n  atomic.Int32
+	// wait is holdCostInFlightWait, or the tests' shorter one when set.
+	wait time.Duration
 }
 
 // flushHoldCosts waits until every hold-cost report handed to a send so far
@@ -317,46 +439,100 @@ func (s *Server) flushHoldCosts() { s.holdCostSends.wg.Wait() }
 // without the verb (the builtin one), an HQ without the route (404), any
 // other failure, or one past the bound — is one log line, never retried.
 // HQ adds the holds up in any order, so the sends need none.
+//
+// A hold that ended with a request still in flight (reason inflight: the
+// instance acted on a response before the provider closed its stream, and a
+// request is booked only then) waits for it in the background, up to
+// holdCostInFlightWait, and is then reported whole, the late request
+// included (llmproxy.Proxy.SettleHold). Not booked by then, or past
+// holdCostMaxSends, it is omitted as any unknown cost is: one line.
+// ⚠ A waiting report holds one of the holdCostMaxSends slots for its whole
+// wait (up to holdCostInFlightWait) as well as its send: waiting and sending
+// reports share the one limit, so a burst of in-flight ends can push other
+// holds' reports past it (each such drop is logged).
 func (s *Server) llmHoldsEnded(o officers.Officer, ended []llmproxy.HoldCost) {
 	if len(ended) == 0 || s.officerRT == nil || s.officerRT.hq == nil {
 		return
 	}
 	for _, h := range ended {
 		instance := o.Pool(h.Pool).InstanceName(h.Instance)
-		cost, why := (*officers.ItemCost)(nil), h.Why
-		if why == "" {
-			cost, why = proxyCost(h.USD)
+		if px := s.officerRT.llm; h.Why == llmproxy.CostInFlight && px != nil {
+			wait := s.holdCostSends.inFlightWait()
+			if s.goHoldCost(func() {
+				ctx, cancel := context.WithTimeout(context.Background(), wait)
+				settled := px.SettleHold(ctx, h)
+				cancel()
+				if send := s.holdReport(o, instance, settled); send != nil {
+					send()
+				}
+			}) {
+				continue
+			}
 		}
-		if cost == nil {
-			// One line per hold ended without a known cost, with why: the
-			// known-vs-unknown ratio is measured from these. No item content.
-			s.logger.Printf("officers: hold cost omitted officer=%s instance=%s item=%s attempt=%d reason=%s",
-				o.ID, instance, h.Item, h.Attempt, why)
+		send := s.holdReport(o, instance, h)
+		if send == nil {
 			continue
 		}
-		hb, err := officers.Serves[officers.HoldCostBackend](s.officerRT.hq.Backend(o), officers.CapHoldCost)
-		if err != nil {
-			s.logger.Printf("officers: hold cost not sent officer=%s instance=%s item=%s attempt=%d: %v", o.ID, instance, h.Item, h.Attempt, err)
-			continue
-		}
-		w := &s.holdCostSends
-		if w.n.Add(1) > holdCostMaxSends {
-			w.n.Add(-1)
+		if !s.goHoldCost(send) {
 			s.logger.Printf("officers: hold cost not sent officer=%s instance=%s item=%s attempt=%d: %d reports already running",
 				o.ID, instance, h.Item, h.Attempt, holdCostMaxSends)
-			continue
 		}
-		w.wg.Add(1)
-		officer, item, attempt, c := o.ID, h.Item, h.Attempt, *cost
-		safeGoDone(s.logger, "officers: send a hold cost", &w.wg, func() {
-			defer w.n.Add(-1)
-			ctx, cancel := context.WithTimeout(context.Background(), holdCostTimeout)
-			defer cancel()
-			if _, err := hb.HoldCost(ctx, officers.ItemID(item), instance, attempt, c); err != nil {
-				s.logger.Printf("officers: hold cost not recorded officer=%s instance=%s item=%s attempt=%d cost_usd=%.6f: %v",
-					officer, instance, item, attempt, c.USD, err)
-			}
-		})
+	}
+}
+
+// inFlightWait is how long a hold ended in flight waits for its requests.
+func (w *holdCostSenders) inFlightWait() time.Duration {
+	if w.wait > 0 {
+		return w.wait
+	}
+	return holdCostInFlightWait
+}
+
+// goHoldCost runs fn in the background as one of the hold-cost reports
+// (holdCostSenders), or answers false, running nothing, when
+// holdCostMaxSends are already running.
+func (s *Server) goHoldCost(fn func()) bool {
+	w := &s.holdCostSends
+	if w.n.Add(1) > holdCostMaxSends {
+		w.n.Add(-1)
+		return false
+	}
+	w.wg.Add(1)
+	safeGoDone(s.logger, "officers: send a hold cost", &w.wg, func() {
+		defer w.n.Add(-1)
+		fn()
+	})
+	return true
+}
+
+// holdReport is the send of h's cost to HQ, run on the caller's goroutine;
+// nil, after its one log line, when there is nothing to send: a cost not
+// known whole (the omitted line, with why) or a backend without the verb.
+func (s *Server) holdReport(o officers.Officer, instance string, h llmproxy.HoldCost) func() {
+	cost, why := (*officers.ItemCost)(nil), h.Why
+	if why == "" {
+		cost, why = proxyCost(h.USD)
+	}
+	if cost == nil {
+		// One line per hold ended without a known cost, with why: the
+		// known-vs-unknown ratio is measured from these. No item content.
+		s.logger.Printf("officers: hold cost omitted officer=%s instance=%s item=%s attempt=%d reason=%s",
+			o.ID, instance, h.Item, h.Attempt, why)
+		return nil
+	}
+	hb, err := officers.Serves[officers.HoldCostBackend](s.officerRT.hq.Backend(o), officers.CapHoldCost)
+	if err != nil {
+		s.logger.Printf("officers: hold cost not sent officer=%s instance=%s item=%s attempt=%d: %v", o.ID, instance, h.Item, h.Attempt, err)
+		return nil
+	}
+	officer, item, attempt, c := o.ID, h.Item, h.Attempt, *cost
+	return func() {
+		ctx, cancel := context.WithTimeout(context.Background(), holdCostTimeout)
+		defer cancel()
+		if _, err := hb.HoldCost(ctx, officers.ItemID(item), instance, attempt, c); err != nil {
+			s.logger.Printf("officers: hold cost not recorded officer=%s instance=%s item=%s attempt=%d cost_usd=%.6f: %v",
+				officer, instance, item, attempt, c.USD, err)
+		}
 	}
 }
 
@@ -379,6 +555,16 @@ func (s *Server) llmProxyInstance(o officers.Officer, name string) (string, int,
 		return "", 0, false
 	}
 	return p.Tier, n, true
+}
+
+// poolLLMSpent is the wake loop's read of a pool's LLM proxy spend
+// (officers.Config.PoolLLMSpent): st's SpentToday for the pool's officer id
+// and tier — the row the proxy books to and refuses on (Caller.Officer,
+// Caller.Pool) — under the context as acts for the officer.
+func poolLLMSpent(st llmproxy.Store, as func(context.Context, officers.Officer) context.Context) func(context.Context, officers.Officer, time.Time) (float64, error) {
+	return func(ctx context.Context, p officers.Officer, day time.Time) (float64, error) {
+		return st.SpentToday(as(ctx, p), p.ID, p.Tier, day)
+	}
 }
 
 // llmSync is the wake loop's view of o's claimed items, for the per-item

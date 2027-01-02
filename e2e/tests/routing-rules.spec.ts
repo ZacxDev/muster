@@ -2,6 +2,7 @@ import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { request as pwRequest, APIRequestContext } from '@playwright/test';
 import { test, expect } from '../lib/fixtures';
+import { createFakeRuntime } from '../lib/fakeruntime';
 import { dsn, repoRoot, routingRulesFakePort, routingRulesPort } from '../lib/env';
 import { MirrorRig } from '../lib/mirrorhost';
 
@@ -56,6 +57,12 @@ let chiefMade = false;
 const pluginTurns: string[] = [];
 // requests: every /v1/responses request the runtime got, any turn.
 let requests = 0;
+// calls / replies: every routing_rule_propose call the runtime answered with,
+// and every request that carried a tool's output back — a proposing turn's
+// SECOND request, which arrives after its first, once muster has run the tool
+// (raised its card, or refused it). A turn is over when replies catches up.
+let calls = 0;
+let replies = 0;
 const asked: string[] = [];
 
 const sse = (type: string, data: Record<string, unknown>) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
@@ -78,11 +85,15 @@ function script(body: { input?: { type?: string; content?: string; output?: stri
   const outputs = input.filter((i) => i.type === 'function_call_output').map((i) => i.output ?? '');
   requests++;
   asked.push(first.slice(0, 300));
-  if (outputs.length > 0) return { text: 'CHIEF-PROPOSED: ' + outputs[0].slice(0, 300) };
+  if (outputs.length > 0) {
+    replies++;
+    return { text: 'CHIEF-PROPOSED: ' + outputs[0].slice(0, 300) };
+  }
   const id = /message_id (\d+)/.exec(first)?.[1];
   if (!first.startsWith('Plugin ') || !id) return { text: 'ok' };
   pluginTurns.push(first.slice(0, 200));
   if (!first.includes('propose-')) return { text: 'noted' };
+  calls++;
   return {
     call: { id: 'call_rule_' + pluginTurns.length, name: 'routing_rule_propose',
       args: { message_id: Number(id), action: 'settle', reason: 'a weekly digest: nothing to do', match_sender: true } },
@@ -94,7 +105,7 @@ const fix = (...args: string[]) =>
 
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(240_000);
-  runtime = http.createServer((req, res) => {
+  runtime = createFakeRuntime((req, res) => {
     let body = '';
     req.on('data', (d) => (body += d));
     req.on('end', () => {
@@ -124,6 +135,8 @@ test.beforeAll(async ({ browser }) => {
 
 test.afterAll(async () => {
   try {
+    // The database outlives this spec: no later one may see its plugins.
+    for (const key of ['phone', 'desktop']) fix('rmplugin', '1', `rules-${key}-${stamp}`);
     if (chiefMade) fix('rmagent', '1', chiefName);
   } finally {
     await rig.stop();
@@ -175,7 +188,7 @@ for (const vp of [
       await expect.poll(() => pluginTurns.length, { timeout: 30_000 }).toBe(turns0 + 1);
 
       // 2. The card on the Attention view; the owner's tap.
-      await page.goto(rig.origin + '/attention');
+      await page.goto(rig.origin + '/asks');
       const card = page.locator('li[data-attention-item]').filter({ hasText: 'Your chief proposes a routing rule' }).filter({ hasText: sender });
       await expect(card).toBeVisible({ timeout: 30_000 });
       await expect(card).toContainText('settle it: "a weekly digest: nothing to do"');
@@ -240,6 +253,14 @@ for (const vp of [
 
       // 6. THE TASK TRIAGE: an assigned task nobody is on reaches the board
       // as the chief's own "Task #N needs you" card, with NO chief turn.
+      //
+      // 🔴 THE BASELINE IS TAKEN ONCE THE CHIEF IS IDLE. Message 3's turn
+      // (step 4) proposes again, so it is TWO requests: step 4 waits only for
+      // the first, and the second — the tool's output going back — lands
+      // whenever muster has run the tool. Read before it, the baseline was
+      // one short, and that late request then failed "the board card cost no
+      // chief turn" on a build with nothing wrong.
+      await expect.poll(() => replies, { message: 'every proposing chief turn has finished', timeout: 30_000 }).toBe(calls);
       const before = requests;
       const title = `Rotate the ${vp.key} build key ${stamp}`;
       const filed = await plugin.post('/plugin/v1/tasks', {
@@ -248,7 +269,7 @@ for (const vp of [
       });
       expect(filed.status(), await filed.text()).toBe(201);
       const taskID = ((await filed.json()) as { id: number }).id;
-      await page.goto(rig.origin + '/attention');
+      await page.goto(rig.origin + '/asks');
       const board = page.locator('li[data-attention-item]').filter({ hasText: `Task #${taskID} needs you: ${title}` });
       await expect(board).toBeVisible({ timeout: 30_000 });
       await board.scrollIntoViewIfNeeded();

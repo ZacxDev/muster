@@ -23,9 +23,10 @@ import (
 // contacts.go holds the rules; docs/officers-builtin.md "People and outreach"):
 //
 //   - an engagement message's record (officerPluginLink.EngagementTx);
-//   - the officer's three contact tools, offered while its type grants the
+//   - the officer's four contact tools, offered while its type grants the
 //     `contacts` capability (read at call time, as outbound_drafts is):
-//     officer_contact_get, officer_contacts_list, officer_contact_note;
+//     officer_contact_get, officer_contacts_list, officer_contact_note,
+//     officer_engagement_by_post;
 //   - the owner's admin door: list, read and set a contact's marks — the
 //     ONLY way do-not-contact is set by hand, or a mark cleared.
 // ---------------------------------------------------------------------------
@@ -157,6 +158,16 @@ func contactToolDefs() []agents.ToolDef {
 					"hostile": map[string]any{"type": "boolean", "enum": []bool{true}, "description": "true: they are hostile."},
 				}),
 			}, "venue", "handle")},
+		{Type: "function", Name: officers.ToolEngagementByPost,
+			Description: fmt.Sprintf("Count the engagement with each of your owner's posts, from the people your plugin reported: per post (venue and our_post_ref), "+
+				"how many replies, nested replies, quotes, mentions, likes, reposts, follows and inbound DMs, the total, the first and last event's time, "+
+				"and up to %d handles of the most active people. The newest last event first. Events not tied to a post (a follow, a DM) are counted "+
+				"apart, in not_tied_to_a_post. Counts and handles only: read a person's words with %s.", builtin.MaxPostHandles, officers.ToolContactGet),
+			Parameters: objSchema(map[string]any{
+				"since": strProp("Only events at or after this time (RFC 3339; default 14 days ago)."),
+				"venue": strProp("Only this venue."),
+				"limit": intProp(fmt.Sprintf("At most this many posts (default %d, at most %d).", builtin.DefaultPostsListed, builtin.MaxPostsListed), 1, builtin.MaxPostsListed),
+			})},
 	}
 }
 
@@ -240,6 +251,29 @@ func (s *Server) officerContactTool(ctx context.Context, a agents.Agent, o offic
 			return contactToolErr(name, in.Venue, in.Handle, err, s, a)
 		}
 		return toolJSON(map[string]any{"contact": contactViewOf(c), "note": contactsUntrustedNote})
+	case officers.ToolEngagementByPost:
+		var in struct {
+			Since string `json:"since"`
+			Venue string `json:"venue"`
+			Limit int    `json:"limit"`
+		}
+		if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &in); err != nil {
+			return toolErr("arguments are {since?, venue?, limit?}: %v", err)
+		}
+		f := builtin.PostEngagementFilter{Venue: in.Venue, Limit: in.Limit}
+		if in.Since != "" {
+			t, err := time.Parse(time.RFC3339, in.Since)
+			if err != nil {
+				return toolErr("since is an RFC 3339 time")
+			}
+			f.Since = t
+		}
+		posts, untied, err := s.officerStore.EngagementByPost(pctx, o.Owner, o.ID, f, time.Now())
+		if err != nil {
+			return contactToolErr(name, "", "", err, s, a)
+		}
+		// Handles and counts only: no person's words, so no fenced block.
+		return toolJSON(map[string]any{"posts": posts, "not_tied_to_a_post": untied})
 	}
 	return toolErr("unknown tool %q", name)
 }
@@ -264,7 +298,7 @@ func contactToolErr(name, venue, handle string, err error, s *Server, a agents.A
 // API (registerOfficerAdminRoutes' tier: the hook token, acting as the
 // caller):
 //
-//	GET /api/officers/defs/{officer}/contacts                          ?venue=&label=&flag=&handle_prefix=&limit=
+//	GET /api/officers/defs/{officer}/contacts                          ?venue=&label=&flag=&handle_prefix=&engaged_since=&engaged_before=&limit=
 //	GET /api/officers/defs/{officer}/contacts/{venue}/{handle}         the person and their newest events
 //	PUT /api/officers/defs/{officer}/contacts/{venue}/{handle}/flags   {dnc?, bot?, hostile?}
 //	DELETE /api/officers/defs/{officer}/contacts/{venue}/{handle}      the person and their history
@@ -286,6 +320,23 @@ func (s *Server) handleOfficerContactDelete(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleOfficerContacts(w http.ResponseWriter, r *http.Request) {
+	s.writeOfficerContacts(w, r, adminOwner(r), r.PathValue("officer"))
+}
+
+// writeOfficerContacts answers owner's officer's contacts as
+// ?venue=&label=&flag=&handle_prefix=&engaged_since=&engaged_before=&limit= ask (limit at
+// most builtin.MaxContactsListed; engaged_since RFC 3339): GET
+// …/defs/{officer}/contacts, and an officer-relay key's GET
+// /api/token-relay/contacts (token_relay.go) — ONE reader, so the key's JSON
+// and filters are the admin route's.
+//
+// ⚠ PAGING BY engaged_before HAS TWO GAPS. (1) Contacts are listed newest
+// last_engaged first; people whose last_engaged EQUALS a page's last one and
+// did not fit on that page are skipped by the next page's engaged_before
+// (exclusive). (2) A contact that never engaged (last_engaged NULL, listed
+// last) matches no engaged_before at all, so past the first page it is
+// reachable only by another filter (venue, handle_prefix, label, flag).
+func (s *Server) writeOfficerContacts(w http.ResponseWriter, r *http.Request, owner int64, officer string) {
 	q := r.URL.Query()
 	f := builtin.ContactFilter{Venue: q.Get("venue"), Label: q.Get("label"), Flag: q.Get("flag"), HandlePrefix: q.Get("handle_prefix")}
 	if v := q.Get("limit"); v != "" {
@@ -296,7 +347,23 @@ func (s *Server) handleOfficerContacts(w http.ResponseWriter, r *http.Request) {
 		}
 		f.Limit = n
 	}
-	list, err := s.officerStore.ContactsList(r.Context(), adminOwner(r), r.PathValue("officer"), f)
+	if v := q.Get("engaged_since"); v != "" {
+		at, err := time.Parse(time.RFC3339Nano, v)
+		if err != nil {
+			s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "engaged_since is an RFC 3339 time"})
+			return
+		}
+		f.EngagedSince = &at
+	}
+	if v := q.Get("engaged_before"); v != "" {
+		at, err := time.Parse(time.RFC3339Nano, v)
+		if err != nil {
+			s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "engaged_before is an RFC 3339 time"})
+			return
+		}
+		f.EngagedBefore = &at
+	}
+	list, err := s.officerStore.ContactsList(r.Context(), owner, officer, f)
 	if err != nil {
 		s.adminStoreErr(w, "contact", err)
 		return
@@ -305,7 +372,15 @@ func (s *Server) handleOfficerContacts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleOfficerContactGet(w http.ResponseWriter, r *http.Request) {
-	c, evs, err := s.officerStore.ContactGet(r.Context(), adminOwner(r), r.PathValue("officer"), r.PathValue("venue"), r.PathValue("handle"), 0)
+	s.writeOfficerContact(w, r, adminOwner(r), r.PathValue("officer"))
+}
+
+// writeOfficerContact answers owner's officer's contact {venue}/{handle} and
+// its newest events: GET …/defs/{officer}/contacts/{venue}/{handle}, and an
+// officer-relay key's GET /api/token-relay/contacts/{venue}/{handle}
+// (token_relay.go) — ONE reader, so the key's JSON is the admin route's.
+func (s *Server) writeOfficerContact(w http.ResponseWriter, r *http.Request, owner int64, officer string) {
+	c, evs, err := s.officerStore.ContactGet(r.Context(), owner, officer, r.PathValue("venue"), r.PathValue("handle"), 0)
 	if err != nil {
 		s.adminStoreErr(w, "contact", err)
 		return

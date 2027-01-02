@@ -102,22 +102,36 @@ var teamAgentRoutes = map[string]teamAgentRule{
 	// Mark-read writes the session's ONE read state (chat_sessions.read_at), which
 	// in the shared room is the team's, not the reader's: written by those who
 	// write the room. A viewer is refused (their page's call is fire-and-forget).
-	"POST /agents/sessions/{sid}/read":           teamAgentChat,
-	"POST /agents/{name}/send":                   teamAgentChat,
-	"POST /agents/{id}/start":                    teamAgentManage,
-	"POST /agents/{id}/stop":                     teamAgentManage,
-	"DELETE /agents/{id}":                        teamAgentManage,
-	"POST /agents/{id}/credentials/rotate":       teamAgentManage,
-	"GET /agents/{name}/terminal/ws":             teamAgentTerminal,
-	"POST /agents/{id}/model":                    teamAgentRefused,
-	"POST /agents/{id}/name":                     teamAgentRefused,
-	"POST /agents/{id}/sessions":                 teamAgentRefused,
-	"POST /agents/{id}/sessions/side":            teamAgentRefused,
-	"POST /agents/{id}/sessions/fresh-primary":   teamAgentRefused,
-	"POST /agents/{id}/sessions/{sid}/continue":  teamAgentRefused,
-	"POST /agents/{id}/sessions/{sid}/default":   teamAgentRefused,
-	"POST /agents/{id}/sessions/{sid}/archive":   teamAgentRefused,
-	"POST /agents/{id}/sessions/{sid}/unarchive": teamAgentRefused,
+	"POST /agents/sessions/{sid}/read":             teamAgentChat,
+	"POST /agents/{name}/send":                     teamAgentChat,
+	"POST /agents/{id}/start":                      teamAgentManage,
+	"POST /agents/{id}/stop":                       teamAgentManage,
+	"POST /agents/{id}/wake":                       teamAgentManage,
+	"DELETE /agents/{id}":                          teamAgentManage,
+	"POST /agents/{id}/credentials/rotate":         teamAgentManage,
+	"GET /agents/{name}/terminal/ws":               teamAgentTerminal,
+	"POST /agents/{id}/model":                      teamAgentRefused,
+	"POST /agents/{id}/name":                       teamAgentRefused,
+	"POST /agents/{id}/outcome/dismiss":            teamAgentRefused, // the owner's own chief only (a.OwnerID == the principal)
+	"POST /agents/{id}/sessions":                   teamAgentRefused,
+	"POST /agents/{id}/sessions/side":              teamAgentRefused,
+	"POST /agents/{id}/sessions/fresh-primary":     teamAgentRefused,
+	"POST /agents/{id}/sessions/primary-model":     teamAgentRefused,
+	"POST /agents/{id}/sessions/{sid}/continue":    teamAgentRefused,
+	"POST /agents/{id}/sessions/{sid}/fallback":    teamAgentRefused,
+	"POST /agents/{id}/sessions/{sid}/switch-back": teamAgentRefused,
+	"POST /agents/{id}/sessions/{sid}/default":     teamAgentRefused,
+	"POST /agents/{id}/sessions/{sid}/archive":     teamAgentRefused,
+	"POST /agents/{id}/sessions/{sid}/unarchive":   teamAgentRefused,
+	"POST /agents/{id}/sessions/{sid}/rename":      teamAgentRefused,
+
+	// A row's Stop on the chief's slots card (chief_slots_card.go): the card
+	// is its owner's own (card.Owner == the reader) and lists its owner's own
+	// chief's agents, so it is no door to a team's agent: a team manager stops
+	// one from the agent's page (POST /agents/{id}/stop).
+	"POST /asks/chief-slots/{ask}/agents/{id}/stop": teamAgentRefused,
+	// …and its old address (asks_legacy.go).
+	"POST /attention/chief-slots/{ask}/agents/{id}/stop": teamAgentRefused,
 }
 
 // TeamAgentViewerRefusal is what a team viewer is answered on a chat route.
@@ -321,11 +335,11 @@ func (s *Server) resolveTurnSession(ctx context.Context, a agents.Agent, session
 	return room, nil
 }
 
-// addressOnAcceptKey carries a member's deferred askerAddressed to chatTurn.
+// addressOnAcceptKey carries a member's deferred askerAddressedCard to chatTurn.
 type addressOnAcceptKey struct{}
 
 // addressAsker is "the person wrote to agent a: its open asks are answered"
-// (askerAddressed) for the two chat doors, returning the ctx the turn runs on.
+// (askerAddressedCard) for the two chat doors, returning the ctx the turn runs on.
 //
 // For the owner it answers them NOW, exactly as before. For a MEMBER on a team
 // agent it answers nothing here: the member's role is read again, fresh, when
@@ -333,15 +347,19 @@ type addressOnAcceptKey struct{}
 // viewer — while the message waited has it dropped. So the asks are answered
 // only once that check has passed AND the runtime has taken the text
 // (addressAskerOnAccept): a dropped message closes no asks. Once per message.
-func (s *Server) addressAsker(ctx context.Context, a agents.Agent, text string) context.Context {
+//
+// card is the ask_owner card the text answers when the card itself sent it
+// (its stored ask id), 0 for a message the person typed: the chief's asks
+// close for that alone (askerAddressedCard, "Chief: never close").
+func (s *Server) addressAsker(ctx context.Context, a agents.Agent, text string, card int64) context.Context {
 	if !memberOnTeamAgent(ctx, a) {
-		s.askerAddressed(ctx, attention.Asker{AgentID: a.ID}, text)
+		s.askerAddressedCard(ctx, attention.Asker{AgentID: a.ID}, text, card)
 		return ctx
 	}
 	door := ctx
 	var once sync.Once
 	return context.WithValue(ctx, addressOnAcceptKey{}, func() {
-		once.Do(func() { s.askerAddressed(door, attention.Asker{AgentID: a.ID}, text) })
+		once.Do(func() { s.askerAddressedCard(door, attention.Asker{AgentID: a.ID}, text, card) })
 	})
 }
 

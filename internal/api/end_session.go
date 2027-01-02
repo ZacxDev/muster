@@ -113,7 +113,7 @@ func (s *Server) teamEndCardRefusal(ctx context.Context, a attention.Ask, x plug
 		return TeamEndCardBrowserOnly
 	case !s.teamOperatorNow(ctx, p.UserID, a.Owner):
 		return TeamEndCardOperatorOnly
-	case !stepup.Fresh(ctx, s.stepUpNow()):
+	case !stepup.Admit(ctx, s.stepUpNow()):
 		return TeamEndCardStepUp
 	}
 	return ""
@@ -170,11 +170,6 @@ func (s *Server) toolEndSessionPropose(ctx context.Context, a agents.Agent, argu
 	// (2): a line the owner typed in the chief's own chat, naming the session.
 	msg, why := s.ownerTurnFor(ctx, a)
 	if why != "" {
-		// 🔴 OUTSIDE AN OWNER TURN, A CARD (fleet proposals on): a close card
-		// the owner taps (fleet_answers.go fleetCloseCard).
-		if out, ok := s.fleetCloseCard(ctx, a, strings.TrimPrefix(strings.TrimSpace(in.Session), string(focus.KindMirror)+":")); ok {
-			return out
-		}
 		return refuse(s.ownerTurnRefusal(ctx, a, why, sayEnd))
 	}
 	key := strings.TrimPrefix(strings.TrimSpace(in.Session), string(focus.KindMirror)+":")
@@ -224,9 +219,9 @@ func endSessionHow(runtime string) string {
 	if runtime == "pod" {
 		return "muster stops the agent and removes it"
 	}
-	// A runtime muster sends to only through its own API, never keys
-	// (opencode): nothing is typed into it, so its window is closed at once.
-	if r, ok := mirror.LookupRuntime(runtime); ok && r.GatedSend {
+	// Only Claude Code is asked to exit. muster types nothing into another
+	// runtime on the wire (opencode, Codex), so its window is closed at once.
+	if r, ok := mirror.LookupRuntime(runtime); ok && r.OnWire {
 		return "muster closes its window at once (" + runtime + " is not asked to exit: muster types nothing into it)"
 	}
 	return "muster types /exit into Claude Code if it is at an idle prompt with an empty box, then closes its window " +

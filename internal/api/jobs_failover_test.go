@@ -150,6 +150,9 @@ type accountGateway struct {
 	// order (a nil entry answers reply); past its end every turn answers.
 	script []*agents.RuntimeError
 	reply  string
+	// before, when set, runs at the start of each turn with the account it is
+	// on, outside the lock (a test blocks a turn in it).
+	before func(account string)
 	mu     sync.Mutex
 	onAcct []string
 }
@@ -158,6 +161,9 @@ func (g *accountGateway) Chat(ctx context.Context, a agents.Agent, key, msg stri
 	g.mu.Lock()
 	g.onAcct = append(g.onAcct, a.CCAccount)
 	g.mu.Unlock()
+	if g.before != nil {
+		g.before(a.CCAccount)
+	}
 	route, _ := agents.TurnRouteFrom(ctx)
 	_ = route
 	g.mu.Lock()
@@ -513,6 +519,51 @@ func TestATransient429JobIsRetriedOnTheSameAccount(t *testing.T) {
 	}
 	if _, ok := out["account_failovers"]; ok {
 		t.Fatalf("account_failovers = %v, want none", out["account_failovers"])
+	}
+}
+
+// TestAJobRefusedNotReadyIsSentAgain: ccd refuses a job's turn `503 not_ready`
+// twice — its session is starting, or being restarted to reach muster's tools —
+// and takes the third. Nothing was typed the first two times, so the job is
+// sent again and runs ONCE. RED before: the first refusal failed the job.
+func TestAJobRefusedNotReadyIsSentAgain(t *testing.T) {
+	r := newFailoverRig(t, map[string]string{"north": "south"}, map[string]bool{"north": true}, "")
+	refused := &agents.RuntimeError{Status: 503, Type: "not_ready", Code: "tools_not_connected", Message: "nothing was typed"}
+	r.gw.script = []*agents.RuntimeError{refused, refused}
+	r.s.jobNotReadyPoll = time.Millisecond
+	out := r.await(t, r.submit(t, map[string]any{"agent": "keen-wren", "prompt": "review"}))
+	if out["status"] != jobs.StatusSucceeded || out["result"] != "LGTM" {
+		t.Fatalf("job = %v/%v (%v), want succeeded/LGTM", out["status"], out["reason"], out["error"])
+	}
+	if got := strings.Join(r.gw.turns(), ","); got != "north,north,north" {
+		t.Fatalf("turns were sent on %q, want three on north", got)
+	}
+}
+
+// TestAJobIsNotSentAgainWhenItMayHaveRun: only ccd's typed refusal proves
+// nothing was typed. An untyped 503 and a prompt whose submit was never
+// confirmed fail the job at once: sent again, it could run twice.
+func TestAJobIsNotSentAgainWhenItMayHaveRun(t *testing.T) {
+	for _, e := range []*agents.RuntimeError{{Status: 503, Message: "bad gateway"}, {Status: 504, Type: "not_submitted", Code: "unconfirmed"}} {
+		r := newFailoverRig(t, nil, map[string]bool{"north": true}, "")
+		r.gw.script = []*agents.RuntimeError{e}
+		r.s.jobNotReadyPoll = time.Millisecond
+		out := r.await(t, r.submit(t, map[string]any{"agent": "keen-wren", "prompt": "review"}))
+		if out["status"] != jobs.StatusFailed || len(r.gw.turns()) != 1 {
+			t.Errorf("%d %s: job %v after %d turns, want failed after one", e.Status, e.Type, out["status"], len(r.gw.turns()))
+		}
+	}
+}
+
+// TestAJobRefusedNotReadyForGoodFails: past the bound the job fails with ccd's
+// own reason.
+func TestAJobRefusedNotReadyForGoodFails(t *testing.T) {
+	r := newFailoverRig(t, nil, map[string]bool{"north": true}, "not_ready")
+	r.gw.status, r.gw.message = 503, "nothing was typed"
+	r.s.jobNotReadyWait, r.s.jobNotReadyPoll = 20*time.Millisecond, time.Millisecond
+	out := r.await(t, r.submit(t, map[string]any{"agent": "keen-wren", "prompt": "review"}))
+	if out["status"] != jobs.StatusFailed || out["reason"] != "not_ready" || len(r.gw.turns()) < 2 {
+		t.Fatalf("job = %v/%v after %d turns, want failed/not_ready after several", out["status"], out["reason"], len(r.gw.turns()))
 	}
 }
 

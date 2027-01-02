@@ -94,3 +94,31 @@ func (s sealer) open(b binding, blob []byte) (string, error) {
 	}
 	return string(pt), nil
 }
+
+// ServerSealer seals a SERVER's own secret (no person's: owner 0 in the
+// binding) under the same derived key and construction as the user
+// credentials, bound to its kind and name: the preview chats' minted
+// OpenRouter key (internal/previewchat) is the one such secret. A ciphertext
+// of one kind or name never opens as another, nor as a user credential (whose
+// owner is never 0).
+type ServerSealer struct{ s sealer }
+
+// NewServerSealer builds a ServerSealer from MUSTER_CONNECTOR_ENCRYPTION_KEY's
+// bytes (KeySize).
+func NewServerSealer(master []byte) (ServerSealer, error) {
+	s, err := newSealer(master)
+	if err != nil {
+		return ServerSealer{}, err
+	}
+	return ServerSealer{s: s}, nil
+}
+
+// Seal seals secret as the server's kind/name.
+func (z ServerSealer) Seal(kind, name, secret string) ([]byte, error) {
+	return z.s.seal(binding{Owner: 0, Kind: kind, Name: name}, secret)
+}
+
+// Open opens a Seal'd blob of kind/name; ErrDecrypt for anything else.
+func (z ServerSealer) Open(kind, name string, blob []byte) (string, error) {
+	return z.s.open(binding{Owner: 0, Kind: kind, Name: name}, blob)
+}

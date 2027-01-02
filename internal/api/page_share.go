@@ -129,9 +129,15 @@ type teamPageCardAnswerer interface {
 func (s *Server) recordTeamPageCardAnswer(ctx context.Context, id int64, answer string) (attention.Ask, error) {
 	st, ok := s.ext.Attention.(teamPageCardAnswerer)
 	if !ok {
-		return attention.Ask{}, errReleaseRefused("This card cannot be answered by a team member on this server.")
+		return attention.Ask{}, errNoTeamPageCardDoor()
 	}
 	return st.AnswerTeamPageCard(ctx, id, answer)
+}
+
+// errNoTeamPageCardDoor is the refusal of a team member's answer on a server
+// whose attention store has no team page card door.
+func errNoTeamPageCardDoor() error {
+	return errReleaseRefused("This card cannot be answered by a team member on this server.")
 }
 
 // teamMemberCardDoor reports whether ctx is a PERSON answering a TEAM's page
@@ -163,13 +169,19 @@ func teamMemberCardDoor(ctx context.Context, team int64) bool {
 // 🔴 NO ADDRESS AND NO ID (the operator rule: none in the top layer). The
 // page is one tap away on the card itself — its "Open the page" button
 // (pageAskOpenHTML), found from the card's link — never a URL in the text.
-func pageShareQuestion(asker string, p pages.Page, reason string) string {
+//
+// chat is what the link shows when it is posted in a chat (pagePreview.words,
+// "" when it could not be read): the owner approves that too.
+func pageShareQuestion(asker string, p pages.Page, reason, chat string) string {
 	// 🔴 THE APPROVAL IS FOR THE PAGE, NOT FOR ONE VERSION (operator
 	// decision, round 1): a live link shows whatever is published last, and a
 	// republish needs no new approval — so the card must not say otherwise.
 	q := "Share the page “" + truncate(textplain.Title(p.Title), 120) + "”? " + pageMakerName(asker, p.Creator.MirrorHost) + " asks to let anyone who has its link open it."
 	if reason = strings.TrimSpace(reason); reason != "" {
 		q += " Its reason: " + truncate(reason, 300)
+	}
+	if chat != "" {
+		q += " " + chat
 	}
 	return q + " The link always shows the page's latest version, including changes the agent makes after you approve. " +
 		"Approving makes the link live; you can revoke it on the page at any time."
@@ -189,6 +201,13 @@ const pageAskOpenLabel = "Open the page"
 func (s *Server) pageAskOpen(ctx context.Context, id int64) string {
 	if !s.pagesOn() || id <= 0 {
 		return ""
+	}
+	if l, found, cached := cachedLink(ctx, id); cached {
+		// Read once for the draw's cards (ask_card_facts.go).
+		if !found || l.PageID <= 0 {
+			return ""
+		}
+		return pageViewPath(l.PageID)
 	}
 	l, err := s.ext.Pages.LinkByAsk(ctx, id)
 	if err != nil || l.PageID <= 0 {

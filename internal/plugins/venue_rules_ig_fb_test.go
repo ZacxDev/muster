@@ -105,22 +105,22 @@ func TestCheckVenueMedia(t *testing.T) {
 			"plugins: invalid: an instagram image is at most as wide as 1.91:1 (width:height); this one is 1911x1000: crop it"},
 		{"instagram square", VenueInstagram, jpg, 300_000, 1080, 1080, ""},
 		{"instagram a PNG", VenueInstagram, png, 300_000, 1080, 1080,
-			"plugins: invalid: instagram takes a JPEG only, not image/png: convert it"},
-		{"instagram a video", VenueInstagram, "video/mp4", 300_000, 0, 0,
-			"plugins: invalid: instagram takes a JPEG only, not video/mp4: convert it"},
+			"plugins: invalid: instagram takes a JPEG, or an MP4 as a reel, not image/png: convert it"},
+		{"instagram a video it cannot read", VenueInstagram, "video/mp4", 300_000, 0, 0,
+			"plugins: invalid: the video's width, height and length could not be read (an MP4 with its video track's header), so it cannot be checked as a reel on instagram"},
 		{"instagram: no size rule of its own", VenueInstagram, jpg, 8_000_001, 1080, 1080, ""},
 		{"instagram unreadable size", VenueInstagram, jpg, 300_000, 0, 0,
 			"plugins: invalid: the image's width and height could not be read, so instagram's aspect ratio cannot be checked"},
 		{"facebook a JPEG", VenueFacebook, jpg, 300_000, 3000, 500, ""},
 		{"facebook a PNG", VenueFacebook, png, 300_000, 0, 0, ""},
 		{"facebook a WebP", VenueFacebook, "image/webp", 300_000, 0, 0,
-			"plugins: invalid: facebook takes a JPEG or a PNG here, not image/webp"},
+			"plugins: invalid: facebook takes a JPEG or a PNG here, or an MP4 as a reel, not image/webp"},
 		{"x a WebP", VenueX, "image/webp", 300_000, 0, 0, ""},
 		{"elsewhere a tall PNG", "example.forum", png, 300_000, 10, 1000, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := ""
-			if err := CheckVenueMedia(c.venue, c.ct, c.size, c.w, c.h); err != nil {
+			if err := CheckVenueMedia(c.venue, c.ct, c.size, c.w, c.h, 0); err != nil {
 				if !errors.Is(err, ErrInvalid) {
 					t.Fatalf("%v; want ErrInvalid", err)
 				}

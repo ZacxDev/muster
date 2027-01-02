@@ -123,7 +123,7 @@ func TestAHostStartRacedByADeleteSendsNoSpawn(t *testing.T) {
 	h := spawnableHost(hostOffHost, true)
 	h.AgentClose = true
 	r := newDeclRig(t, declRigOpts{hosts: []mirror.HostView{h}})
-	body := `{"id":"` + declID + `","charter":"c","runtime":"host","host":"` + hostOffHost + `","repo":"` + hostOffRepo + `"}`
+	body := `{"policy":{"starter_prompts":` + tStartersJSON + `},"id":"` + declID + `","charter":"c","runtime":"host","host":"` + hostOffHost + `","repo":"` + hostOffRepo + `"}`
 	if rec := r.hook(t, http.MethodPost, "/api/officers/declared", body); rec.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
 	}
@@ -188,7 +188,7 @@ func TestAnAutoOfficerSticksToItsHostThroughABlip(t *testing.T) {
 	bravo, charlie := spawnableHost(hostOffHost, true), spawnableHost(hostOffOther, true)
 	bravo.AgentClose, charlie.AgentClose = true, true
 	r := newDeclRig(t, declRigOpts{hosts: []mirror.HostView{bravo, charlie}, now: clk.now})
-	body := `{"id":"` + declID + `","charter":"c","repo":"` + hostOffRepo + `"}`
+	body := `{"policy":{"starter_prompts":` + tStartersJSON + `},"id":"` + declID + `","charter":"c","repo":"` + hostOffRepo + `"}`
 	rec := r.hook(t, http.MethodPost, "/api/officers/declared", body)
 	if rec.Code != http.StatusCreated || decodeView(t, rec).RunsOnHost != hostOffHost {
 		t.Fatalf("control: the auto officer: %d %s; want it on %s", rec.Code, rec.Body.String(), hostOffHost)
@@ -285,7 +285,7 @@ func TestADeclaredOfficerNeverRewritesAnotherOfficersType(t *testing.T) {
 	if err := r.store.PutType(ctx, 1, builtin.Type{Key: "scout", Name: "Scout", Charter: envCharter}); err != nil {
 		t.Fatal(err)
 	}
-	body := `{"id":"` + declID + `","name":"Scout DB","charter":"the db officer's charter","policy":{"capabilities":["contacts"]},"runtime":"pod"}`
+	body := `{"id":"` + declID + `","name":"Scout DB","charter":"the db officer's charter","policy":{"capabilities":["contacts"],"starter_prompts":` + tStartersJSON + `},"runtime":"pod"}`
 	rec := r.hook(t, http.MethodPost, "/api/officers/declared", body)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
@@ -352,7 +352,7 @@ func TestADeclaredOfficerNeverRewritesAnotherOfficersType(t *testing.T) {
 // whatever its body.
 func TestAReplaceMustStateModeAndPaused(t *testing.T) {
 	r := newDeclRig(t, declRigOpts{pods: true})
-	body := `{"id":"` + declID + `","charter":"c","runtime":"pod","mode":"shadow","paused":true}`
+	body := `{"policy":{"starter_prompts":` + tStartersJSON + `},"id":"` + declID + `","charter":"c","runtime":"pod","mode":"shadow","paused":true}`
 	if rec := r.hook(t, http.MethodPost, "/api/officers/declared", body); rec.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
 	}
@@ -399,7 +399,7 @@ func TestAnExplicitHostMustBeOneOfTheOwners(t *testing.T) {
 	h.AgentClose = true
 	r := newDeclRig(t, declRigOpts{hosts: []mirror.HostView{h}})
 	host := func(name string) string {
-		return `{"id":"` + declID + `","charter":"c","runtime":"host","host":"` + name + `","repo":"` + hostOffRepo + `","mode":"live","paused":false}`
+		return `{"policy":{"starter_prompts":` + tStartersJSON + `},"id":"` + declID + `","charter":"c","runtime":"host","host":"` + name + `","repo":"` + hostOffRepo + `","mode":"live","paused":false}`
 	}
 	fields := func(rec interface{ Bytes() []byte }) []string {
 		var out struct {

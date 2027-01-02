@@ -7,7 +7,7 @@
 // 🔴 READ-ONLY. Nothing here, and nothing that calls it, acts on a session,
 // an ask or a task: the report reads muster's own rows and says what they
 // hold. Its open questions are answered on its page through the Asks queue's
-// own answer route, by the owner's tap, exactly as on /attention.
+// own answer route, by the owner's tap, exactly as on /asks.
 //
 // 🔴 THE TIME IS A SERVER SETTING (an operator decision): muster
 // stores no time zone per owner yet (docs/design/check-ins.md, "Time zones"),

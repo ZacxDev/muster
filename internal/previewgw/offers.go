@@ -265,6 +265,7 @@ func (g *Gateway) deletePreviewLocked(p *Preview, reason string) {
 	if p.cancel != nil {
 		p.cancel()
 	}
+	g.chatClosedLocked(p)
 	g.m.closed(reason)
 	delete(g.previews, p.ID)
 	key := tunnelKey{p.OwnerID, p.Host}

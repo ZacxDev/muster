@@ -491,15 +491,16 @@ func TestASideChatArchivesAndUnarchives(t *testing.T) {
 	}
 }
 
-// TestTheMemoryLineReadsItsChatsLatestTurn: GET /ui/agents/{name}/chat-context
-// draws the ⋯ menu's memory line from the LATEST usage row of THAT chat —
-// input + cache read + cache write — and only past ui.ChiefMemoryShowAbove
-// (350k): a newer row of ANOTHER chat does not move it, a newer row of its own
-// does (down below the threshold: then nothing), and a chat with no usage row
-// draws nothing. Each fixture's three token counts are pairwise distinct, and
-// the side chat's sum is just over the threshold, so a sum missing a term
-// drops it to nothing.
-func TestTheMemoryLineReadsItsChatsLatestTurn(t *testing.T) {
+// TestTheContextChipReadsItsChatsLatestTurn: GET /ui/agents/{name}/chat-context
+// draws the chat's context chip from the LATEST usage row of THAT chat —
+// input + cache read + cache write — as a share of its model's window (a
+// Claude model's: 200k here): a newer row of ANOTHER chat does not move it, a
+// newer row of its own does, and a chat with no usage row draws nothing. Each
+// fixture's three token counts are pairwise distinct, and a sum missing any
+// one of them lands in a different whole percent. A session that is not the
+// agent's, and an agent that is not the chief, answer 404 (as before the
+// meter).
+func TestTheContextChipReadsItsChatsLatestTurn(t *testing.T) {
 	f := newChatsFixture(t, "")
 	ctx := asUser(1)
 	primary, err := f.srv.primarySession(ctx, f.chief)
@@ -509,8 +510,8 @@ func TestTheMemoryLineReadsItsChatsLatestTurn(t *testing.T) {
 	side := f.sideChat(t)
 	cu := chiefusage.NewPG(f.pool)
 	// The turn's TOTALS are three times its last request's fill (a turn with
-	// tool calls sums the conversation once per request): a line reading the
-	// totals would draw a count three times too high (PR #609 round 1 F3).
+	// tool calls sums the conversation once per request): a meter reading the
+	// totals would draw a share three times too high (PR #609 round 1 F3).
 	record := func(sess int64, model string, in, read, create int64) {
 		t.Helper()
 		if err := cu.RecordTurn(ctx, chiefusage.Turn{Chief: f.chief.ID, Trigger: chiefusage.Trigger{Kind: chiefusage.TriggerOwnerChat},
@@ -519,39 +520,88 @@ func TestTheMemoryLineReadsItsChatsLatestTurn(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	line := func(sess int64) string {
+	meter := func(sess int64) string {
 		t.Helper()
 		w := f.call(t, http.MethodGet, ui.ChiefContextPath(f.chief.Name, sess), nil, f.operator())
 		if w.Code != http.StatusOK {
-			t.Fatalf("GET memory line: %d %s", w.Code, w.Body)
+			t.Fatalf("GET context meter: %d %s", w.Code, w.Body)
 		}
 		return strings.TrimSpace(w.Body.String())
 	}
-	if body := line(side.ID); body != "" {
-		t.Fatalf("a chat with no usage draws a line: %s", body)
+	if body := meter(side.ID); body != "" {
+		t.Fatalf("a chat with no usage draws a chip: %s", body)
 	}
-	record(primary.ID, "sonnet", 70_000, 25_000, 5_000) // 100,000: nothing
-	if body := line(primary.ID); body != "" {
-		t.Errorf("a chat at 100k draws a line: %s", body)
+	record(primary.ID, "sonnet", 70_000, 25_000, 5_123) // 100,123: 50%
+	if count, level, title := chipReading(meter(primary.ID)); count != "50%" || level != "" || title != "sonnet — 100,123 of 200,000 tokens (50%)" {
+		t.Errorf("the primary at 100,123 of 200k: %q %q %q", count, level, title)
 	}
-	record(side.ID, "opus", 200_000, 150_000, 2_345)     // 352,345
-	record(primary.ID, "sonnet", 300_000, 55_000, 6_789) // 361,789: newer, another chat
-	for _, c := range []struct{ name, body, want string }{
-		{"side", line(side.ID), "Memory used: 352k"},
-		{"primary", line(primary.ID), "Memory used: 362k"},
+	record(side.ID, "opus", 90_000, 50_000, 2_345)       // 142,345: 71%
+	record(primary.ID, "sonnet", 120_000, 55_000, 6_789) // 181,789: 91%, newer, another chat
+	for _, c := range []struct{ name, body, pct, level, title string }{
+		{"side", meter(side.ID), "71%", ui.ContextLevelWarn, "opus — 142,345 of 200,000 tokens (71%)"},
+		{"primary", meter(primary.ID), "91%", ui.ContextLevelDanger, "sonnet — 181,789 of 200,000 tokens (91%)"},
 	} {
-		if !strings.Contains(c.body, ui.ChiefMemoryAttr+`="`) || !strings.Contains(c.body, ">"+c.want+"<") {
-			t.Errorf("%s: want %q in %s", c.name, c.want, c.body)
+		if count, level, title := chipReading(c.body); count != c.pct || level != c.level || title != c.title {
+			t.Errorf("%s: got %q %q %q, want %s (%q, %q) in %s", c.name, count, level, title, c.pct, c.level, c.title, c.body)
 		}
 	}
-	record(primary.ID, "sonnet", 249_000, 99_000, 1_234) // 349,234: its own newer row, under
-	if body := line(primary.ID); body != "" {
-		t.Errorf("the primary's newest turn is under the threshold, yet it draws: %s", body)
+	// An opencode session: measured against the 128k compaction point
+	// (agents.OpencodeContextWindow), not its model's own window.
+	oc, err := agents.NewPG(f.pool).CreateSessionOn(ctx, f.chief.ID, f.chief.Name, agents.SessionRuntimeOpencode, "openrouter/vendor-a/alpha-7b")
+	if err != nil {
+		t.Fatal(err)
 	}
-	// Another owner's view of the chief's line: not found.
+	record(oc.ID, oc.Model, 40_000, 20_000, 4_000) // 64,000: 50%
+	if count, level, title := chipReading(meter(oc.ID)); count != "50%" || level != "" || !strings.Contains(title, "64,000 of 128,000 tokens") {
+		t.Errorf("an opencode chat at 64,000: %q %q %q; want 50%% of 128k", count, level, title)
+	}
+	record(oc.ID, oc.Model, 90_000, 25_000, 5_000) // 120,000: 94%
+	if count, level, _ := chipReading(meter(oc.ID)); count != "94%" || level != ui.ContextLevelDanger {
+		t.Errorf("an opencode chat at 120,000: %q %q; want 94%%, danger", count, level)
+	}
+	// A turn that recorded no model: the chip names the SESSION's model.
+	record(oc.ID, "", 30_000, 10_000, 1_234) // 41,234: 32%
+	if _, _, title := chipReading(meter(oc.ID)); title != "openrouter/vendor-a/alpha-7b — 41,234 of 128,000 tokens (32%)" {
+		t.Errorf("a turn with no model of its own: %q; want the session's model", title)
+	}
+	// The page's answer also fills the header ⓘ's "Latest turn" row; the
+	// panel's is its own chip, and no ⓘ row (the panel has no ⓘ).
+	if body := meter(primary.ID); !strings.Contains(body, `id="chief-chat-info-ran" hx-swap-oob="true"`) || !strings.Contains(body, `data-chief-info-ran="sonnet"`) {
+		t.Errorf("the page's answer does not fill the ⓘ's latest-turn row: %s", body)
+	}
+	pw := f.call(t, http.MethodGet, ui.ChiefContextPath(f.chief.Name, primary.ID)+"&"+ui.ChatSurfaceQueryParam+"="+string(ui.ChatSurfaceChiefPanel), nil, f.operator())
+	if body := pw.Body.String(); !strings.Contains(body, `<button id="chief-panel-context-chip"`) || !strings.Contains(body, `<div id="chief-panel-context-detail" hx-swap-oob="innerHTML">`) ||
+		strings.Contains(body, "chief-chat-info-ran") {
+		t.Errorf("the panel's answer: %s", body)
+	}
+	// A session that is not the chief's: not found.
 	w := f.call(t, http.MethodGet, ui.ChiefContextPath(f.chief.Name, 1<<40), nil, f.operator())
 	if w.Code != http.StatusNotFound {
-		t.Errorf("a line for a chat that is not the chief's answered %d, want 404", w.Code)
+		t.Errorf("a meter for a chat that is not the chief's answered %d, want 404", w.Code)
+	}
+	// No session named: a bad request.
+	if w := f.call(t, http.MethodGet, ui.ChiefContextPath(f.chief.Name, 0), nil, f.operator()); w.Code != http.StatusBadRequest {
+		t.Errorf("a meter with no session answered %d, want 400", w.Code)
+	}
+	// An agent that is not the chief, on its own session: not found.
+	sys := authz.System(context.Background())
+	stamp := strconv.FormatInt(time.Now().UnixNano(), 36)
+	worker, err := agents.NewPG(f.pool).Create(asUser(1), agents.Agent{Name: "meterworker-" + stamp, Namespace: "devpod-meterworker-" + stamp,
+		DisplayName: "worker", Status: agents.StatusRunning, HooksToken: "meter-worker-token-" + stamp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = f.pool.Exec(sys, `DELETE FROM agents WHERE id = $1`, worker.ID) })
+	ws, err := agents.NewPG(f.pool).CreateSession(ctx, worker.ID, worker.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := f.call(t, http.MethodGet, ui.ChiefContextPath(worker.Name, ws.ID), nil, f.operator()); w.Code != http.StatusNotFound {
+		t.Errorf("a meter for a worker's own session answered %d, want 404", w.Code)
+	}
+	// The chief's session asked under the worker's name: not found.
+	if w := f.call(t, http.MethodGet, ui.ChiefContextPath(worker.Name, primary.ID), nil, f.operator()); w.Code != http.StatusNotFound {
+		t.Errorf("the chief's session under a worker's name answered %d, want 404", w.Code)
 	}
 }
 
@@ -626,7 +676,7 @@ func TestAFreshPrimaryIsAtomicForAConcurrentDelivery(t *testing.T) {
 		}(w)
 	}
 	time.Sleep(5 * time.Millisecond)
-	oldGot, fresh, err := cs.FreshPrimary(ctx, f.chief.ID, f.chief.Name, "", "")
+	oldGot, fresh, err := cs.FreshPrimary(ctx, f.chief.ID, 0, f.chief.Name, "", "")
 	mu.Lock()
 	switchDone = true
 	mu.Unlock()
@@ -788,10 +838,63 @@ func TestARequestRouteAnswersInItsSideChatUntilArchived(t *testing.T) {
 	}
 }
 
-// TestTheMemoryLineOfAnUnknownModelStillShows: a turn whose model muster does
-// not know (a claude-code chief on its CLI's default: chiefTurnModel "") draws
-// the line all the same — the threshold is tokens, not a share of a window.
-func TestTheMemoryLineOfAnUnknownModelStillShows(t *testing.T) {
+// TestADefaultModelChiefsChipReadsTheWindowItsCLIReported: a claude-code
+// chief with no model of its own (chiefTurnModel "": the CLI's default) whose
+// turn reported the window its CLI ran on gets a SHARE of that window through
+// the real store and route — 371,600 of 1,000,000 is 37% (untinted), and of 400,000
+// is 93% (danger) — and a newer turn of the same chat that reported none falls
+// back to the absolute count. RED before the window was recorded: every such
+// turn drew the count alone.
+func TestADefaultModelChiefsChipReadsTheWindowItsCLIReported(t *testing.T) {
+	f := newChatsFixture(t, agents.KindClaudeCode)
+	ctx := asUser(1)
+	primary, err := f.srv.primarySession(ctx, f.chief)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := chiefTurnModel(f.chief, primary)
+	if model != "" {
+		t.Fatalf("a claude-code chief with no model is %q, want unknown", model)
+	}
+	record := func(window int64) {
+		t.Helper()
+		if err := chiefusage.NewPG(f.pool).RecordTurn(ctx, chiefusage.Turn{Chief: f.chief.ID, Trigger: chiefusage.Trigger{Kind: chiefusage.TriggerOwnerChat},
+			Known: true, Tokens: chiefusage.Tokens{Input: 371_600}, ContextTokens: 371_600, SessionID: primary.ID, Model: model,
+			ContextWindow: window}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	meter := func() string {
+		t.Helper()
+		w := f.call(t, http.MethodGet, ui.ChiefContextPath(f.chief.Name, primary.ID), nil, f.operator())
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET context meter: %d %s", w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+	for _, c := range []struct {
+		window             int64
+		pct, level, detail string
+	}{
+		{1_000_000, "37%", "", "371,600 of 1,000,000 tokens (37%)"},
+		{400_000, "93%", ui.ContextLevelDanger, "371,600 of 400,000 tokens (93%)"},
+	} {
+		record(c.window)
+		if count, level, title := chipReading(meter()); count != c.pct || level != c.level || title != c.detail {
+			t.Errorf("reported %d: got %q %q %q, want %s (%q, %q)", c.window, count, level, title, c.pct, c.level, c.detail)
+		}
+	}
+	record(0)
+	if count, _, _ := chipReading(meter()); count != "372k" {
+		t.Errorf("a newer turn with no window reported: %q; want the absolute count 372k", count)
+	}
+}
+
+// TestTheChipOfAnUnknownModelIsAbsolute: a turn whose model muster does not
+// know (a claude-code chief on its CLI's default: chiefTurnModel "") draws the
+// absolute count — "372k", untinted — and never a share of a guessed
+// window.
+func TestTheChipOfAnUnknownModelIsAbsolute(t *testing.T) {
 	f := newChatsFixture(t, agents.KindClaudeCode)
 	ctx := asUser(1)
 	primary, err := f.srv.primarySession(ctx, f.chief)
@@ -806,7 +909,8 @@ func TestTheMemoryLineOfAnUnknownModelStillShows(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := f.call(t, http.MethodGet, ui.ChiefContextPath(f.chief.Name, primary.ID), nil, f.operator())
-	if body := w.Body.String(); !strings.Contains(body, ">Memory used: 372k<") {
-		t.Errorf("an unknown model's line: %s; want Memory used: 372k", body)
+	body := w.Body.String()
+	if count, level, _ := chipReading(body); count != "372k" || level != "" || strings.Contains(body, "%") {
+		t.Errorf("an unknown model's chip: %s; want the absolute 372k, no share", body)
 	}
 }

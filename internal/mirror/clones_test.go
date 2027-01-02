@@ -163,3 +163,20 @@ func TestTheHubAsksForClonesOnlyFromAHostThatListsThem(t *testing.T) {
 		}
 	}
 }
+
+// TestAnIncompleteCloneListingReadsAsUnanswered: a host that ran out of time
+// listing its clones answers clones_incomplete with NO list; muster reads it
+// as an unanswered list (retryable), never as a list — not an empty one, and
+// not a refusal of the repository. CONTROL: an answer with an empty list is a
+// (complete) empty list.
+func TestAnIncompleteCloneListingReadsAsUnanswered(t *testing.T) {
+	cl, err := mirror.ClonesReplyResult(mirror.Msg{Type: mirror.TypeAgentClonesList, Refusal: mirror.ClonesIncomplete,
+		Error: "this host could not finish listing its clones of repo acme/widgets in time"})
+	var refused *mirror.ClonesRefusedError
+	if cl != nil || !errors.Is(err, mirror.ErrClonesUnanswered) || errors.As(err, &refused) {
+		t.Fatalf("an incomplete listing: %v, %v; want ErrClonesUnanswered and no list", cl, err)
+	}
+	if cl, err := mirror.ClonesReplyResult(mirror.Msg{Type: mirror.TypeAgentClonesList}); err != nil || len(cl) != 0 {
+		t.Fatalf("control, a complete empty list: %v, %v", cl, err)
+	}
+}

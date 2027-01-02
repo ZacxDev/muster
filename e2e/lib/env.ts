@@ -12,10 +12,6 @@ export const stateDir = path.join(e2eRoot, '.state');
 export const authState = path.join(stateDir, 'auth.json');
 
 export const dsn = process.env.MUSTER_E2E_DATABASE_URL ?? '';
-// 🔴 With this set, a missing database FAILS the run instead of skipping it. A
-// skip is invisible in a pass/fail verdict; CI sets it, and the verdict step
-// also caps the skip count (e2e/verdict.mjs).
-export const requireFull = process.env.MUSTER_E2E_REQUIRE_FULL === '1';
 
 export const password = 'e2e-operator-password-not-a-real-one';
 export const hookToken = 'e2e-hook-token-not-a-real-one';
@@ -61,6 +57,11 @@ export const overflowPort = port + 16;
 export const stepupMainPort = port + 17;
 export const stepupBrowserPort = port + 18;
 export const stepupGotruePort = Number(process.env.MUSTER_E2E_STEPUP_GOTRUE_PORT ?? port + 19);
+// The full-access session link spec (session-guest.spec.ts): its own
+// gotrue-mode server (machine and browser listeners) and its own GoTrue.
+export const guestMainPort = port + 59;
+export const guestBrowserPort = port + 60;
+export const guestGotruePort = Number(process.env.MUSTER_E2E_GUEST_GOTRUE_PORT ?? port + 61);
 // Passkeys: their own gotrue-mode server and real GoTrue (passkeys ON, RP
 // localhost, origin = this browser port), for the same reason as invites.
 export const passkeysMainPort = port + 20;
@@ -96,6 +97,9 @@ export const pinsPort = port + 36;
 // The mirrored chat spec's own server (the e2eterm binary with the mirror plugin
 // on): notices, bubble clamps, the message index and context usage.
 export const mirrorChatPort = port + 50;
+// The session share links spec's own server (the e2eterm binary with the
+// mirror plugin on): the owner's Share page and a link opened with no account.
+export const sessionSharePort = port + 33;
 // Layout shift (cls.spec.ts): the FULL server (every optional store built) and
 // its connector listener, and a gotrue-mode server's two listeners for the
 // public sign-in pages.
@@ -470,15 +474,6 @@ export const chiefFleetPort = port + 425;
 export const chiefFleetFakePort = port + 426;
 export const chiefFleetGitHubPort = port + 427;
 export const chiefFleetConnectPort = port + 428;
-// tests/chief-fleet-proposals.spec.ts: the fleet digest's proposal cards
-// (MUSTER_FLEET_ORCHESTRATION=propose) at a phone and a desktop width — its
-// own mirror rig, fake runtime, fake GitHub App and the App's connect listener
-// (+446 to +449: clear of the blocks above, and of features-member's +442 to
-// +444).
-export const chiefProposePort = port + 446;
-export const chiefProposeFakePort = port + 447;
-export const chiefProposeGitHubPort = port + 448;
-export const chiefProposeConnectPort = port + 449;
 // tests/team-ux.spec.ts: a team's manager pages and a viewer's Asks, signed
 // in through its own real GoTrue (+410 to +412: clear of the blocks above).
 export const teamUxMainPort = port + 410;
@@ -508,8 +503,8 @@ export const featuresMemberGotruePort = Number(process.env.MUSTER_E2E_FEATURES_M
 // morningReport's +453 and pagesDeclutter's +455/+456.
 export const sessionOpenPort = port + 457;
 // tests/morning-report.spec.ts: the morning report's page on a phone — its own
-// server with MUSTER_MORNING_REPORT=1 (+453: clear of the blocks above,
-// officerNeedsYouPort's +445 and chiefPropose's +446 to +449).
+// server with MUSTER_MORNING_REPORT=1 (+453: clear of the blocks above and
+// officerNeedsYouPort's +445).
 export const morningReportPort = port + 453;
 // tests/plugin-autostart.spec.ts: a plugin's auto-start on its /plugins card —
 // its own e2eterm server over the noop driver, its connect listener, and the
@@ -554,12 +549,12 @@ export const knockPushSinkPort = port + 477;
 // blocks above.
 export const pagesPhonePort = port + 478;
 export const pagesPhoneConnectPort = port + 479;
-// tests/pages-feedback.spec.ts: the page viewer's Feedback pill — its own
-// server (pages on, a link key and so its connect listener, speech-to-text
+// tests/pages-field-mic.spec.ts: a page's own text boxes' microphone — its
+// own server (pages on, a link key and so its connect listener, speech-to-text
 // pointed at the spec's own fake). +501 to +503: clear of the blocks above.
-export const pagesFeedbackPort = port + 501;
-export const pagesFeedbackConnectPort = port + 502;
-export const pagesFeedbackSttPort = port + 503;
+export const pagesFieldMicPort = port + 501;
+export const pagesFieldMicConnectPort = port + 502;
+export const pagesFieldMicSttPort = port + 503;
 // tests/plugin-server-app.spec.ts: a server-installed app (core PR 1h.2) — its
 // own gotrue-mode server (main and browser listeners), its own GoTrue, and the
 // stub app plugin behind the TLS edge (+480 to +484: clear of the blocks above).
@@ -628,6 +623,9 @@ export const chiefAskTermFakePort = port + 542;
 // tests/pages-search.spec.ts: the Pages list's search and filters — its own
 // server (pages on). +625: clear of the blocks above.
 export const pagesSearchPort = port + 625;
+// tests/pages-switcher.spec.ts: the page view's switcher and the relative
+// times — its own server (pages on). +626: clear of the blocks above.
+export const pagesSwitcherPort = port + 626;
 // tests/pages-review.spec.ts: the review block and the page's jump list —
 // its own server (pages on, a link key and so its connect listener). +630
 // and +631: clear of the blocks above.
@@ -648,6 +646,34 @@ export const sessionPlaceNamePort = port + 645;
 // +496 and +497: clear of the blocks above.
 export const officerPageRedesignPort = port + 496;
 export const officerPageRedesignConnectPort = port + 497;
+// tests/officer-page-pass.spec.ts: the officer page's layout, breadcrumbs,
+// rendered instructions, compact spend strip, How it runs and instance cards
+// — its own password-mode server with a budgeted builtin officer (+946) and
+// the connect listener a pod officer needs (+947), clear of every block in this file.
+export const officerPagePassPort = port + 946;
+export const officerPagePassConnectPort = port + 947;
+// tests/officer-chat-ui.spec.ts: an officer's chat in the agent chat's own
+// components — its own server with a builtin pod officer (+948), the connect
+// listener a pod officer needs (+949) and its own fake speech-to-text (+950).
+export const officerChatUiPort = port + 948;
+export const officerChatUiConnectPort = port + 949;
+export const officerChatUiSttPort = port + 950;
+// tests/task-start-agent.spec.ts: Start agent on a task's page — its own
+// server that can start agents (the noop driver behind an agent gateway, task
+// routing on), its connect listener and its fake GitHub App. +951: clear of
+// the blocks above.
+export const taskStartAgentPort = port + 951;
+export const taskStartAgentConnectPort = port + 952;
+export const taskStartAgentFakePort = port + 953;
+// tests/pages-live.spec.ts: an open page follows a new version and its live
+// data — its own password-mode server (+954, its link key's listener +955).
+export const pagesLivePort = port + 954;
+export const pagesLiveConnectPort = port + 955;
+// tests/page-menu.spec.ts: the menu button of a page's own view, and the
+// Pages list's width — its own server (pages on, a link key and so its
+// connect listener). +956 and +957: clear of the blocks above.
+export const pageMenuPort = port + 956;
+export const pageMenuConnectPort = port + 957;
 // tests/pages-theme-width.spec.ts: a page drawn in the server's theme, full
 // width — its own password-mode server (+498, its link key's listener +499:
 // clear of the blocks above), so no other server caches the theme it saves.
@@ -670,10 +696,175 @@ export const chatPreviewS3Port = port + 508;
 // (+511).
 export const chiefReplyPort = port + 510;
 export const chiefReplyFakePort = port + 511;
+// tests/chief-failed-notice.spec.ts: the chief's failed-turn notice — its own
+// e2eterm server (+790: clear of the blocks above) and the fake chief runtime
+// its turns go to (+791).
+export const chiefNoticePort = port + 790;
+export const chiefNoticeFakePort = port + 791;
 // tests/chat-search.spec.ts: Search this chat on a Rendered view and a
 // claude-code agent's page — its own mirror server (+650: clear of the blocks
 // above and of in-flight branches' ports).
 export const chatSearchPort = port + 650;
+// tests/pages-display-blocks.spec.ts: the callout, stats and sections blocks
+// on a phone — its own server (pages on, a link key, so +676 its connect
+// listener). +675: clear of the blocks above.
+export const pagesDisplayPort = port + 675;
+export const pagesDisplayConnectPort = port + 676;
+// tests/pages-embeds.spec.ts: a page that embeds others, through its share
+// link and in its owner's view — its own server (pages on, a link key, so
+// +678 its connect listener). +677: clear of the blocks above.
+export const pagesEmbedsPort = port + 677;
+export const pagesEmbedsConnectPort = port + 678;
+// tests/pages-fleet-blocks.spec.ts: the session, fleet and officers blocks on
+// a phone — its own server (pages on, a link key, so +766 its connect
+// listener). +765: clear of the blocks above.
+export const pagesFleetPort = port + 765;
+export const pagesFleetConnectPort = port + 766;
+// tests/chat-time.spec.ts: a Rendered view's messages' time labels, live —
+// its own server (mirror plugin on) and one mirrored Claude Code window.
+// +780: clear of the blocks above.
+export const chatTimePort = port + 780;
+// tests/terminal-back.spec.ts: a mirrored window's terminal back arrow going
+// back — its own server (mirror plugin on), a Claude Code window and a shell
+// one. +775: clear of the blocks above.
+export const termBackPort = port + 775;
+// tests/chief-chat-attach.spec.ts: attaching a file in the chief's chat — its
+// own e2eterm server with an upload store (+840), the fake chief runtime its
+// turns go to (+841) and its fake S3 (+842): clear of the blocks above.
+export const chiefAttachPort = port + 840;
+export const chiefAttachFakePort = port + 841;
+export const chiefAttachS3Port = port + 842;
+// tests/chat-keyboard-bar.spec.ts: the recent-sessions strip steps aside for
+// the keyboard on every chat screen — its own mirror rig's server. +788: clear
+// of the blocks above (and of the next free offsets a parallel spec would take).
+export const chatKeyboardBarPort = port + 788;
+// tests/host-join.spec.ts: `muster host join` approved on Account → Hosts —
+// its own mirror server (+660: clear of the blocks above).
+export const hostJoinPort = port + 660;
+// tests/officer-page-scroll.spec.ts: a touch drag scrolls an officer's page
+// on every tab — its own server, plugins on (+680: clear of the blocks above).
+export const officerPageScrollPort = port + 680;
+// tests/sidebar-tabs.spec.ts: the sidebar's Agents, Asks and Pages tabs —
+// its own server (pages on, an officer declared for its section, and the connect
+// listener a pod officer needs): +685 and +686, clear of the blocks above and of
+// officerPageScrollPort's +680.
+export const sidebarTabsPort = port + 685;
+export const sidebarTabsConnectPort = port + 686;
+// tests/ask-source.spec.ts: an ask's source row and its officer work chips'
+// popovers, on the ask page and the Asks feed — its own server (an officer
+// declared): +695, clear of the blocks above.
+export const askSourcePort = port + 695;
+// uiledger/ui-ledger.spec.ts (the UI ledger capture, never run in CI): the
+// mirror rig's server and connect door, the empty-database server and its
+// connect door, and the gotrue-mode server (main, browser listener, connect
+// door) with its own GoTrue: +700 to +707, clear of the blocks above.
+export const uiLedgerPort = port + 700;
+export const uiLedgerConnectPort = port + 701;
+export const uiLedgerEmptyPort = port + 702;
+export const uiLedgerEmptyConnectPort = port + 703;
+export const uiLedgerGMainPort = port + 704;
+export const uiLedgerGBrowserPort = port + 705;
+export const uiLedgerGConnectPort = port + 706;
+export const uiLedgerGotruePort = Number(process.env.MUSTER_E2E_UILEDGER_GOTRUE_PORT ?? port + 707);
+// tests/skip-link.spec.ts: "Skip to content", the first Tab on a page with
+// the sidebar — its own server: +742, clear of the blocks above.
+export const skipLinkPort = port + 742;
+// tests/responsive-layout.spec.ts: every page's width at four sizes, the
+// settings filter and the settings in the global search — its own server and
+// connect door: +750 and +751, clear of the blocks above.
+export const responsivePort = port + 750;
+export const responsiveConnectPort = port + 751;
+// tests/responsive-gotrue.spec.ts: the same widths on the pages only a
+// gotrue-mode server has (/admin/*, /teams/*, /account/passkeys and teams) —
+// its own server, browser origin and real GoTrue: +755..+757.
+export const responsiveGotrueMainPort = port + 755;
+export const responsiveGotrueBrowserPort = port + 756;
+export const responsiveGotruePort = Number(process.env.MUSTER_E2E_RESPONSIVE_GOTRUE_PORT ?? port + 757);
+// tests/sidebar-edge-swipe.spec.ts: the sidebar's edge swipe on the overlay
+// views at tablet sizes — its mirror rig's server (+770) and an e2eterm server
+// with a session wider than the page (+771), clear of the blocks above.
+export const edgeSwipeMirrorPort = port + 770;
+export const edgeSwipeTermPort = port + 771;
+// tests/session-share-repoint.spec.ts: a session link of 14 days, and an ended
+// link pointed at its session's window again — its own mirror rig's server:
+// +845, clear of the blocks above.
+export const sessionShareRepointPort = port + 845;
+// The managed sessions spec's own server (the mirror plugin and
+// MUSTER_MANAGED_SESSIONS on): keeping a session going from its page.
+export const managedSessionsPort = port + 846;
+// tests/preview-chat.spec.ts: chat inside a preview — its own mirror rig's
+// server (+850, preview chats on), the REAL gateway (+851 public, +852 mesh),
+// the TLS edge (+853), the example app's static server (+854, +855: two
+// previews of one window) and the FAKE OpenRouter (+856: key management and
+// messages), clear of the blocks above.
+export const previewChatPort = port + 850;
+export const previewChatGatewayPort = port + 851;
+export const previewChatMeshPort = port + 852;
+export const previewChatEdgePort = port + 853;
+export const previewChatAppPort = port + 854;
+export const previewChatSiblingPort = port + 855;
+export const previewChatOpenRouterPort = port + 856;
+// tests/session-asks-inline.spec.ts: a mirrored session's ask in its own chat —
+// its own password-mode server (+860) and its fake host's loopback MCP endpoint
+// (+861), clear of the blocks above.
+export const sessionAsksInlinePort = port + 860;
+export const sessionAsksInlineMirrorMCPPort = port + 861;
+// tests/chief-chat-width.spec.ts: the chief's chat beside a dispatched agent's,
+// its own password-mode server (+870), clear of the blocks above.
+export const chiefChatWidthPort = port + 870;
+// tests/officer-starter-tap.spec.ts: a tap on an officer's starter prompt
+// fills its Chat tab's box — its own password-mode server with a builtin
+// officer in MUSTER_OFFICERS (+884) and the connect listener a pod officer
+// needs (+885), clear of the blocks above.
+export const officerStarterTapPort = port + 884;
+export const officerStarterTapConnectPort = port + 885;
+// tests/chief-slots-card.spec.ts: the chief's slots card and its Stop, its
+// own password-mode server with the noop provisioner (+880), clear of the
+// blocks above.
+export const chiefSlotsPort = port + 880;
+// tests/chief-chat-asks.spec.ts: every ask the chief raises answered in its
+// chat, and drawn in no other — its own password-mode server
+// (+890), clear of the blocks above.
+export const chiefChatAsksPort = port + 890;
+// tests/asks-one-feed.spec.ts: the Asks page as the owner works through it —
+// its own password-mode server with the mirror on and a fake host (+900),
+// clear of the blocks above.
+export const asksOneFeedPort = port + 900;
+// tests/chief-turn-asks.spec.ts: a chief's ask in its chat while it still
+// waits, and its notification opening that chat at the card — its own e2eterm
+// server (+910) and the fake chief runtime its turns go to (+911), clear of
+// the blocks above.
+export const chiefTurnAsksPort = port + 910;
+export const chiefTurnAsksFakePort = port + 911;
+// tests/agent-turn-asks.spec.ts: a dispatched agent's ask in its chat while
+// its turn runs, answered there — its own password-mode server (+920) and
+// the connect listener the agent's /mcp door needs (+921), clear of the
+// blocks above.
+export const agentTurnAsksPort = port + 920;
+export const agentTurnAsksConnectPort = port + 921;
+// tests/ask-page-stepup.spec.ts: a chief's approval card answered on its own
+// page on a stale sign-in, confirmed with a passkey — its gotrue-mode server
+// (+930, the browser listener +931) and its own GoTrue (+932), clear of the
+// blocks above.
+export const askStepUpMainPort = port + 930;
+export const askStepUpBrowserPort = port + 931;
+export const askStepUpGotruePort = Number(process.env.MUSTER_E2E_ASKSTEPUP_GOTRUE_PORT ?? port + 932);
+// tests/nav-inplace.spec.ts: a sidebar row opening its session in place —
+// its own server (mirror plugin on) and the mirrored windows its rows open.
+// +940: clear of the blocks above.
+export const navInPlacePort = port + 940;
+// tests/codex-view.spec.ts: a Codex window's read-only rendered view — its own
+// server (mirror plugin on) and one mirrored host reading a session file the
+// spec writes. +958: clear of the blocks above.
+export const codexViewPort = port + 958;
+// tests/codex-send.spec.ts: sending to a Codex window through its queue — its own
+// server (mirror plugin on, a 1 s send-queue idle) and one mirrored host opted in
+// to it. +960: clear of the blocks above.
+export const codexSendPort = port + 960;
+// tests/codex-approve.spec.ts: answering a Codex approval and a question — its own
+// server (mirror plugin on) and one mirrored host its hook asks. +962: clear of the
+// blocks above.
+export const codexApprovePort = port + 962;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.

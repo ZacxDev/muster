@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -119,5 +120,42 @@ func TestTheLLMRouteNeedsTheConnectorDoorAndNoModel(t *testing.T) {
 	cfg.ConnectURL, cfg.ConnectPort = llmConnectURL, 18191
 	if _, err := Build(a, cfg, Options{ClaudeCodeSession: ClaudeCodeSession{LLMRoute: true, Model: "haiku"}}); err == nil || !strings.Contains(err.Error(), "model") {
 		t.Fatalf("routed with a model: err = %v", err)
+	}
+}
+
+// TestTheLLMRouteCarriesTheAutoCompactBackstop: a pod on the LLM route carries
+// the Claude Code CLI's own auto-compact window override, pinned to its value
+// (CLAUDE_CODE_AUTO_COMPACT_WINDOW=300000), and the route's two variables are
+// the ONLY difference in its plain environment; a pod on its Claude account
+// carries the override nowhere — not in its environment, its secrets or its
+// files — so with the route off the environment is what it was without it.
+func TestTheLLMRouteCarriesTheAutoCompactBackstop(t *testing.T) {
+	cfg := ccConfig()
+	cfg.ConnectURL, cfg.ConnectPort = llmConnectURL, 18191
+	a := ccAgent()
+	a.HooksToken = llmHookToken
+	routed := mustBuild(t, a, cfg, Options{ClaudeCodeSession: ClaudeCodeSession{LLMRoute: true, BypassPermissions: true}})
+	if v, ok := envValue(routed, "CLAUDE_CODE_AUTO_COMPACT_WINDOW"); !ok || v != "300000" {
+		t.Fatalf("the routed pod's CLAUDE_CODE_AUTO_COMPACT_WINDOW = %q (set %v), want 300000", v, ok)
+	}
+	plain := mustBuild(t, a, cfg, Options{ClaudeCodeSession: ClaudeCodeSession{BypassPermissions: true}})
+	for _, e := range append(append([]provision.EnvVar{}, plain.Env...), plain.Secrets...) {
+		if e.Name == "CLAUDE_CODE_AUTO_COMPACT_WINDOW" {
+			t.Fatalf("a pod on its Claude account carries %s=%s", e.Name, e.Value)
+		}
+	}
+	for _, f := range plain.Files {
+		if strings.Contains(string(f.Content), "CLAUDE_CODE_AUTO_COMPACT_WINDOW") {
+			t.Fatalf("a pod on its Claude account carries the override in %s", f.Path)
+		}
+	}
+	var rest []provision.EnvVar
+	for _, e := range routed.Env {
+		if e.Name != "CCD_LLM_ROUTE" && e.Name != "CLAUDE_CODE_AUTO_COMPACT_WINDOW" {
+			rest = append(rest, e)
+		}
+	}
+	if !reflect.DeepEqual(rest, plain.Env) {
+		t.Errorf("the route changes more of the environment than its two variables:\nrouted (less them) %v\nplain              %v", rest, plain.Env)
 	}
 }

@@ -31,9 +31,9 @@ import (
 // one. So this test pins the RELATIONSHIP: every site on the directive's
 // minor, and no second statement of the version beside the directive.
 //
-// 🔴 THE PATCH FLOOR IS THE DIRECTIVE ITSELF, NOT THIS TEST. With `go 1.26.11`,
+// 🔴 THE PATCH FLOOR IS THE DIRECTIVE ITSELF, NOT THIS TEST. With `go 1.26.12`,
 // a toolchain older than that refuses the module outright ("go.mod requires
-// go >= 1.26.11 (running go 1.26.8; GOTOOLCHAIN=local)"), so a stale golang
+// go >= 1.26.12 (running go 1.26.8; GOTOOLCHAIN=local)"), so a stale golang
 // image or a stale flake.lock FAILS rather than builds an unpatched binary.
 // Which patch is patched enough is the `govulncheck` CI job's claim. A
 // `toolchain` line is refused here: it is ignored under GOTOOLCHAIN=local, and

@@ -21,7 +21,7 @@ import (
 // docs/ui-kit.md).
 //
 // An admin picks a preset, or an accent colour of their own, on Account →
-// Theme. It is kept beside the branding (instance_branding, migration 0173)
+// Server appearance → Theme (appearance.go). It is kept beside the branding (instance_branding, migration 0173)
 // and written through the branding store, so it has branding's protections:
 // requireAdminRole on the route (an admin's browser session from muster's own
 // pages, no machine credential), the store's own admin check before it acts as
@@ -60,6 +60,8 @@ func (s *Server) registerThemeRoutes(mux Mux) {
 	mux.HandleFunc("GET "+uikit.ThemeCSSPath, s.handleKitThemeCSS)
 	mux.HandleFunc("GET "+uikit.IconsPath, s.handleKitIcons)
 	mux.HandleFunc("GET "+uikit.KitJSPath, s.handleKitJS)
+	mux.HandleFunc("GET "+uikit.PDFPath, s.handleKitPDF)
+	mux.HandleFunc("GET "+uikit.PDFWorkerPath, s.handleKitPDFWorker)
 }
 
 // serverTheme is the theme the server draws: the stored choice and its
@@ -130,6 +132,20 @@ func (s *Server) handleKitIcons(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleKitJS(w http.ResponseWriter, r *http.Request) {
 	s.serveKitFile(w, r, kitJSFile)
+}
+
+// handleKitPDF and handleKitPDFWorker serve the kit's PDF reader (pdf.js,
+// uikit.PDF). 🔴 THE ONLY KIT FILES WITH CORS: a cross-origin module script and
+// a worker built from fetched bytes need it. Any origin, no credentials: the
+// bytes are a public library's.
+func (s *Server) handleKitPDF(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	s.serveKitFile(w, r, uikit.PDF())
+}
+
+func (s *Server) handleKitPDFWorker(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	s.serveKitFile(w, r, uikit.PDFWorker())
 }
 
 // serveKitFile writes one kit file with the contract's headers
@@ -208,7 +224,7 @@ func (s *Server) handleThemePut(w http.ResponseWriter, r *http.Request) {
 			// Back to the page with what was tried, so it can say WHICH pairs
 			// fail: the page re-runs the check on the tried values itself
 			// (themeTriedFailures) and draws only what that computes.
-			w.Header().Set("HX-Redirect", accountPath+"?theme_error="+url.QueryEscape(branding.ErrThemeContrast.Code)+
+			w.Header().Set("HX-Redirect", appearancePath+"?theme_error="+url.QueryEscape(branding.ErrThemeContrast.Code)+
 				"&"+themeTryPreset+"="+url.QueryEscape(c.Preset)+"&"+themeTryAccent+"="+url.QueryEscape(c.Accent)+"#"+themeAccountID)
 		}
 		body := map[string]any{"error": branding.ErrThemeContrast.Msg, "code": branding.ErrThemeContrast.Code, "failures": ce.Failures}
@@ -228,17 +244,17 @@ func (s *Server) handleThemePut(w http.ResponseWriter, r *http.Request) {
 	s.brandingStored(b)
 	s.logger.Printf("theme: saved by user %d (preset %s, accent %q)", authz.MustFrom(r.Context()).UserID, b.Theme.Preset, b.Theme.Accent)
 	if r.Header.Get("HX-Request") == "true" {
-		w.Header().Set("HX-Redirect", accountPath+"?theme=saved#"+themeAccountID)
+		w.Header().Set("HX-Redirect", appearancePath+"?theme=saved#"+themeAccountID)
 	}
 	s.writeJSON(w, http.StatusOK, map[string]any{"theme": s.instanceTheme(r.Context())})
 }
 
 // themeRefuse is a refusal: {"error", "code"} and, for a contrast refusal,
-// "failures" (each failing pair). The Account page's htmx form is sent back to
+// "failures" (each failing pair). The Server appearance page's htmx form is sent back to
 // the page with the code, whose fixed sentence the page draws.
 func (s *Server) themeRefuse(w http.ResponseWriter, r *http.Request, status int, code, msg string, failures []string) {
 	if r.Header.Get("HX-Request") == "true" {
-		w.Header().Set("HX-Redirect", accountPath+"?theme_error="+url.QueryEscape(code)+"#"+themeAccountID)
+		w.Header().Set("HX-Redirect", appearancePath+"?theme_error="+url.QueryEscape(code)+"#"+themeAccountID)
 	}
 	body := map[string]any{"error": msg, "code": code}
 	if failures != nil {
@@ -247,7 +263,7 @@ func (s *Server) themeRefuse(w http.ResponseWriter, r *http.Request, status int,
 	s.writeJSON(w, status, body)
 }
 
-// themeErrorText is what the Account page says for each refusal code. ⚠
+// themeErrorText is what the Server appearance page says for each refusal code. ⚠
 // DISPLAY-ONLY: only these fixed sentences are drawn, never the query's text.
 var themeErrorText = map[string]string{
 	branding.ErrThemePreset.Code:   "There is no such preset.",
@@ -276,12 +292,12 @@ func themeTriedFailures(q url.Values) []string {
 	return nil
 }
 
-// --- the Account page's section ------------------------------------------------
+// --- the Server appearance page's section ------------------------------------------------
 
-// ThemeSectionHeading is the Account page section's heading.
+// ThemeSectionHeading is the Server appearance page section's heading.
 const ThemeSectionHeading = "Theme"
 
-// accountThemeSection is the Account page's Theme section: an admin's only,
+// accountThemeSection is the Server appearance page's Theme section: an admin's only,
 // and only with a store to keep it in (like the branding section).
 //
 // The preview is drawn IN THE BROWSER (themePreviewScript): it sets the
@@ -341,7 +357,7 @@ func (s *Server) accountThemeSection(r *http.Request) string {
 		accent = strings.ToUpper(c.Accent)
 	}
 	sb.WriteString(`</select>
-<label for="theme-accent" class="mu-label">Accent colour (optional, #RRGGBB; empty uses the preset's)</label>
+<label for="theme-accent" class="mu-label">Accent colour (optional)</label>
 <input id="theme-accent" name="accent" type="text" maxlength="7" autocomplete="off" spellcheck="false" placeholder="#RRGGBB" value="` + html.EscapeString(accent) + `" class="mu-input">
 <p class="mu-help">The preview below shows the theme as you change it. Saving checks it for contrast.</p>
 <div id="theme-preview" data-testid="theme-preview" class="mu-card mu-card--raised">

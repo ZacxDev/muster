@@ -27,7 +27,7 @@ import (
 func TestAMultiSelectAskDrawsCheckboxesAndOneSend(t *testing.T) {
 	it := attentionItem{Key: "ask-9", Kind: attentionKindAsk, AskID: 9, Text: "Which ones?",
 		Options: []string{"alpha", "beta", "gamma"}, multi: true}
-	form := askAnswerFormHTML(it, "9", askFormPlace{chips: true, gated: true})
+	form := askAnswerFormHTML(it, "9", askFormPlace{chips: true})
 	for _, want := range []string{
 		`<input type="checkbox" name="option" value="alpha" class="` + ui.AsksOptionCheckBoxClass + `" data-attention-option>`,
 		`<input type="checkbox" name="option" value="beta"`,
@@ -51,7 +51,7 @@ func TestAMultiSelectAskDrawsCheckboxesAndOneSend(t *testing.T) {
 	// Control: the SAME options, single-select, are what they always were.
 	single := it
 	single.multi = false
-	f := askAnswerFormHTML(single, "9", askFormPlace{chips: true, gated: true})
+	f := askAnswerFormHTML(single, "9", askFormPlace{chips: true})
 	for _, want := range []string{
 		`<button type="submit" name="option" value="alpha" class="` + ui.AsksOptionClass + `" data-attention-option>alpha</button>`,
 		`<button type="submit" id="answer-9-submit" class="` + ui.AsksCardSendQuietClass + ` ` + ui.AsksSendDisabledClass + `" aria-disabled="true" data-asks-send>Answer</button>`,
@@ -80,7 +80,7 @@ func TestTheAskPageOffersAMultiSelectCheckboxesAndNote(t *testing.T) {
 		`<input type="checkbox" name="option" value="alpha" class="` + ui.AsksOptionCheckBoxClass + `" data-attention-option>`,
 		`<button type="submit" id="ask-send" class="` + ui.AsksCardSendClass + `">Send answer</button>`,
 		`<textarea id="ask-input-note" name="note" rows="1" placeholder="Add a note…"`,
-		`<form id="ask-answer" method="POST" action="/attention/asks/61/answer" class="flex min-w-0 flex-col gap-2" data-attention-answer data-asks-controls hx-boost="false">`,
+		`<form id="ask-answer" method="POST" action="/asks/asks/61/answer" class="flex min-w-0 flex-col gap-2" data-attention-answer data-asks-controls hx-boost="false">`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the multi-select ask page lacks %q:\n%s", want, body)

@@ -106,6 +106,9 @@ func (s *Server) stepUpNow() time.Time {
 	if s.auth.goTrueMode() && s.gt != nil {
 		return s.gt.now()
 	}
+	if s.stepUpClock != nil {
+		return s.stepUpClock()
+	}
 	return time.Now()
 }
 
@@ -231,7 +234,7 @@ func (s *Server) confirmGoTrue(w http.ResponseWriter, r *http.Request, password 
 	outcome = outcomeSucceeded
 	s.setGoTrueCookies(w, sess)
 	s.logger.Printf("stepup: user %d confirmed (fresh sign-in)", me.ID)
-	return stepUpOutcome{Status: http.StatusOK, At: at, FreshFor: max(0, at.Add(stepup.Window()).Sub(s.stepUpNow()).Milliseconds())}
+	return stepUpOutcome{Status: http.StatusOK, At: at, FreshFor: max(0, stepup.Until(at, at).Sub(s.stepUpNow()).Milliseconds())}
 }
 
 // --- the passkey confirm ------------------------------------------------------
@@ -346,7 +349,7 @@ func (s *Server) handleStepUpPasskeyVerify(w http.ResponseWriter, r *http.Reques
 		}
 		s.setGoTrueCookies(w, pk.sess)
 		s.logger.Printf("stepup: user %d confirmed with a passkey (fresh sign-in)", me)
-		s.writeJSON(w, http.StatusOK, stepUpResult{FreshFor: max(0, pk.at.Add(stepup.Window()).Sub(s.stepUpNow()).Milliseconds())})
+		s.writeJSON(w, http.StatusOK, stepUpResult{FreshFor: max(0, stepup.Until(pk.at, pk.at).Sub(s.stepUpNow()).Milliseconds())})
 		return outcomeSucceeded
 	})
 }
@@ -496,5 +499,5 @@ func (s *Server) confirmOperatorPassword(w http.ResponseWriter, r *http.Request,
 	s.setKnownDeviceCookie(w, r)
 	// SignSession stamps whole seconds; report what the cookie will read as.
 	issued := time.Unix(now.Unix(), 0)
-	return stepUpOutcome{Status: http.StatusOK, At: issued, FreshFor: issued.Add(stepup.Window()).Sub(now).Milliseconds()}
+	return stepUpOutcome{Status: http.StatusOK, At: issued, FreshFor: stepup.Until(issued, issued).Sub(now).Milliseconds()}
 }

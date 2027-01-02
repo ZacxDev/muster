@@ -164,6 +164,11 @@ wren:1 @ nomad — Postgres driver upgrade. Focus unchanged since Nov 1; blocked
 `fleet_report` covers at most 4 days per call. It lists the pull requests a
 session created or pushed only where muster records them.
 
+Every chief turn re-reads the chief's whole setup, so a standup costs far more
+than the report's own size. To read the same report with **no chief turn**,
+run [`muster fleet-report`](cli.md#the-fleet-report-with-no-chief-turn) or
+open the **Work report** page: muster builds it in code, as the tool does.
+
 ## The task board
 
 > What's on the task board? What does task 2 say?
@@ -187,13 +192,22 @@ Status: open — never updated since creation (20:08:25Z)
 
 > Route task 1 to whoever is on billing.
 
-`route_to_session` with `task_id`: muster pastes the task (id, status, title
-and body) into the session, and its answer is added to the task as a comment
-([plugins.md](plugins.md#routing-a-task-to-a-session)). A route that is not
-answered in 30 minutes comes back to the chief.
+`route_to_session` with `task_id`: muster picks the session itself, by an
+exact identifier — a session it linked to the task as working or creating
+it, or one that created or pushed a pull request the task names — never by
+the words "on billing" ([plugins.md](plugins.md#routing-by-an-exact-identifier)).
+When none or several are named, nothing is routed and the task comes to you as
+its "Task #1 needs you" card. A task that arrives from a plugin is different: when
+nothing in it names a session, the chief may pick the one it judges is on that
+work, and says why
+([when the chief judges](plugins.md#when-the-chief-judges)). muster pastes the task (id, status, title and
+body) into the session once it is idle, and its answer is added to the task as
+a comment ([plugins.md](plugins.md#routing-a-task-to-a-session)). A session
+busy past the route's 30-minute deadline still gets it once idle; a route not
+answered by its deadline comes back to the chief.
 
 ```text
-Routed. lynx:1 @ atlas (tmux lynx:1 @ atlas) — the only window in /work/acme-billing, so it's the one "on billing" by repo.
+Routed. lynx:1 @ atlas (tmux lynx:1 @ atlas) — the session muster linked to task 1 as working it.
 
 Task 1 went across as the task itself, not a paraphrase, so lynx gets the title, body and directory intact. It queues until the window is idle, so it won't cut into the migration mid-edit. The answer comes back as a comment on task 1 rather than into this chat […]
 ```
@@ -201,7 +215,7 @@ Task 1 went across as the task itself, not a paraphrase, so lynx gets the title,
 ## What it cannot do on the Compose install
 
 On the Compose install the chief is offered, and runs without a prompt,
-exactly these tools: `sessions_overview`, `fleet_list`, `focus_search`,
+exactly these tools: `sessions_overview`, `fleet_list`, `fleet_find`, `focus_search`,
 `fleet_report`, `tasks_list`, `task_get`, `attention_list`, `ask_owner` and,
 with session routing on, `route_to_session`; **every other prompt is denied at once**
 ([chief.md](chief.md#on-the-docker-compose-install)). So it reports and
@@ -222,6 +236,7 @@ routes; it does not:
   needs Kubernetes).
 - route to anything but a mirrored Claude Code window that can take a paste:
   not an offline or read-only host, not a Codex, opencode or shell window.
+  (`fleet_find` does find the Codex and opencode ones, and says which they are.)
 
 On any install, no chief answers your asks: only you do
 ([attention.md](attention.md#the-agent-tools)).

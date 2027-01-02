@@ -35,7 +35,9 @@ import (
 //     with the MCP call carrying the session's X-Muster-OC-Session;
 //   - while a turn runs, GET /v1/clis lists the lane busy; after, idle;
 //   - a proxy refusal (a 400 naming the budget) ends the turn at once with
-//     that text.
+//     that text;
+//   - a turn whose conversation opencode shortens in the middle still has its own
+//     message in the next model call, at no extra call (opencode_turn_plugin.go).
 //
 // No real model and no real muster are reached; nothing is written outside a
 // temporary directory, which is removed.
@@ -49,13 +51,101 @@ type ocFakeMuster struct {
 	// slow holds a "SLOW" turn's model call until release closes it (guarded
 	// by mu: each release arms a new one).
 	slow chan struct{}
+	// slowCalls is every SLOW model call, in arrival order (guarded by mu).
+	slowCalls []*ocSlowCall
+	// compact: a COMPACT turn is on (guarded by mu). The model calls a tool twice,
+	// each with a long answer, the second time from a conversation near its limit;
+	// the summary it then writes says nothing of the turn's message.
+	compact bool
 }
 
-// slowGate is the gate a SLOW model call waits on now.
-func (f *ocFakeMuster) slowGate() chan struct{} {
+// ocCompactPrompt is the COMPACT turn's message.
+const ocCompactPrompt = "COMPACT: message_id 4711, a question about the garden gate"
+
+// ocForgetfulSummary is a summary in the shape opencode insists on.
+const ocForgetfulSummary = "## Objective\n- Tidy some older notes.\n\n## Requirements\n- (none)\n\n## Decisions\n- (none)\n\n" +
+	"## Work State\n### Completed\n- Looked things up.\n\n### Active\n- (none)\n\n### Blocked\n- (none)\n\n## Next Move\n1. Report back.\n\n## Relevant Files\n- (none)\n"
+
+// ocSlowCall is one SLOW model call: when it arrived with its gate fixed, and
+// how and when it ended ("" while it waits on the gate).
+type ocSlowCall struct {
+	text  string
+	at    time.Time
+	end   string
+	endAt time.Time
+}
+
+// slowArrived records a SLOW call and answers the gate it waits on, under one
+// lock: once waitSlowCall sees the call, a release closes the gate it holds.
+func (f *ocFakeMuster) slowArrived(text string) (*ocSlowCall, chan struct{}) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.slow
+	c := &ocSlowCall{text: text, at: time.Now()}
+	f.slowCalls = append(f.slowCalls, c)
+	return c, f.slow
+}
+
+func (f *ocFakeMuster) slowEnded(c *ocSlowCall, how string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c.end, c.endAt = how, time.Now()
+}
+
+// waitSlowCall waits until a SLOW model call whose prompt contains sub has
+// reached the fake and is held on the gate, and answers when it arrived.
+func (f *ocFakeMuster) waitSlowCall(sub string, d time.Duration) (time.Time, error) {
+	deadline := time.Now().Add(d)
+	for {
+		f.mu.Lock()
+		for _, c := range f.slowCalls {
+			if strings.Contains(c.text, sub) && c.end == "" {
+				at := c.at
+				f.mu.Unlock()
+				return at, nil
+			}
+		}
+		f.mu.Unlock()
+		if time.Now().After(deadline) {
+			return time.Time{}, fmt.Errorf("opencode made no model call for %q that is held on the SLOW gate within %s (SLOW calls: %s)",
+				sub, d, f.slowCallReport("", time.Time{}))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// slowCallReport describes the SLOW calls whose prompt contains sub: when
+// each arrived and ended, as offsets from ref (absolute times when ref is
+// zero) — "-310ms" is before ref.
+func (f *ocFakeMuster) slowCallReport(sub string, ref time.Time) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	when := func(t time.Time) string {
+		if ref.IsZero() {
+			return t.Format("15:04:05.000")
+		}
+		d := t.Sub(ref).Round(time.Millisecond)
+		if d >= 0 {
+			return "+" + d.String()
+		}
+		return d.String()
+	}
+	var out []string
+	for _, c := range f.slowCalls {
+		if !strings.Contains(c.text, sub) {
+			continue
+		}
+		s := fmt.Sprintf("%q received %s", c.text, when(c.at))
+		if c.end == "" {
+			s += ", still held on the gate"
+		} else {
+			s += fmt.Sprintf(", %s %s", c.end, when(c.endAt))
+		}
+		out = append(out, s)
+	}
+	if len(out) == 0 {
+		return "none"
+	}
+	return strings.Join(out, "; ")
 }
 
 // release lets every SLOW model call waiting now go on, and arms a new gate
@@ -125,8 +215,12 @@ func (f *ocFakeMuster) serveMCP(w http.ResponseWriter, r *http.Request, body map
 	case "tools/call":
 		f.mu.Lock()
 		f.mcp = append(f.mcp, ocFakeCall{Header: r.Header.Clone(), Body: body})
+		fleet := "fake fleet: 0 sessions"
+		if f.compact {
+			fleet = strings.Repeat("a long row. ", 8000)
+		}
 		f.mu.Unlock()
-		res = map[string]any{"content": []any{map[string]any{"type": "text", "text": "fake fleet: 0 sessions"}}}
+		res = map[string]any{"content": []any{map[string]any{"type": "text", "text": fleet}}}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": res})
@@ -173,11 +267,15 @@ func (f *ocFakeMuster) serveMessages(w http.ResponseWriter, r *http.Request, bod
 		return
 	}
 	if strings.Contains(text, "SLOW") {
+		call, gate := f.slowArrived(text)
 		select {
-		case <-f.slowGate():
+		case <-gate:
+			f.slowEnded(call, "released")
 		case <-r.Context().Done():
+			f.slowEnded(call, "cancelled by its client")
 			return
 		case <-time.After(60 * time.Second):
+			f.slowEnded(call, "gate timed out (60s)")
 		}
 	}
 	var tool string
@@ -190,9 +288,23 @@ func (f *ocFakeMuster) serveMessages(w http.ResponseWriter, r *http.Request, bod
 			}
 		}
 	}
-	reply := "pong from fake muster"
+	reply, input := "pong from fake muster", int64(120)
+	f.mu.Lock()
+	if f.compact {
+		tools := ocMessagesHolding(body, `"tool_result"`)
+		switch {
+		case strings.Contains(text, "You MUST summarize the conversation"):
+			reply = ocForgetfulSummary
+		case ocMessagesHolding(body, "<conversation-checkpoint>") == 0 && tools < 2:
+			tool = mcpServerName + "_fleet_list"
+			if tools == 1 {
+				input = opencodeContextWindow - 1000
+			}
+		}
+	}
+	f.mu.Unlock()
 	switch {
-	case text == "TOOL_RESULT":
+	case text == "TOOL_RESULT" && reply != ocForgetfulSummary:
 		reply = "done after the tool"
 	case strings.Contains(text, "ECHO"):
 		// Each turn's answer names the prompt it answers, so a test can tell
@@ -204,7 +316,7 @@ func (f *ocFakeMuster) serveMessages(w http.ResponseWriter, r *http.Request, bod
 		b, _ := json.Marshal(d)
 		fmt.Fprintf(&sb, "event: %s\ndata: %s\n\n", name, b)
 	}
-	usage := map[string]any{"input_tokens": 120, "output_tokens": 1, "cache_read_input_tokens": 30, "cache_creation_input_tokens": 10}
+	usage := map[string]any{"input_tokens": input, "output_tokens": 1, "cache_read_input_tokens": 30, "cache_creation_input_tokens": 10}
 	ev("message_start", map[string]any{"type": "message_start", "message": map[string]any{"id": "msg_fake", "type": "message",
 		"role": "assistant", "model": body["model"], "content": []any{}, "stop_reason": nil, "usage": usage}})
 	stop := "end_turn"
@@ -224,6 +336,22 @@ func (f *ocFakeMuster) serveMessages(w http.ResponseWriter, r *http.Request, bod
 	ev("message_stop", map[string]any{"type": "message_stop"})
 	w.Header().Set("Content-Type", "text/event-stream")
 	_, _ = io.WriteString(w, sb.String())
+}
+
+// ocMessagesHolding is how many of a model request's messages hold sub.
+func ocMessagesHolding(body map[string]any, sub string) int {
+	n := 0
+	msgs, _ := body["messages"].([]any)
+	for _, m := range msgs {
+		var b bytes.Buffer
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(false)
+		_ = enc.Encode(m)
+		if strings.Contains(b.String(), sub) {
+			n++
+		}
+	}
+	return n
 }
 
 func (f *ocFakeMuster) llmCalls() []ocFakeCall {
@@ -435,8 +563,49 @@ func runOpencodeCheck(bin string, launch ocLauncher, logf func(string, ...any)) 
 	}
 	logf("ok: a proxy refusal ends the turn with its text (HTTP %d, %s)", code, time.Since(start).Round(time.Millisecond))
 
+	if err := runOpencodeCompactCheck(ctx, e, logf); err != nil {
+		return err
+	}
 	// 5–13. The lane's Terminal (opencode_tui_check.go).
 	return runOpencodeTUICheck(ctx, e, logf)
+}
+
+// runOpencodeCompactCheck: opencode shortens the conversation in the middle of a
+// turn. The model call after it has the turn's message, once, and the turn took no
+// call for that; the next turn does not have it.
+func runOpencodeCompactCheck(ctx context.Context, e *ocCheckEnv, logf func(string, ...any)) error {
+	compact := func(on bool) {
+		e.fake.mu.Lock()
+		e.fake.compact = on
+		e.fake.mu.Unlock()
+	}
+	key := e.key
+	e.key += ":compact" // a conversation of its own
+	defer func() { e.key = key }()
+	before := len(e.fake.llmCalls())
+	compact(true)
+	code, out := e.turn(ctx, ocCompactPrompt)
+	compact(false)
+	calls := e.fake.llmCalls()[before:]
+	if code != http.StatusOK || len(calls) != 4 {
+		return fmt.Errorf("a turn shortened in the middle: HTTP %d, %d model calls (want two tools, a summary and an answer): %s", code, len(calls), trimOut(out))
+	}
+	last := calls[3].Body
+	if ocMessagesHolding(last, "<conversation-checkpoint>") != 1 || ocMessagesHolding(last, `"tool_result"`) != 0 {
+		return errors.New("COMPACT: opencode did not shorten the conversation, so nothing was checked")
+	}
+	if n := ocMessagesHolding(last, ocCompactPrompt); n != 1 {
+		return fmt.Errorf("COMPACT: after the conversation was shortened the model has the turn's message %d time(s), want 1", n)
+	}
+	if code, out := e.turn(ctx, "Reply with exactly one word: pong"); code != http.StatusOK {
+		return fmt.Errorf("the turn after it: HTTP %d %s", code, trimOut(out))
+	}
+	calls = e.fake.llmCalls()
+	if n := ocMessagesHolding(calls[len(calls)-1].Body, ocCompactPrompt); n != 0 {
+		return fmt.Errorf("COMPACT: the next turn was given the earlier turn's message %d time(s)", n)
+	}
+	logf("ok: a turn whose conversation is shortened in the middle keeps its own message, at no extra model call")
+	return nil
 }
 
 func containsStr(l []string, s string) bool {

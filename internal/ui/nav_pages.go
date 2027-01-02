@@ -16,7 +16,9 @@ import (
 //
 //   - the sidebar draws its More section from it (sidebarIn, navPageLink),
 //     (byte for byte the hand-written links it replaced, proven once by
-//     goldens in the change that made it);
+//     goldens in the change that made it) — and the Asks and Pages tabs'
+//     "All asks" and "All pages" links from those entries (navAllLink,
+//     nav_tabs.go);
 //   - the command palette searches it (paletteBox, palettePagesTemplate): its
 //     label, its route's words and its own words. The two read the same set
 //     in the same order (TestThePaletteSearchesExactlyTheSidebarsPages).
@@ -31,12 +33,16 @@ type navPageKind int
 const (
 	// navTab is a musterTabs tab (sidebarTab: the shell's router owns it).
 	navTab navPageKind = iota
-	// navLink is a standalone page's link (Asks, Pages, Officers).
+	// navLink is a standalone page's link (Officers, the Work report).
 	navLink
 	// navApp is one of the owner's app tabs (app_page.go).
 	navApp
 	// navPref is an account link, in the prefs block after the install button.
 	navPref
+	// navTabFoot is a page with a sidebar tab of its own (Asks, Pages): NOT in
+	// More — its link is at that tab's foot, "All asks" or "All pages"
+	// (nav_tabs.go navAllLink), drawn from this same entry.
+	navTabFoot
 )
 
 // navPage is one page of the app in the nav.
@@ -64,17 +70,23 @@ func navPages(feat Features) []navPage {
 		out = append(out, navPage{Entry: t.Key, Href: pathForTab(t.Key), Label: t.Label, Icon: t.Icon, Words: navTabWords[t.Key], Kind: navTab})
 	}
 	// Asks (the attention queue, attention.go), drawn only when the queue is
-	// served. 🔴 ITS COUNT IS NOT ON ITS LINK: it is on the header of the
-	// sidebar's collapsed "More" (navMore), which holds the link — on the link
-	// it would be hidden whenever More is shut.
+	// served. 🔴 IT IS NOT IN MORE: Asks is a tab of the sidebar (nav_tabs.go),
+	// whose "All asks" link is this entry and whose count is on the tab. The
+	// palette still finds the page by this entry, as before.
 	if feat.Attention {
-		out = append(out, navPage{Entry: NavAttention, ID: "sidebar-attention", Href: "/attention", Label: "Asks", Icon: "🔔", Words: "attention questions answers drafts", Kind: navLink})
+		out = append(out, navPage{Entry: NavAttention, ID: "sidebar-attention", Href: "/asks", Label: "Asks", Icon: "🔔", Words: "attention questions answers drafts", Kind: navTabFoot})
 	}
+	// Pages: as Asks, a tab of the sidebar, whose "All pages" is this entry.
 	if feat.Pages {
-		out = append(out, navPage{Entry: NavPages, ID: "sidebar-pages", Href: PagesPath, Label: "Pages", Icon: "📄", Words: "docs documents shared links", Kind: navLink})
+		out = append(out, navPage{Entry: NavPages, ID: "sidebar-pages", Href: PagesPath, Label: "Pages", Icon: "📄", Words: "docs documents shared links", Kind: navTabFoot})
 	}
 	if feat.Officers {
 		out = append(out, navPage{Entry: NavOfficers, ID: "sidebar-officers", Href: OfficersPath, Label: "Officers", Icon: "🎖️", Words: "schedules", Kind: navLink})
+	}
+	// The Work report (fleet_report.go): what each session worked on in a
+	// window, drawn while session focus is kept.
+	if feat.FleetReport {
+		out = append(out, navPage{Entry: NavFleetReport, ID: "sidebar-fleet-report", Href: FleetReportPath, Label: "Work report", Icon: "🗂️", Words: "fleet report standup sessions worked on", Kind: navLink})
 	}
 	for _, a := range feat.Apps {
 		id := strconv.FormatInt(a.ID, 10)

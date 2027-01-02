@@ -53,11 +53,14 @@ import (
 //
 // 🔴 ONE CONTROL AND ONE SCRIPT, on every message box: the shared composer
 // (mirrorComposer — a mirrored session's Rendered and Terminal views and an
-// agent's Terminal view), the agent chat form (agentChatPane), and the Asks
-// queue's answer boxes (through DictateControlHTML, below). Each draws
-// dictateControl beside its own textarea; dictateScript is document-wide and
-// finds the box through the button's data-dictate-input, so there is no second
-// copy to drift.
+// agent's Terminal view), the agent chat form (agentChatPane), the Asks
+// queue's answer boxes (through DictateControlHTML, below), and every box
+// for an answer of one's own on a question card (dictateBoxFor): a
+// mirrored session's question card's "Other" (mirror_ask.go askForm), the
+// chief's question card's "Other" (owner_ask.go) and an inline ask card's
+// box (ask_card.go). Each draws dictateControl beside its own textarea;
+// dictateScript is document-wide and finds the box through the button's
+// data-dictate-input, so there is no second copy to drift.
 //
 // 🔴 PROGRESSIVE ENHANCEMENT. The button is drawn with the `hidden` CLASS and
 // only the script shows it, so a page whose script did not run has no mic at
@@ -96,7 +99,7 @@ const DictateIdleEvent = "muster:dictate-idle"
 
 // THE ANSWER BOXES' MICROPHONE (operator ask: "integrate the stt input option
 // for replying to asks"). The Asks queue's answer boxes — the ask page's
-// pinned composer, every ask card on /attention, and the same cards in a
+// pinned composer, every ask card on /asks, and the same cards in a
 // session page's asks block — are built as raw HTML strings in internal/api,
 // so they cannot hold a g.Node. These three render THE SAME control, note and
 // script to strings: one control, never a second copy of its markup or of the
@@ -192,6 +195,10 @@ const (
 	// DictateNotSent: the ↑'s transcript is in the box, but the box's Send
 	// could not be pressed when it came back (disabled, or gone).
 	DictateNotSent = "Inserted, not sent: Send is unavailable right now."
+	// DictateTakenOver is said by a mic whose recording another mic on the
+	// same page took the microphone from (one recording at a time): its
+	// audio was thrown away, never silently.
+	DictateTakenOver = "Stopped: another mic started, so this recording was not transcribed."
 )
 
 // dictateButtonClass is the mic's look: a 40px square target
@@ -244,11 +251,16 @@ func dictateControl(path, inputID, noteID, buttonID string) g.Node {
 // waveform (a canvas, drawn in its own text colour), and the elapsed time.
 // The note (dictateNote) still announces the recording to a screen reader;
 // the clock here is for the eye (aria-hidden). Nothing when path is "".
-func dictateWave(path, buttonID string) g.Node {
+func dictateWave(path, buttonID string) g.Node { return dictateWaveIn(Div, path, buttonID) }
+
+// dictateWaveIn is dictateWave drawn as box: Div, or Span where the box sits
+// in phrasing content (an inline ask card, ask_card.go, may sit inside a
+// sentence, where a <div> would end the paragraph it is in).
+func dictateWaveIn(box func(...g.Node) g.Node, path, buttonID string) g.Node {
 	if path == "" {
 		return nil
 	}
-	return Div(
+	return box(
 		ID(dictateWaveID(buttonID)),
 		g.Attr("data-dictate-wave-for", buttonID),
 		Class("hidden min-h-[44px] min-w-0 flex-1 items-center gap-2 rounded-xl bg-s2 py-0.5 pl-0.5 pr-3 ring-1 ring-inset ring-line"),
@@ -323,6 +335,34 @@ func dictateSend(path, buttonID string, shape DictateSendShape, submit, hide []s
 	)
 }
 
+// dictateBox is one answer box's recorder, drawn in this package beside a box
+// that has a Send of its own: its waveform (right after the box), its mic, its
+// ↑ (right before the Send it stands in for) and its note. Every part is nil
+// when path is "" (no speech-to-text service).
+type dictateBox struct{ wave, mic, send, note g.Node }
+
+// dictateBoxFor is the recorder of the box inputID, whose Send is submitID:
+// the mic micID (its waveform micID-wave, its ↑ micID-send, its note
+// micID-note). phrasing draws the waveform and the note as spans, for a box
+// in phrasing content (dictateWaveIn). The ↑ clicks submitID, so a voice
+// answer is sent by the box's own Send, exactly as a typed one.
+func dictateBoxFor(path, inputID, micID, submitID string, shape DictateSendShape, phrasing bool) dictateBox {
+	if path == "" {
+		return dictateBox{}
+	}
+	box, noteBox := Div, P
+	if phrasing {
+		box, noteBox = Span, Span
+	}
+	note := micID + "-note"
+	return dictateBox{
+		wave: dictateWaveIn(box, path, micID),
+		mic:  dictateControl(path, inputID, note, micID),
+		send: dictateSend(path, micID, shape, []string{submitID}, []string{submitID}),
+		note: dictateNoteIn(noteBox, path, note, ""),
+	}
+}
+
 // DictateOffLabel is the muted mic's accessible name and tooltip, in
 // AttachOffLabel's words.
 const DictateOffLabel = features.DictationName + " isn't turned on. An admin turns it on under Features."
@@ -332,9 +372,11 @@ const DictateOffLabel = features.DictationName + " isn't turned on. An admin tur
 // without script (it is a plain link), unlike the real mic. id is the box's
 // own (one per answer box on the Asks list).
 //
-// 🔴 EVERY MESSAGE BOX THAT DRAWS A MIC DRAWS THIS WHEN DICTATION IS OFF: the
-// mirrored composer, the agent chat, the chief panel, the ask page and every
-// Asks answer box (#441 round 1, R7).
+// 🔴 THE MESSAGE BOXES DRAW THIS WHEN DICTATION IS OFF: the mirrored
+// composer, the agent chat, the chief panel and the ask page (#441 round 1,
+// R7). A card's answer box — an Asks card's, a question card's "Other", an
+// inline ask card's — draws no mic at all then: a disabled mic on every card
+// was noise (internal/api askAnswerFormHTML).
 func dictateOffControl(id string) g.Node {
 	return A(ID(id), Href(FeatureHref(features.Dictation)), g.Attr("data-feature-off", features.Dictation),
 		g.Attr("aria-label", DictateOffLabel), g.Attr("title", DictateOffLabel),
@@ -345,11 +387,15 @@ func dictateOffControl(id string) g.Node {
 // dictateNote is the mic's status line: the recording timer, "Transcribing…",
 // and why a recording was not transcribed. Hidden until it has something to
 // say. Nothing when path is "".
-func dictateNote(path, noteID, class string) g.Node {
+func dictateNote(path, noteID, class string) g.Node { return dictateNoteIn(P, path, noteID, class) }
+
+// dictateNoteIn is dictateNote drawn as box (P, or Span in phrasing content:
+// see dictateWaveIn).
+func dictateNoteIn(box func(...g.Node) g.Node, path, noteID, class string) g.Node {
 	if path == "" {
 		return nil
 	}
-	return P(ID(noteID), g.Attr("role", "status"), g.Attr("aria-live", "polite"), g.Attr("hidden", ""),
+	return box(ID(noteID), g.Attr("role", "status"), g.Attr("aria-live", "polite"), g.Attr("hidden", ""),
 		Class("text-xs break-words text-fg2 "+class))
 }
 
@@ -379,7 +425,7 @@ func dictateScript(path string) g.Node {
 
 // DictateScriptJS is dictateScript's JavaScript alone, without its <script>
 // element: for a document whose CSP admits only a nonce'd script of its own
-// (a page's shell, internal/pages: the owner's Feedback microphone), which
+// (a page's shell, internal/pages: the owner's field microphone), which
 // writes it into that script. "" when path is "". The same one script.
 func DictateScriptJS(path string) string {
 	if path == "" {
@@ -395,11 +441,11 @@ func dictateScriptJS(path string) string {
 		"nomic": DictateNoMic, "micbusy": DictateMicBusy, "nothing": DictateNothing,
 		"unavailable": DictateUnavailable, "signedout": DictateSignedOut, "empty": DictateEmpty,
 		"idle": dictateIdleLabel, "stop": DictateStopLabel, "busy": dictateBusyLabel,
-		"failed": DictateFailed, "send": DictateSendLabel, "sending": DictateSendingLabel, "notsent": DictateNotSent,
+		"failed": DictateFailed, "send": DictateSendLabel, "sending": DictateSendingLabel, "notsent": DictateNotSent, "taken": DictateTakenOver,
 	}
 	js := "{"
 	first := true
-	for _, k := range []string{"insecure", "unsupported", "denied", "deniedapp", "nomic", "micbusy", "nothing", "unavailable", "signedout", "empty", "idle", "stop", "busy", "failed", "send", "sending", "notsent"} {
+	for _, k := range []string{"insecure", "unsupported", "denied", "deniedapp", "nomic", "micbusy", "nothing", "unavailable", "signedout", "empty", "idle", "stop", "busy", "failed", "send", "sending", "notsent", "taken"} {
 		if !first {
 			js += ","
 		}
@@ -841,8 +887,12 @@ func dictateScriptJS(path string) string {
     e.preventDefault();
     var p = parts(btn);
     if (active) {
-      if (active.p.btn !== btn) { abandon(); start(p); return; }
-      if (active.opening) return;
+      // Another mic takes the microphone: the recording it held is thrown
+      // away, and that mic says so (DictateTakenOver).
+      if (active.p.btn !== btn) { abandon(M.taken); start(p); return; }
+      // A second tap while the browser is still opening the microphone
+      // cancels it: nothing was recorded yet.
+      if (active.opening) { abandon(); return; }
       // ✓ : stop and insert.
       try { active.rec.stop(); } catch (err) { abandon(); }
       return;

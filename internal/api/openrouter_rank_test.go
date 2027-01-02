@@ -5,8 +5,53 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"reflect"
 	"testing"
 )
+
+// TestModelSearchPutsTheWholeNumberFirst: GET /api/openrouter/models?q=gpt 6
+// luna over OpenRouter's luna ids. Every one matches at the same tier (each
+// word somewhere), and alphabetically gpt-5.6-* comes first — the order
+// production answered with, though the 6 there is part of 5.6. Sorted by
+// searchrank.Key the ids holding each word whole lead: gpt-6-luna, then its
+// -pro. Then the alphabetical order. RED at main (which sorted by tier alone).
+func TestModelSearchPutsTheWholeNumberFirst(t *testing.T) {
+	ids := []string{
+		"openai/gpt-6-luna:batch", "openai/gpt-5.6-luna", "openai/gpt-6-luna-pro", "~openai/gpt-luna-latest",
+		"openai/gpt-5.6-luna-pro:batch", "openai/gpt-6-luna", "openai/gpt-5.6-luna:batch", "openai/gpt-6-luna-pro:batch",
+		"openai/gpt-5.6-luna-pro",
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		var body struct {
+			Data []map[string]string `json:"data"`
+		}
+		for _, id := range ids {
+			body.Data = append(body.Data, map[string]string{"id": id})
+		}
+		_ = json.NewEncoder(w).Encode(body)
+	}))
+	defer srv.Close()
+	oldURL, oldCache := openRouterModelsURL, orCache
+	UseOpenRouterModelsURL(srv.URL)
+	orCache = &modelCache{}
+	t.Cleanup(func() { openRouterModelsURL, orCache = oldURL, oldCache })
+
+	s := &Server{}
+	rec := httptest.NewRecorder()
+	s.handleOpenRouterModels(rec, httptest.NewRequest(http.MethodGet, "/api/openrouter/models?q="+url.QueryEscape("gpt 6 luna"), nil))
+	var got []string
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"openrouter/openai/gpt-6-luna", "openrouter/openai/gpt-6-luna-pro", "openrouter/openai/gpt-6-luna-pro:batch", "openrouter/openai/gpt-6-luna:batch",
+		"openrouter/openai/gpt-5.6-luna", "openrouter/openai/gpt-5.6-luna-pro", "openrouter/openai/gpt-5.6-luna-pro:batch", "openrouter/openai/gpt-5.6-luna:batch",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("q=gpt 6 luna answered\n  %q\nwant\n  %q", got, want)
+	}
+}
 
 // TestModelSearchRanksBeforeTheCap: the catalogue holds 30 models whose names
 // merely CONTAIN "kit" (alphabetically first) and one whose name STARTS with it

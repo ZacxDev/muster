@@ -398,8 +398,9 @@ func TestAnAgentsTerminalPageHasTheSwitchAndTheComposer(t *testing.T) {
 	// Not running: disabled, saying why.
 	store.status["keen-wren"] = agents.StatusStopped
 	_, stopped := get(ui.AgentTerminalPath("keen-wren"))
-	if in, send := tagOf(stopped, "mv-input"), tagOf(stopped, "mv-send"); !disabledAttr.MatchString(in) || !disabledAttr.MatchString(send) {
-		t.Errorf("a stopped agent's composer is not disabled: %s / %s", in, send)
+	// Disabled, and with no Send: nothing can be sent (ui's composerCannotSend).
+	if in, send := tagOf(stopped, "mv-input"), tagOf(stopped, "mv-send"); in == "" || !disabledAttr.MatchString(in) || send != "" {
+		t.Errorf("a stopped agent's composer is not disabled, or draws a Send: %s / %s", in, send)
 	}
 	if !strings.Contains(stopped, `<p id="mv-readonly"`) || !strings.Contains(stopped, AgentNotRunningNotice) {
 		t.Error("a stopped agent's composer does not say why")

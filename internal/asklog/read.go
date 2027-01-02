@@ -58,9 +58,9 @@ func (f Filter) Validate() error {
 		return fmt.Errorf("%w: kind %q is not one of %s", ErrBadAsk, f.Kind, strings.Join(Kinds, ", "))
 	}
 	switch f.Runtime {
-	case "", RuntimeClaudeCode, RuntimeOpenCode, RuntimeAgent:
+	case "", RuntimeClaudeCode, RuntimeOpenCode, RuntimeCodex, RuntimeAgent:
 	default:
-		return fmt.Errorf("%w: runtime %q is not one of %s, %s, %s", ErrBadAsk, f.Runtime, RuntimeClaudeCode, RuntimeOpenCode, RuntimeAgent)
+		return fmt.Errorf("%w: runtime %q is not one of %s, %s, %s, %s", ErrBadAsk, f.Runtime, RuntimeClaudeCode, RuntimeOpenCode, RuntimeCodex, RuntimeAgent)
 	}
 	if f.Outcome != "" && f.Outcome != OutcomeOpen && !validOutcome(f.Outcome) {
 		return fmt.Errorf("%w: outcome %q is not one of %s", ErrBadAsk, f.Outcome, strings.Join(FilterOutcomes, ", "))

@@ -118,6 +118,11 @@ type Event struct {
 	// verify" (an ask, never a nudge). Set on prompts only, so an events batch
 	// grows by one small number per prompt.
 	PromptAt int64 `json:"promptAt,omitempty"`
+	// TextAt is a reply TEXT's timestamp (its record's, Unix ms), 0 when the
+	// record has none: the time label under the reply's bubble (internal/ui
+	// chat_time.go; a prompt's is PromptAt). Backward-compatible both ways, as
+	// PromptAt is: an older host sends none and its replies draw no time.
+	TextAt int64 `json:"textAt,omitempty"`
 	// Usage is the context an assistant turn used (usage.go), on the FIRST
 	// event its record contributes; nil on every other event, and from a host
 	// that predates it.
@@ -139,6 +144,10 @@ type Event struct {
 	// a tool_result and on a task notice: the time a parent signal is compared
 	// with the subagent's last row by.
 	At int64 `json:"-"`
+	// CallAt is a tool CALL's record timestamp (Unix ms; 0 when it has none):
+	// when the model issued it. ccd times the call from it to its result's
+	// At (cmd/ccd wire.go toolItem). Never on the wire, like At.
+	CallAt int64 `json:"-"`
 	// Agent and Async are a tool_result's toolUseResult, when the record
 	// carries exactly one result and that result names a subagent (agentId):
 	// its id, and whether the result is only the LAUNCH of a background agent
@@ -179,7 +188,10 @@ type Ask struct {
 // Dropped: thinking blocks, subagent (sidechain) records, injected context
 // (isMeta, compaction summaries), and every record type that is not a message
 // (attachments, hook summaries, mode changes, titles).
-func Events(r Record) []Event {
+func Events(r Record) []Event { return Shortener{}.Events(r) }
+
+// Events is the package's Events, its text shortened by c.
+func (c Shortener) Events(r Record) []Event {
 	if r.IsSidechain {
 		return nil
 	}
@@ -189,14 +201,14 @@ func Events(r Record) []Event {
 			if strings.TrimSpace(text) == "" {
 				return nil
 			}
-			if n, ok := noticeOf(r, text); ok {
+			if n, ok := c.noticeOf(r, text); ok {
 				return []Event{n}
 			}
 			// A slash command is the human's: their bubble shows what they typed.
 			if cmd, ok := slashCommand(text); ok {
 				text = cmd
 			}
-			ev := Event{Kind: KindPrompt, Text: Cap(text, MaxText), PromptAt: r.Time()}
+			ev := Event{Kind: KindPrompt, Text: c.Text(text, MaxText), PromptAt: r.Time()}
 			if len(r.Cwd) <= MaxCwd {
 				ev.Cwd = r.Cwd
 			}
@@ -208,13 +220,13 @@ func Events(r Record) []Event {
 		var out []Event
 		for _, b := range r.Blocks() {
 			if b.Type == "tool_result" && b.ToolUseID != "" {
-				out = append(out, Event{Kind: KindToolResult, ToolID: b.ToolUseID, OK: !b.IsError, Output: Cap(b.ResultText(), MaxOutput), Bytes: b.ResultBytes()})
+				out = append(out, Event{Kind: KindToolResult, ToolID: b.ToolUseID, OK: !b.IsError, Output: c.Text(b.ResultText(), MaxOutput), Bytes: b.ResultBytes()})
 			}
 		}
 		// The record's toolUseResult is ITS call's: believed only when the
 		// record carries exactly one result.
 		if len(out) == 1 && len(r.ToolUseResult) > 0 {
-			if res, ok := askq.ParseResult(r.ToolUseResult); ok {
+			if res, ok := askq.ParseResultWith(r.ToolUseResult, c.Text); ok {
 				out[0].Ask = &Ask{Questions: res.Questions, Answers: res.Answers}
 			}
 			var ar agentResult
@@ -236,17 +248,18 @@ func Events(r Record) []Event {
 					msg = append(msg, b.Text)
 				}
 			}
-			return []Event{{Kind: KindError, Text: Cap(strings.Join(msg, ""), MaxText)}}
+			return []Event{{Kind: KindError, Text: c.Text(strings.Join(msg, ""), MaxText)}}
 		}
 		for _, b := range r.Blocks() {
 			switch b.Type {
 			case "text":
 				if strings.TrimSpace(b.Text) != "" {
-					out = append(out, Event{Kind: KindText, Text: Cap(b.Text, MaxText)})
+					out = append(out, Event{Kind: KindText, Text: c.Text(b.Text, MaxText), TextAt: r.Time()})
 				}
 			case "tool_use":
 				ev := Event{Kind: KindToolCall, ToolID: b.ID, Tool: b.Name,
-					Target: ToolTarget(b.Name, string(b.Input)), Input: CapInput(string(b.Input)), Bytes: len(b.Input)}
+					Target: c.Target(b.Name, string(b.Input)), Input: c.Input(string(b.Input)), Bytes: len(b.Input),
+					CallAt: r.Time()}
 				if b.Name == askq.ToolName {
 					if qs, err := askq.ParseInput(b.Input); err == nil {
 						ev.Ask = &Ask{Questions: qs}
@@ -267,6 +280,9 @@ func Events(r Record) []Event {
 	return nil
 }
 
+// maxInputField bounds each field of an input too big for MaxInput.
+const maxInputField = 256
+
 // CapInput bounds a tool call's input JSON at MaxInput WHILE KEEPING IT JSON
 // where it can: an oversized input (an Edit's old_string, a Write's content)
 // has each string field shortened instead of the document being cut mid-token,
@@ -281,11 +297,11 @@ func CapInput(raw string) string {
 		for k, v := range m {
 			var s string
 			if json.Unmarshal(v, &s) == nil {
-				if len(s) > 256 {
-					b, _ := json.Marshal(Cap(s, 256))
+				if len(s) > maxInputField {
+					b, _ := json.Marshal(Cap(s, maxInputField))
 					m[k] = b
 				}
-			} else if len(v) > 256 {
+			} else if len(v) > maxInputField {
 				m[k] = json.RawMessage(`"…"`)
 			}
 		}
@@ -301,13 +317,20 @@ func Cap(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	const mark = "…"
-	cut := n - len(mark)
-	if cut < 0 {
-		cut = 0
+	return runeCut(s, n-len(cutMark)) + cutMark
+}
+
+// cutMark ends a text that was cut.
+const cutMark = "…"
+
+// runeCut is at most the first n bytes of s, ending on a rune boundary.
+func runeCut(s string, n int) string {
+	if n >= len(s) {
+		return s
 	}
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
+	n = max(n, 0)
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
 	}
-	return s[:cut] + mark
+	return s[:n]
 }

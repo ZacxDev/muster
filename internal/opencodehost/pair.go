@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 )
 
@@ -63,7 +62,7 @@ type registration struct {
 // readRegistration reads the registration file at path: a regular file,
 // never a symlink, at most 64 KiB, with a url and a password.
 func readRegistration(path string) (registration, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := openPrivate(path)
 	if err != nil {
 		return registration{}, err
 	}

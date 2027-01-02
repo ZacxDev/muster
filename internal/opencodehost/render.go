@@ -15,12 +15,14 @@ import (
 //	user (text)                       → prompt (Line and PromptAt = its
 //	                                    time.created, Unix ms: how recent a
 //	                                    message the person typed is)
-//	assistant text                    → text, once the item is FINAL
+//	assistant text                    → text, once the item is FINAL (TextAt
+//	                                    = its message's time.created)
 //	assistant reasoning               → nothing: thinking is never drawn
 //	                                    (cctranscript's rule; it may be opaque)
-//	assistant tool, running or later  → tool_call: the tool's NAME and TARGET
-//	                                    (the file, the command), never its input
-//	assistant tool, completed / error → tool_result: ok or not, never its output
+//	assistant tool, running or later  → tool_call: the tool's name, its target
+//	                                    (the file, the command) and its input
+//	assistant tool, completed / error → tool_result: ok or not, and its output
+//	                                    (toolOutput)
 //	assistant finish error            → error
 //	idle, outcome failed              → error; interrupted → notice
 //	synthetic, system, skill, shell,
@@ -35,8 +37,8 @@ import (
 // once its input is parsed (running), its result once it has one. The tail
 // sends each key once, and starts over if a key's event ever changes.
 //
-// The fields are capped here (cctranscript's caps) and REDACTED by the
-// caller (internal/mirrorhost's redactLines) before anything is framed.
+// The fields are capped here (cctranscript's caps) by the caller's Shortener,
+// which redacts each BEFORE it is cut (internal/mirrorhost's hostText).
 
 // Keyed is one event of a message and its key within the message.
 type Keyed struct {
@@ -45,54 +47,54 @@ type Keyed struct {
 }
 
 // Render is m's settled events, in order.
-func Render(m Message) []Keyed {
+func Render(m Message, c cctranscript.Shortener) []Keyed {
 	switch m.Type {
 	case "user":
 		if strings.TrimSpace(m.Text) == "" {
 			return nil
 		}
-		return []Keyed{{"u", cctranscript.Event{Kind: cctranscript.KindPrompt, Text: cctranscript.Cap(m.Text, cctranscript.MaxText),
+		return []Keyed{{"u", cctranscript.Event{Kind: cctranscript.KindPrompt, Text: c.Text(m.Text, cctranscript.MaxText),
 			Line: int64(m.Time.Created), PromptAt: int64(m.Time.Created)}}}
 	case "assistant":
-		return renderAssistant(m)
+		return renderAssistant(m, c)
 	case "idle":
 		switch m.Outcome {
 		case "failed":
-			return []Keyed{{"i", cctranscript.Event{Kind: cctranscript.KindError, Text: cctranscript.Cap(errorText(m.Error, "The turn failed."), cctranscript.MaxText)}}}
+			return []Keyed{{"i", cctranscript.Event{Kind: cctranscript.KindError, Text: c.Text(errorText(m.Error, "The turn failed."), cctranscript.MaxText)}}}
 		case "interrupted":
-			return []Keyed{notice("i", "turn interrupted", "")}
+			return []Keyed{notice(c, "i", "turn interrupted", "")}
 		}
 		return nil
 	case "synthetic":
-		return []Keyed{notice("n", labelled("synthetic", m.Description, m.Text), m.Text)}
+		return []Keyed{notice(c, "n", labelled(c, "synthetic", m.Description, m.Text), m.Text)}
 	case "system":
-		return []Keyed{notice("n", labelled("system", m.Description, m.Text), m.Text)}
+		return []Keyed{notice(c, "n", labelled(c, "system", m.Description, m.Text), m.Text)}
 	case "skill":
-		return []Keyed{notice("n", labelled("skill", m.Name, ""), m.Text)}
+		return []Keyed{notice(c, "n", labelled(c, "skill", m.Name, ""), m.Text)}
 	case "shell":
 		if m.Status == "" || m.Status == "running" {
 			return nil
 		}
-		return []Keyed{notice("n", "shell "+m.Status+": "+oneLine(m.Command), "")}
+		return []Keyed{notice(c, "n", "shell "+m.Status+": "+c.Line(m.Command), "")}
 	case "compaction":
 		if m.Status != "" && m.Status != "completed" && m.Status != "failed" {
 			return nil
 		}
-		return []Keyed{notice("n", "compaction", "")}
+		return []Keyed{notice(c, "n", "compaction", "")}
 	case "agent-switched", "agent-selected":
-		return []Keyed{notice("n", "agent switched", "")}
+		return []Keyed{notice(c, "n", "agent switched", "")}
 	case "model-switched", "model-selected":
-		return []Keyed{notice("n", "model switched", "")}
+		return []Keyed{notice(c, "n", "model switched", "")}
 	case "location-switched":
-		return []Keyed{notice("n", "moved to another directory", "")}
+		return []Keyed{notice(c, "n", "moved to another directory", "")}
 	case "":
 		return nil
 	}
 	// 🔴 An unknown type is a notice naming it — never the person's bubble.
-	return []Keyed{notice("n", cctranscript.Cap(m.Type, 64), "")}
+	return []Keyed{notice(c, "n", c.Text(m.Type, 64), "")}
 }
 
-func renderAssistant(m Message) []Keyed {
+func renderAssistant(m Message, sh cctranscript.Shortener) []Keyed {
 	var out []Keyed
 	complete := m.Time.Completed > 0 || m.Finish != ""
 	for i, c := range m.Content {
@@ -100,7 +102,10 @@ func renderAssistant(m Message) []Keyed {
 		switch c.Type {
 		case "text":
 			if final && strings.TrimSpace(c.Text) != "" {
-				out = append(out, Keyed{"t" + strconv.Itoa(i), cctranscript.Event{Kind: cctranscript.KindText, Text: cctranscript.Cap(c.Text, cctranscript.MaxText)}})
+				// TextAt: the message's time.created, which never changes, so
+				// the event does not either (see above).
+				out = append(out, Keyed{"t" + strconv.Itoa(i), cctranscript.Event{Kind: cctranscript.KindText, Text: sh.Text(c.Text, cctranscript.MaxText),
+					TextAt: int64(m.Time.Created)}})
 			}
 		case "tool":
 			if c.ID == "" || c.Name == "" {
@@ -113,16 +118,47 @@ func renderAssistant(m Message) []Keyed {
 				continue // streaming: its input is not parsed yet
 			}
 			out = append(out, Keyed{"c:" + c.ID, cctranscript.Event{Kind: cctranscript.KindToolCall, ToolID: id,
-				Tool: cctranscript.Cap(c.Name, 128), Target: target(c.Name, c.State.Input)}})
+				Tool: cctranscript.Cap(c.Name, 128), Target: sh.Target(c.Name, string(c.State.Input), targetKeys[c.Name]...),
+				Input: sh.Input(string(c.State.Input)), Bytes: len(c.State.Input)}})
 			if c.State.Status != "running" {
-				out = append(out, Keyed{"r:" + c.ID, cctranscript.Event{Kind: cctranscript.KindToolResult, ToolID: id, OK: c.State.Status == "completed"}})
+				text, size := toolOutput(c.State)
+				out = append(out, Keyed{"r:" + c.ID, cctranscript.Event{Kind: cctranscript.KindToolResult, ToolID: id, OK: c.State.Status == "completed",
+					Output: sh.Text(text, cctranscript.MaxOutput), Bytes: size}})
 			}
 		}
 	}
 	if complete && (m.Finish == "error" || hasError(m.Error)) {
-		out = append(out, Keyed{"e", cctranscript.Event{Kind: cctranscript.KindError, Text: cctranscript.Cap(errorText(m.Error, "The turn failed."), cctranscript.MaxText)}})
+		out = append(out, Keyed{"e", cctranscript.Event{Kind: cctranscript.KindError, Text: sh.Text(errorText(m.Error, "The turn failed."), cctranscript.MaxText)}})
 	}
 	return out
+}
+
+// toolOutput is a finished tool call's output as the Claude Code view words
+// one (cctranscript.Block.ResultText) — a failure's message, then its text
+// items, a file as "[image]" or "[file]" — and its uncapped size
+// (Event.Bytes), a file counted as cctranscript.ImageBytes counts an image. A
+// file's data and name are never in the text.
+func toolOutput(st ToolState) (text string, size int) {
+	var out []string
+	if msg := errorText(st.Error, ""); st.Status == "error" && msg != "" {
+		out, size = append(out, msg), len(msg)
+	}
+	for _, c := range st.Content {
+		switch c.Type {
+		case "text":
+			out, size = append(out, c.Text), size+len(c.Text)
+		case "file":
+			label, data := "[file]", ""
+			if strings.HasPrefix(c.Mime, "image/") {
+				label = "[image]"
+				if strings.HasPrefix(c.URI, "data:") {
+					_, data, _ = strings.Cut(c.URI, ",")
+				}
+			}
+			out, size = append(out, label), size+cctranscript.ImageBytes(data)
+		}
+	}
+	return strings.Join(out, "\n"), size
 }
 
 // targetKeys is, per opencode tool, the input field that names what the call
@@ -144,36 +180,19 @@ var targetKeys = map[string][]string{
 	"question":  {"header", "question"},
 }
 
-// target is a tool call's one-line summary from its input.
-func target(tool string, input json.RawMessage) string {
-	var m map[string]json.RawMessage
-	if json.Unmarshal(input, &m) != nil {
-		return ""
-	}
-	for _, k := range targetKeys[tool] {
-		var s string
-		if raw, ok := m[k]; ok && json.Unmarshal(raw, &s) == nil {
-			if one := oneLine(s); one != "" {
-				return one
-			}
-		}
-	}
-	return cctranscript.ToolTarget(tool, string(input))
-}
-
 // notice is a notice event keyed key.
-func notice(key, text, detail string) Keyed {
+func notice(c cctranscript.Shortener, key, text, detail string) Keyed {
 	return Keyed{key, cctranscript.Event{Kind: cctranscript.KindNotice, Notice: cctranscript.NoticeOpenCode,
-		Text: cctranscript.Cap(text, cctranscript.MaxTarget*4), Output: cctranscript.Cap(detail, cctranscript.MaxOutput)}}
+		Text: c.Text(text, cctranscript.MaxTarget*4), Output: c.Text(detail, cctranscript.MaxOutput)}}
 }
 
 // labelled is "<kind>: <name>", or "<kind>: <first line of fallback>", or
 // "<kind>".
-func labelled(kind, name, fallback string) string {
-	if l := firstLine(name); l != "" {
+func labelled(c cctranscript.Shortener, kind, name, fallback string) string {
+	if l := firstLine(c.Text(name, cctranscript.MaxText)); l != "" {
 		return kind + ": " + l
 	}
-	if l := firstLine(fallback); l != "" {
+	if l := firstLine(c.Text(fallback, cctranscript.MaxText)); l != "" {
 		return kind + ": " + l
 	}
 	return kind
@@ -210,23 +229,6 @@ func firstLine(s string) string {
 		if l = strings.TrimSpace(l); l != "" {
 			return l
 		}
-	}
-	return ""
-}
-
-// oneLine is s's first non-blank line, whitespace-collapsed, capped at
-// cctranscript.MaxTarget runes (a cut is marked "…"): cctranscript's rule for
-// a tool row's target.
-func oneLine(s string) string {
-	for _, line := range strings.Split(s, "\n") {
-		line = strings.Join(strings.Fields(line), " ")
-		if line == "" {
-			continue
-		}
-		if r := []rune(line); len(r) > cctranscript.MaxTarget {
-			line = string(r[:cctranscript.MaxTarget-1]) + "…"
-		}
-		return line
 	}
 	return ""
 }

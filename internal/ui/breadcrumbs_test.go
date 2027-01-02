@@ -11,16 +11,16 @@ import (
 // page (aria-current="page", no link), and the "›" between steps is hidden
 // from a screen reader. Pinned whole: the markup is the contract.
 func TestBreadcrumbsMarkup(t *testing.T) {
-	got := nodeString(Breadcrumbs([]Breadcrumb{{Label: "Asks", Href: "/attention"}, {Label: "Ask #1001"}}))
+	got := nodeString(Breadcrumbs([]Breadcrumb{{Label: "Asks", Href: "/asks"}, {Label: "Ask #1001"}}))
 	want := `<nav aria-label="Breadcrumb" data-breadcrumbs=""><ol class="flex min-w-0 flex-wrap items-center gap-1 text-sm text-fg2">` +
-		`<li class="flex min-w-0 items-center gap-1"><a href="/attention" class="inline-flex min-h-[44px] items-center rounded px-1 font-semibold text-fg2 underline underline-offset-2 transition hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus" data-breadcrumb="">Asks</a></li>` +
+		`<li class="flex min-w-0 items-center gap-1"><a href="/asks" class="inline-flex min-h-[44px] items-center rounded px-1 font-semibold text-fg2 underline underline-offset-2 transition hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus" data-breadcrumb="">Asks</a></li>` +
 		`<li class="flex min-w-0 items-center gap-1"><span aria-hidden="true">›</span><span aria-current="page" class="min-w-0 truncate px-1 text-fg">Ask #1001</span></li>` +
 		`</ol></nav>`
 	if got != want {
 		t.Errorf("the breadcrumbs:\n got %s\nwant %s", got, want)
 	}
 	// The last step is the current page even when it is given a link.
-	if c := nodeString(Breadcrumbs([]Breadcrumb{{Label: "Asks", Href: "/attention"}, {Label: "Here", Href: "/here"}})); strings.Contains(c, `href="/here"`) ||
+	if c := nodeString(Breadcrumbs([]Breadcrumb{{Label: "Asks", Href: "/asks"}, {Label: "Here", Href: "/here"}})); strings.Contains(c, `href="/here"`) ||
 		!strings.Contains(c, `<span aria-current="page" class="min-w-0 truncate px-1 text-fg">Here</span>`) {
 		t.Errorf("the current page links to itself, or is not marked current:\n%s", c)
 	}
@@ -34,7 +34,7 @@ func TestBreadcrumbsMarkup(t *testing.T) {
 // base: a NavApp had no breadcrumbs (the component did not exist).
 func TestAnAppScreenDrawsItsBreadcrumbs(t *testing.T) {
 	v := sampleAppScreen()
-	v.App.Crumbs = []Breadcrumb{{Label: "Asks", Href: "/attention"}, {Label: "Ask #7"}}
+	v.App.Crumbs = []Breadcrumb{{Label: "Asks", Href: "/asks"}, {Label: "Ask #7"}}
 	var b bytes.Buffer
 	if err := RenderNavDocument(&b, v); err != nil {
 		t.Fatal(err)
@@ -45,7 +45,7 @@ func TestAnAppScreenDrawsItsBreadcrumbs(t *testing.T) {
 	if crumbs < 0 || content < crumbs {
 		t.Errorf("the breadcrumbs are not at the top of the content (crumbs %d, content %d)", crumbs, content)
 	}
-	if !strings.Contains(main, `<a href="/attention" class="`+BreadcrumbLinkClass+`" data-breadcrumb="">Asks</a>`) ||
+	if !strings.Contains(main, `<a href="/asks" class="`+BreadcrumbLinkClass+`" data-breadcrumb="">Asks</a>`) ||
 		!strings.Contains(main, `<span aria-current="page" class="`+BreadcrumbCurrentClass+`">Ask #7</span>`) {
 		t.Errorf("the screen's breadcrumbs are not Asks › Ask #7:\n%s", main)
 	}

@@ -4,11 +4,17 @@
 #   tests/compose-check.sh            (make compose-check)
 #
 # Static: runs `docker compose config` (no image is pulled, nothing starts) for
-# the default stack and for each profile (stt, its older name stt-whisper,
-# stt-cohere, s3, and stt+s3 together), against deploy/.env.example with its
+# the default stack, for each profile (stt, its older name stt-whisper,
+# stt-cohere, s3, and stt+s3 together) and for the chief-container add-on
+# (deploy/addons/chief-container.yml beside it), against deploy/.env.example with its
 # CHANGE-ME values filled in (and its three generated secrets, commented out in
 # the example, uncommented: an .env that sets its own). Asserts:
 #   * the service set per profile is exactly what docs/features.md describes;
+#   * THE CHIEF IS AN ADD-ON (three components PR 5c): the core file has no
+#     chief service, volume, network or group, and muster's MUSTER_CHIEF_RUNTIME
+#     is empty there (the chief on a machine); with the add-on, the chief's
+#     container, muster's side of it, and MUSTER_CHIEF_RUNTIME=compose with no
+#     .env line; and the add-on's version default is the core file's;
 #   * EVERY long-running service has a healthcheck (`docker compose up --wait`
 #     needs them); the only exemption is a ONE-SHOT (restart "no") that a
 #     healthy-checked service waits on with service_completed_successfully;
@@ -70,6 +76,7 @@ set -euo pipefail
 # and ROOT became two lines (measured: every `make` target here broke).
 ROOT="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 COMPOSE="$ROOT/deploy/docker-compose.yml"
+CHIEF_ADDON="$ROOT/deploy/addons/chief-container.yml"
 EXAMPLE="$ROOT/deploy/.env.example"
 docker compose version >/dev/null 2>&1 || { echo "compose-check: docker compose is not available" >&2; exit 2; }
 
@@ -78,6 +85,14 @@ tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 DEFAULT_VERSION="$("$ROOT/scripts/stamp-compose-version.sh" --current < "$COMPOSE")" ||
   { echo "compose-check: deploy/docker-compose.yml has no single X.Y.Z default" >&2; exit 1; }
 export DEFAULT_VERSION
+# The chief add-on's images follow the same release: one default, the core's.
+addon_version="$("$ROOT/scripts/stamp-compose-version.sh" --current < "$CHIEF_ADDON")" ||
+  { echo "FAIL [chief add-on]: deploy/addons/chief-container.yml has no single X.Y.Z default"; exit 1; }
+if [ "$addon_version" = "$DEFAULT_VERSION" ]; then
+  echo "ok   [chief add-on]: its version default is the core file's, $DEFAULT_VERSION"
+else
+  echo "FAIL [chief add-on]: its version default is $addon_version, the core file's is $DEFAULT_VERSION (scripts/check-compose-default.sh --bump stamps both)"; exit 1
+fi
 
 # The example, filled in the way a user would — its generated secrets
 # (commented out in the example) set too, as an .env that sets its own does.
@@ -94,8 +109,9 @@ printf 'MUSTER_VAPID_PUBLIC_KEY=fixture-vapid-pub\nMUSTER_VAPID_PRIVATE_KEY=fixt
 printf 'S3_STORE_SECRET_KEY=fixture-s3-secret\nMUSTER_UPLOAD_SIGNING_KEY=fixture-signing-key-fixture-signing-key\n' >> "$tmp/env"
 # The same, with a model chosen: both sides of the STT pair must follow it.
 { cat "$tmp/env"; echo "MUSTER_STT_MODEL=Systran/faster-whisper-medium"; } > "$tmp/env-model"
-# The chief: its profile's two lines (the connector key is in the example).
-{ cat "$tmp/env"; echo "MUSTER_CHIEF_RUNTIME=compose"; } > "$tmp/env-chief"
+# The chief's container: the add-on alone, no runtime line (the add-on sets
+# it; the connector key is in the example).
+cp "$tmp/env" "$tmp/env-chief"
 
 fail=0
 for profile in default stt stt-whisper stt-cohere s3 stt,s3 stt+model chief; do
@@ -105,6 +121,7 @@ for profile in default stt stt-whisper stt-cohere s3 stt,s3 stt+model chief; do
     default) ;;
     stt,s3) args+=(--profile stt --profile s3) ;;
     stt+model) args+=(--profile stt) ;;
+    chief) args=(-f "$COMPOSE" -f "$CHIEF_ADDON" --env-file "$envfile" -p compose-check) ;;
     *) args+=(--profile "$profile") ;;
   esac
   docker compose "${args[@]}" config --format json > "$tmp/$profile.json" || {
@@ -272,12 +289,29 @@ def nets(s):
 def mounts(s):
     return [(v.get("type"), v.get("source"), v.get("target"), bool(v.get("read_only")), (v.get("volume") or {}).get("subpath"))
             for v in s.get("volumes", [])]
-if nets(m) != {"default", "chief"}:
-    errs.append(f"muster networks {sorted(nets(m))}, want default and chief")
-if ("volume", "chief-spec", "/run/muster-spec", False, None) not in mounts(m):
-    errs.append(f"muster does not mount chief-spec read-write at /run/muster-spec: {mounts(m)}")
-if ("volume", "chief-instructions", "/run/muster-spec/chief/files/etc/claude-code", False, None) not in mounts(m):
-    errs.append(f"muster does not mount chief-instructions where its driver writes files/etc/claude-code: {mounts(m)}")
+chief_mounts = {("volume", "chief-spec", "/run/muster-spec", False, None),
+                ("volume", "chief-instructions", "/run/muster-spec/chief/files/etc/claude-code", False, None)}
+if profile == "chief":
+    if nets(m) != {"default", "chief"}:
+        errs.append(f"muster networks {sorted(nets(m))}, want default and chief")
+    if ("volume", "chief-spec", "/run/muster-spec", False, None) not in mounts(m):
+        errs.append(f"muster does not mount chief-spec read-write at /run/muster-spec: {mounts(m)}")
+    if ("volume", "chief-instructions", "/run/muster-spec/chief/files/etc/claude-code", False, None) not in mounts(m):
+        errs.append(f"muster does not mount chief-instructions where its driver writes files/etc/claude-code: {mounts(m)}")
+    if sorted(str(g) for g in m.get("group_add", [])) != ["1000", "1001"]:
+        errs.append(f"muster group_add {m.get('group_add')}, want 1000 and 1001 (it gives the spec and the files their groups)")
+    # The runtime's own defaults (internal/cmd/server composechief.go) must match
+    # where the add-on mounts the spec volume and what muster listens on.
+    if m.get("environment", {}).get("MUSTER_PORT") != "8105":
+        errs.append("muster's port no longer matches the Compose chief runtime's default (8105)")
+else:
+    # THE CORE FILE HAS NO CHIEF (the chief runs on a machine by default).
+    if nets(m) - {"default"}:
+        errs.append(f"muster networks {sorted(nets(m))} without the add-on: want default only")
+    if chief_mounts & set(mounts(m)) or m.get("group_add"):
+        errs.append(f"muster mounts the chief's volumes or holds its groups without the add-on: {mounts(m)} {m.get('group_add')}")
+    if {"chief-spec", "chief-instructions", "chief-data"} & set(cfg.get("volumes") or {}) or "chief" in (cfg.get("networks") or {}):
+        errs.append(f"the core file declares a chief volume or network: {sorted(cfg.get('volumes') or {})} {sorted(cfg.get('networks') or {})}")
 # No volume subpath anywhere: Compose before 2.25 refuses the WHOLE file over one
 # (the old-Compose tier below measures that), chief profile or not.
 for name, sv in svcs.items():
@@ -286,21 +320,15 @@ for name, sv in svcs.items():
             errs.append(f"{name} mounts a volume subpath {mt}: Compose before 2.25 refuses the whole file")
 if ("volume", "secrets", SECRETS, False, None) not in mounts(m):
     errs.append(f"muster does not mount the secrets volume at {SECRETS} read-write (it generates into it): {mounts(m)}")
-if sorted(str(g) for g in m.get("group_add", [])) != ["1000", "1001"]:
-    errs.append(f"muster group_add {m.get('group_add')}, want 1000 and 1001 (it gives the spec and the files their groups)")
 for other in ("postgres", "s3", "stt-whisper", "stt-cohere"):
     if other in svcs and "chief" in nets(svcs[other]):
         errs.append(f"{other} is on the chief's network")
 chief_env = {k: env.get(k) for k in ("MUSTER_CHIEF_RUNTIME",)}
 want_env = {"MUSTER_CHIEF_RUNTIME": "compose"}
-# The runtime's own defaults (internal/cmd/server composechief.go) must match
-# where this file mounts the spec volume and what muster listens on.
-if ("volume", "chief-spec", "/run/muster-spec", False, None) not in mounts(m) or m.get("environment", {}).get("MUSTER_PORT") != "8105":
-    errs.append("muster's spec mount or port no longer matches the Compose chief runtime's defaults (/run/muster-spec, 8105)")
 if profile == "chief" and chief_env != want_env:
-    errs.append(f"muster's chief settings {chief_env}, want {want_env}")
+    errs.append(f"muster's chief settings with the add-on and no .env line {chief_env}, want {want_env}")
 if profile != "chief" and any(chief_env.values()):
-    errs.append(f"muster's chief settings are not empty without MUSTER_CHIEF_RUNTIME: {chief_env}")
+    errs.append(f"muster's chief settings are not empty without the add-on: {chief_env}")
 if "chief" in svcs:
     c = svcs["chief"]
     if c.get("image") != "ghcr.io/zacxdev/claude-code-agent:1.2.3":
@@ -457,8 +485,8 @@ done
 # every profile runs <want tag>, and `config` warned of nothing. The ONE check
 # the three cases below share, so its negative control is a control of it.
 images_at() {
-  local file="$1" envf="$2" want="$3"
-  bare -f "$file" --env-file "$envf" -p compose-check --profile stt-cohere --profile chief config --format json \
+  local file="$1" envf="$2" want="$3" addon="${4:-$CHIEF_ADDON}"
+  bare -f "$file" -f "$addon" --env-file "$envf" -p compose-check --profile stt-cohere config --format json \
     > "$tmp/ver.json" 2> "$tmp/ver.err" || { echo "config refused: $(cat "$tmp/ver.err")"; return 1; }
   if [ -s "$tmp/ver.err" ]; then echo "config warned: $(cat "$tmp/ver.err")"; return 1; fi
   python3 - "$tmp/ver.json" "$want" <<'PY'
@@ -478,15 +506,17 @@ if out="$(images_at "$COMPOSE" "$EXAMPLE" "$DEFAULT_VERSION" 2>&1)"; then
 else echo "FAIL [version]: the shipped .env.example: $out"; fail=1; fi
 # The release's copy: stamped, it runs that release with no .env.
 "$ROOT/scripts/stamp-compose-version.sh" 1.2.3 < "$COMPOSE" > "$tmp/stamped.yml" || { echo "FAIL [version]: stamping failed"; fail=1; }
-if out="$(images_at "$tmp/stamped.yml" "$tmp/env-min" 1.2.3 2>&1)"; then
+"$ROOT/scripts/stamp-compose-version.sh" 1.2.3 < "$CHIEF_ADDON" > "$tmp/stamped-chief.yml" || { echo "FAIL [version]: stamping the add-on failed"; fail=1; }
+if out="$(images_at "$tmp/stamped.yml" "$tmp/env-min" 1.2.3 "$tmp/stamped-chief.yml" 2>&1)"; then
   echo "ok   [version]: the release-stamped copy runs 1.2.3 in every service, with no .env"
 else echo "FAIL [version]: the release-stamped copy: $out"; fail=1; fi
 # NEGATIVE CONTROL: the default removed and MUSTER_VERSION set EMPTY (so compose
 # has nothing to warn about), the IMAGE check itself must catch the empty tag.
 sed "s/\${MUSTER_VERSION:-$DEFAULT_VERSION}/\${MUSTER_VERSION}/g" "$COMPOSE" > "$tmp/nodefault.yml"
-grep -q 'MUSTER_VERSION:-' "$tmp/nodefault.yml" && { echo "FAIL [version, negative control]: a default survived the removal"; fail=1; }
+sed "s/\${MUSTER_VERSION:-$DEFAULT_VERSION}/\${MUSTER_VERSION}/g" "$CHIEF_ADDON" > "$tmp/nodefault-chief.yml"
+grep -q 'MUSTER_VERSION:-' "$tmp/nodefault.yml" "$tmp/nodefault-chief.yml" && { echo "FAIL [version, negative control]: a default survived the removal"; fail=1; }
 echo 'MUSTER_VERSION=' > "$tmp/env-emptyver"
-if out="$(images_at "$tmp/nodefault.yml" "$tmp/env-emptyver" "$DEFAULT_VERSION" 2>&1)"; then
+if out="$(images_at "$tmp/nodefault.yml" "$tmp/env-emptyver" "$DEFAULT_VERSION" "$tmp/nodefault-chief.yml" 2>&1)"; then
   echo "FAIL [version, negative control]: a file with no version default PASSED the image check (an unversioned image would start)"; fail=1
 elif grep -q "not on $DEFAULT_VERSION: muster=" <<<"$out"; then
   echo "ok   [version, negative control]: a file with no version default is caught by the image check"
@@ -585,10 +615,10 @@ if [ -n "${COMPOSE_CHECK_OLD:-}" ]; then
   python3 - "$COMPOSE" "$tmp/subpath.yml" <<'PY'
 import sys
 s = open(sys.argv[1]).read()
-anchor = "      - chief-data:/data\n"
-assert s.count(anchor) == 1, "the chief's data mount moved; update this control"
-s = s.replace(anchor, anchor + "      - type: volume\n        source: chief-spec\n        target: /mnt/control\n"
-              "        volume:\n          subpath: chief/files\n")
+anchor = "      - pgsocket:/run/postgresql\n"
+assert s.count(anchor) == 1, "muster's socket mount moved; update this control"
+s = s.replace(anchor, anchor + "      - type: volume\n        source: secrets\n        target: /mnt/control\n"
+              "        volume:\n          subpath: control\n")
 open(sys.argv[2], "w").write(s)
 PY
   if "$old" -f "$tmp/subpath.yml" --env-file "$tmp/env" -p compose-check config -q 2>"$tmp/old-neg.err"; then
@@ -601,7 +631,11 @@ PY
   for profile in default stt s3 chief; do
     envfile="$tmp/env"; [ "$profile" = chief ] && envfile="$tmp/env-chief"
     args=(-f "$COMPOSE" --env-file "$envfile" -p compose-check)
-    [ "$profile" = default ] || args+=(--profile "$profile")
+    case "$profile" in
+      default) ;;
+      chief) args=(-f "$COMPOSE" -f "$CHIEF_ADDON" --env-file "$envfile" -p compose-check) ;;
+      *) args+=(--profile "$profile") ;;
+    esac
     if "$old" "${args[@]}" config -q 2>"$tmp/old.err"; then
       echo "ok   [compose $oldv, $profile]: the file parses"
     else

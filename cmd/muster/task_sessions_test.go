@@ -138,6 +138,8 @@ func TestTaskSubcommandHeaderLedger(t *testing.T) {
 		{"task status", "PATCH /api/tasks/12/status", `{"id":12}`, []string{"task", "status", "12", "in_progress"}},
 		{"task comment", "POST /api/tasks/12/comments", `{"id":1,"author":"claude-code","body":"c"}`,
 			[]string{"task", "comment", "12", "--body", "c"}},
+		{"task attach", "POST /api/tasks/12/attachments", `{"task_id":12,"attachments":[]}`,
+			[]string{"task", "attach", "12", "/dev/null"}},
 	}
 
 	// Derivation check: every `task` verb in the wiring ledger must have a case

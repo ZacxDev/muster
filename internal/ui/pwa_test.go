@@ -27,6 +27,20 @@ func TestEveryDocumentCarriesTheManifestAndTheWorker(t *testing.T) {
 		if n := strings.Count(h, `<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">`); n != 1 {
 			t.Errorf("%s: %d manifest links with use-credentials, want 1", d.name, n)
 		}
+		// The sidebar's own document (NavFramePage) is exempt too: a layer over
+		// a page's view, where the toast's Reload would reload the layer.
+		//
+		// 🔴 The other document exempt from the worker and the toast: the
+		// preview chat's frame, which only ever runs inside another site's
+		// page (a preview). A worker registered there would be that site's
+		// partition's, and an update toast in someone else's page offers
+		// nothing of muster's to update. The exemption is pinned both ways.
+		if strings.HasPrefix(d.name, "the preview chat's frame") || strings.HasPrefix(d.name, "the sidebar's own document") {
+			if strings.Contains(h, swRegisterCall) || strings.Contains(h, `id="sw-update-toast"`) {
+				t.Errorf("%s: registers the worker or draws the update toast inside another page's frame", d.name)
+			}
+			continue
+		}
 		if n := strings.Count(h, swRegisterCall); n != 1 {
 			t.Errorf("%s: the worker is registered %d times, want exactly 1", d.name, n)
 		}

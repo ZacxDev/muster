@@ -40,7 +40,7 @@ async function declare(id: string) {
   const r = await fetch(`${origin}/api/officers/declared`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${hookToken}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id, name: `Marketing ${id.split(':')[0].slice(-6)}`, charter: 'Draft posts for approval. Never post by any other means.',
+    body: JSON.stringify({ policy: { starter_prompts: ['What are you working on?', 'What is waiting on me?', 'What did you do today?'] }, id, name: `Marketing ${id.split(':')[0].slice(-6)}`, charter: 'Draft posts for approval. Never post by any other means.',
       runtime: 'host', host: 'e2e-laptop', mode: 'shadow' }),
   });
   expect(r.status, `officer ${id} is declared: ${await r.text()}`).toBe(201);
@@ -105,13 +105,13 @@ for (const vp of [
       await page.goto(`${origin}/officers/${encodeURIComponent(id)}`);
 
       // The head in plain words: no id, no setting's name (both behind its ⓘ),
-      // and the raw queue folded away in Technical details.
+      // and no Technical details (the raw queue) at all.
       const head = page.locator('#officer-head');
       await expect(head).not.toContainText(id, { useInnerText: true });
       await expect(head).not.toContainText('MUSTER_', { useInnerText: true });
       await expect(page.locator('#officer-reason')).toContainText("it runs on e2e-laptop, and this server can't start it on that machine right now.");
-      await expect(page.locator('#officer-technical')).not.toHaveAttribute('open');
-      await expect(page.locator('#officer-queue')).toBeHidden();
+      await expect(page.locator('#officer-technical')).toHaveCount(0);
+      await expect(page.locator('#officer-queue')).toHaveCount(0);
 
       const needs = page.locator('#officer-needs-you');
       await expect(needs).toBeVisible();
@@ -148,21 +148,33 @@ for (const vp of [
       await r.locator('select[name=when]').selectOption('1h');
       await r.locator('[data-refusal-refile-submit]').click();
       await page.waitForURL((u) => u.pathname === `/officers/${id}` && u.searchParams.get('notice') === 'refiled');
-      await expect(page.locator('#officer-needs-you [data-refusal]')).toHaveCount(0);
-      await expect(page.locator('#officer-needs-you')).toHaveAttribute('data-needs-count', '0');
-      await expect(page.locator('#officer-needs-none')).toBeVisible();
+      // Nothing waits any more: no Needs-you card at all (no "Nothing needs
+      // you."), and the Budget card is still there.
+      await expect(page.locator('#officer-needs-you')).toHaveCount(0);
+      await expect(page.locator('#officer-budget')).toBeVisible();
 
-      // 4. What it did: the sent post, with a link to it, and the finished
-      // item's summary — newest first, ids behind the ⓘ only.
+      // 4. What it did, on the Activity tab: the sent post, with a link to
+      // it, and the finished item — each a card whose detail holds the whole
+      // text (an item's behind Full report) and the link, ids behind the ⓘ
+      // only.
+      await page.locator('#officer-tabs-tab-activity').click();
+      await expect(page).toHaveURL(/[?&]tab=activity/);
       const tl = page.locator('#officer-timeline');
       const sent = tl.locator(`[data-timeline-draft="${ids.sent}"]`);
       await expect(sent.locator('[data-timeline-title]')).toHaveText('Posted on X');
-      await expect(sent.locator('[data-timeline-body]')).toHaveText(SENT_BODY);
-      await expect(sent.locator('[data-timeline-post-link]')).toHaveAttribute('href', `https://x.com/i/web/status/${SENT_REF}`);
-      await expect(tl.locator('[data-timeline-summary]', { hasText: DONE_SUMMARY })).toBeVisible();
+      // The finished item's summary is its Full report, not a line of its
+      // card (it wrote no headline: its first sentence leads the detail).
+      await expect(tl.locator('[data-timeline-full-report] [data-timeline-summary]', { hasText: DONE_SUMMARY })).toHaveCount(1);
+      await expect(tl.locator('[data-timeline-first]', { hasText: DONE_SUMMARY })).toHaveCount(1);
+      await expect(tl.locator('[data-timeline-card]', { hasText: DONE_SUMMARY })).toHaveCount(0);
       await expect(tl).not.toContainText(SENT_REF, { useInnerText: true });
-      await sent.getByRole('button', { name: 'Details of this post' }).click();
+      await sent.locator('[data-timeline-card]').click();
+      const detail = page.locator('[data-officer-card-sheet]:popover-open');
+      await expect(detail.locator('[data-timeline-body]')).toHaveText(SENT_BODY);
+      await expect(detail.locator('[data-timeline-post-link]')).toHaveAttribute('href', `https://x.com/i/web/status/${SENT_REF}`);
+      await detail.getByRole('button', { name: 'Details of this post' }).click();
       await expect(page.locator(`[data-info-sheet]:popover-open [data-info-code]`)).toContainText(SENT_REF);
+      await page.keyboard.press('Escape');
       await page.keyboard.press('Escape');
       await noSidewaysScroll(page);
       await shoot(page, testInfo, `officer-needs-you-${vp.key}-after.png`);

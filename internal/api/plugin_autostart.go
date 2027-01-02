@@ -114,13 +114,28 @@ func (s *Server) autostartPluginTask(ctx context.Context, p plugins.Plugin, n no
 	cfg, err := store.AutostartOf(ctx, p.ID)
 	if err != nil {
 		s.logger.Printf("auto-start: plugin %d: read its setting: %v", p.ID, err)
+		if r := startRetryOf(ctx); r != nil {
+			r.later = true
+		}
 		return false
 	}
 	if !cfg.On {
 		return false
 	}
 	ctx = context.WithoutCancel(ctx)
-	rec, why := s.autostartStart(ctx, store, p, cfg, n)
+	rec, full, why := s.autostartStart(ctx, store, p, cfg, n)
+	if full != nil {
+		if r := startRetryOf(ctx); r != nil {
+			r.full = true
+			return false
+		}
+		if s.autostartWaits(ctx, p, n.ID, req, full) {
+			return false
+		}
+	}
+	if r := startRetryOf(ctx); r != nil && r.later {
+		return false // not skipped: it waits on
+	}
 	if why != "" {
 		s.autostartSkipped(ctx, store, p, n, why, req)
 		return false
@@ -130,35 +145,36 @@ func (s *Server) autostartPluginTask(ctx context.Context, p plugins.Plugin, n no
 }
 
 // autostartStart is the start itself: the shared predicates, then the chief's
-// ledger. It answers the agent, or why none was started (the owner's words).
-func (s *Server) autostartStart(ctx context.Context, store autostartStore, p plugins.Plugin, cfg plugins.Autostart, n notes.Note) (agents.Agent, string) {
+// ledger. It answers the agent, or why none was started (the owner's words) —
+// and, when that is only that every slot is working, the budget: it can wait.
+func (s *Server) autostartStart(ctx context.Context, store autostartStore, p plugins.Plugin, cfg plugins.Autostart, n notes.Note) (rec agents.Agent, full *plugins.ChiefBudget, why string) {
 	owner := n.OwnerID
 	// A server app is unreachable here (no `messages`, so no auto-start; and
 	// serverPluginRoutes serves none of its routes): refused all the same.
 	if plugOwner, ok := p.PersonalOwner(); p.OwnerTeam || !ok || owner != plugOwner {
-		return agents.Agent{}, autostartTeam
+		return agents.Agent{}, nil, autostartTeam
 	}
 	// The deployment's own kill switch (MUSTER_PLUGIN_AUTOSTART), before
 	// anything else: off, no plugin starts anything, whatever its owner set.
 	if !s.ext.PluginAutostart {
-		return agents.Agent{}, autostartServerOff
+		return agents.Agent{}, nil, autostartServerOff
 	}
 	// The opt-in and the deployment: agent_dispatch's own first refusal.
 	if why := s.chiefDispatchDeploymentRefusal(owner); why != "" {
-		return agents.Agent{}, why
+		return agents.Agent{}, nil, why
 	}
 	// The target the OWNER chose (never the task's), as agent_dispatch reads one.
 	kindArg, why := s.podKindOf(ctx, cfg.Target)
 	if why != "" {
-		return agents.Agent{}, why
+		return agents.Agent{}, nil, why
 	}
 	kind, err := s.resolveKind(ctx, kindArg)
 	if err != nil {
-		return agents.Agent{}, err.Error()
+		return agents.Agent{}, nil, err.Error()
 	}
 	// The repository the OWNER chose, still one of theirs (guard 12b's check).
 	if why := s.connectedRepo(ctx, cfg.Repo); why != "" {
-		return agents.Agent{}, why
+		return agents.Agent{}, nil, why
 	}
 	detail := map[string]any{"kind": kind, "target": cfg.Target, "repo": cfg.Repo, "door": "plugin_autostart",
 		plugins.DetailAutostartPlugin: p.ID, DetailRequestedByUser: owner}
@@ -188,7 +204,12 @@ func (s *Server) autostartStart(ctx context.Context, store autostartStore, p plu
 		if cur.Repo != "" && !strings.EqualFold(cur.Repo, cfg.Repo) {
 			return errTaskDispatch(fmt.Sprintf(autostartTaskRepo, cur.Repo, cfg.Repo))
 		}
-		if why, err := s.chiefDispatchTaskRefusal(ctx, owner, cur); err != nil {
+		// viaCard false: an officer's task would be refused here (decision B).
+		// A SAFETY NET, UNREACHABLE TODAY: auto-start runs only on a task the
+		// plugin door has just CREATED (plugin_tasks.go), whose created_by is
+		// that plugin's (notes.CreatedByPlugin), never an officer's — so no
+		// test reaches this branch with an officer's task.
+		if why, err := s.chiefDispatchTaskRefusal(ctx, owner, cur, false); err != nil {
 			return err
 		} else if why != "" {
 			return errTaskDispatch(why)
@@ -201,27 +222,35 @@ func (s *Server) autostartStart(ctx context.Context, store autostartStore, p plu
 			return errTaskDispatch(fmt.Sprintf(autostartCapFull, cfg.DailyCap))
 		}
 		task = cur
+		markDispatchLane(detail, cur) // officer_lane.go: an officer's task is refused above
 		return nil
 	}
 	if autostartBeforeReserve != nil {
 		autostartBeforeReserve()
 	}
-	res, err := s.ext.ChiefDispatch.ReserveChiefDispatch(ctx, plugins.NoteObject(n.ID), detail, check)
+	var res plugins.ChiefDispatch
+	err = s.withRoom(ctx, owner, func() (*plugins.ChiefBudget, error) {
+		var err error
+		res, err = s.ext.ChiefDispatch.ReserveChiefDispatch(ctx, plugins.NoteObject(n.ID), detail, check)
+		return res.Budget, err
+	})
 	var refusal errTaskDispatch
 	switch {
 	case err == nil:
 	case errors.As(err, &refusal):
-		return agents.Agent{}, string(refusal)
-	case errors.Is(err, plugins.ErrChiefLiveCap), errors.Is(err, plugins.ErrChiefDailyCap):
-		return agents.Agent{}, autostartBudget
+		return agents.Agent{}, nil, string(refusal)
+	case errors.Is(err, plugins.ErrChiefLiveCap):
+		return agents.Agent{}, res.Budget, autostartBudget
+	case errors.Is(err, plugins.ErrChiefDailyCap), isOfficerLaneCap(err):
+		return agents.Agent{}, nil, autostartBudget
 	case reservationBusy(err):
-		return agents.Agent{}, autostartBusy
+		return agents.Agent{}, nil, retryLater(ctx, autostartBusy)
 	default:
 		s.logger.Printf("auto-start: task %d: reserve a start: %v", n.ID, err)
-		return agents.Agent{}, autostartReadError
+		return agents.Agent{}, nil, retryLater(ctx, autostartReadError)
 	}
 	if res.Prior {
-		return agents.Agent{}, autostartPrior
+		return agents.Agent{}, nil, autostartPrior
 	}
 	dp := dispatchParams{Kind: kind, Repo: cfg.Repo, Model: task.Model, Kickoff: true, TrackOutcome: true,
 		DispatchedBy: s.ownersChiefID(ctx), NoteText: autostartKickoff(task), NoteID: &task.ID,
@@ -232,13 +261,13 @@ func (s *Server) autostartStart(ctx context.Context, store autostartStore, p plu
 	st := s.startReserved(ctx, plugins.NoteObject(n.ID), res.ReservationID, dp)
 	switch {
 	case st.failReason != "":
-		return agents.Agent{}, st.failReason
+		return agents.Agent{}, nil, st.failReason
 	case st.refused != nil:
-		return agents.Agent{}, autostartNoStart + ": " + st.refused.Error()
+		return agents.Agent{}, nil, autostartNoStart + ": " + st.refused.Error()
 	case st.failed, st.failUnrecorded:
-		return agents.Agent{}, autostartNoStart
+		return agents.Agent{}, nil, autostartNoStart
 	}
-	return st.agent, ""
+	return st.agent, nil, ""
 }
 
 // autostartKickoff is an auto-started agent's first message: the task's text
@@ -335,7 +364,16 @@ func (s *Server) autostartSkipped(ctx context.Context, store autostartStore, p p
 	}
 	chief, err := s.chiefAgent(ctx)
 	if err != nil || chief.ID == 0 || agentOwnerID(chief) != n.OwnerID || !s.chiefActing(ctx, chief) {
-		return // no chief to file the ask: the task is on the board, with its push
+		// No chief on to file the ask: muster files the owner's start card
+		// itself (owner_start_card.go). A switch it cannot read: the task is on
+		// the board, with its push, as before.
+		if s.chiefOffFor(ctx, n.OwnerID) {
+			if _, err := s.raiseOwnerStartCard(ctx, n, plugins.OwnerStartCard{Source: "autostart:" + itoa64s(p.ID)},
+				ownerStartAddendum(autostartFallbackNote(why))); err != nil {
+				s.logger.Printf("auto-start: task %d: the owner's start card: %v", n.ID, err)
+			}
+		}
+		return
 	}
 	if out := s.toolTaskRouteAttention(ctx, chief, n.ID, autostartFallbackNote(why), ""); toolRefused(out) {
 		s.logger.Printf("auto-start: task %d: the fallback ask was refused: %s", n.ID, out)
@@ -399,12 +437,14 @@ func (s *Server) autostartStopForAnswer(ctx context.Context, id int64, answer st
 		// Already stopped or ended: nothing to stop, and nothing is claimed.
 		return nil
 	}
-	if err := s.ext.Provisioner.Stop(context.WithoutCancel(ctx), ag.ID); err != nil {
+	stopCtx := context.WithoutCancel(ctx)
+	if err := s.stopByPerson(stopCtx, ag.ID, func() error { return s.ext.Provisioner.Stop(stopCtx, ag.ID) }); err != nil {
 		s.logger.Printf("auto-start: ask %d: stop agent %d (%s): %v", id, ag.ID, ag.Name, err)
 		return errReleaseRefused(autostartStopFailed)
 	}
 	s.clearAgentWork(ag.ID)
 	s.agentChangedFor(ag.OwnerID, ag.Name)
+	s.chiefSlotsAfterStop(ctx, ag.ID, slotsByAutostart)
 	if _, _, err := s.addTaskComment(ctx, commentByMuster, notes.Comment{NoteID: run.TaskID, Author: ownerReleaseAuthor,
 		Body: "Auto-start: you stopped the agent (" + ag.Name + ") muster had started on this task. Start it again from its page if you change your mind."}); err != nil {
 		s.logger.Printf("auto-start: task %d: comment the stop: %v", run.TaskID, err)
@@ -526,7 +566,7 @@ func (s *Server) handlePluginAutostart(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, pluginsPath, http.StatusSeeOther)
 		return
 	}
-	if !stepup.Fresh(ctx, s.stepUpNow()) {
+	if !stepup.Admit(ctx, s.stepUpNow()) {
 		if isDocumentNavigation(r) {
 			w.Header().Set("X-Muster-Step-Up", "required")
 			s.renderPluginsPage(w, r, http.StatusForbidden, "", "Turning on auto-start needs a recent sign-in. Confirm it's you, then turn it on again.")

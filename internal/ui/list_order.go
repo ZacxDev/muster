@@ -120,6 +120,15 @@ func (e listEntry) waiting() bool {
 	return slices.Contains(strings.Fields(words), waitingToken)
 }
 
+// stalledSince is when the entry's open stop was judged stalled (its view's
+// StalledSince, set by the server), zero for none.
+func (e listEntry) stalledSince() time.Time {
+	if e.agent != nil {
+		return e.agent.StalledSince
+	}
+	return e.mirror.StalledSince
+}
+
 // chief reports whether the entry is the viewer's chief agent
 // (AgentCardView.IsChief, internal/api's one chief predicate). A mirrored
 // window is never the chief.
@@ -202,7 +211,7 @@ func navBefore(a, b listEntry) bool {
 // operator, then the most recently active; an officer instance its officer's
 // row stands in for is not a session row, navOfficerRowStandsIn), else "" —
 // nothing to open, and home draws the onboarding page. The caller blanks
-// AgentCardView.Officer when the server draws no Officers group.
+// AgentCardView.Officer when the server draws no Officers rows.
 //
 // 🔴 A CONVERSATION, NOT A PAGE OF CONVERSATIONS (operator decision: "make the
 // default view open to the chief"). Without a chief, an empty page whose only

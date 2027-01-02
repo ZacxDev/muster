@@ -16,7 +16,7 @@ import { binDir, dsn, repoRoot, versionTerm } from './env';
 import { serverBinary, startServer, Running } from './server';
 import { signIn } from './signin';
 
-const mirrorBin = path.join(binDir, 'muster-mirror-e2e');
+export const mirrorBin = path.join(binDir, 'muster-mirror-e2e');
 
 // A Claude Code transcript record, as the CLI writes it.
 const rec = (o: object) => JSON.stringify(o) + '\n';
@@ -70,6 +70,14 @@ export class MirrorRig {
       .toString()
       .trim();
     expect(this.token.startsWith('mmt_'), 'a mirror token was minted').toBe(true);
+  }
+
+  // tokenFile is a file holding the host's token (MUSTER_MIRROR_TOKEN_FILE): what a
+  // hook of this host reads it from.
+  tokenFile(): string {
+    const p = path.join(this.dir, 'token');
+    fs.writeFileSync(p, this.token, { mode: 0o600 });
+    return p;
   }
 
   // transcript writes a Claude Code transcript file and returns its path.
@@ -238,5 +246,37 @@ export function mkchat(name: string, messages: object[] | null, extraEnv: Record
     cwd: repoRoot,
     env: { ...process.env, DATABASE_URL: dsn, MUSTER_E2E_AGENT: name, ...(messages === null ? { MUSTER_E2E_DELETE: '1' } : {}), ...extraEnv },
     input: messages === null ? '' : JSON.stringify(messages),
+  });
+}
+
+// chatModel is chat session sid's STORED model, read by e2e/mkchat
+// (MUSTER_E2E_SESSION_MODEL) from agent's sessions: "" for one on the agent's
+// own model. The chief's sessions list draws no model, so a spec asks the store.
+export function chatModel(agent: string, sid: string): string {
+  return execFileSync('go', ['run', './e2e/mkchat'], {
+    cwd: repoRoot,
+    env: { ...process.env, DATABASE_URL: dsn, MUSTER_E2E_AGENT: agent, MUSTER_E2E_SESSION_MODEL: sid },
+    input: '',
+  }).toString().trim();
+}
+
+// chatUsage records one chief turn's usage for chat session sid of agent
+// (e2e/mkchat MUSTER_E2E_USAGE): tokens of context, on model — what the chief
+// chat's context chip reads, with no runtime answering a turn.
+export function chatUsage(agent: string, sid: string, tokens: number, model: string): void {
+  execFileSync('go', ['run', './e2e/mkchat'], {
+    cwd: repoRoot,
+    env: { ...process.env, DATABASE_URL: dsn, MUSTER_E2E_AGENT: agent, MUSTER_E2E_USAGE: `${sid}:${tokens}:${model}` },
+    input: '',
+  });
+}
+
+// clearChatUsage deletes every usage row of chat session sid of agent
+// (e2e/mkchat MUSTER_E2E_USAGE_CLEAR): the chat as before any turn reported.
+export function clearChatUsage(agent: string, sid: string): void {
+  execFileSync('go', ['run', './e2e/mkchat'], {
+    cwd: repoRoot,
+    env: { ...process.env, DATABASE_URL: dsn, MUSTER_E2E_AGENT: agent, MUSTER_E2E_USAGE_CLEAR: sid },
+    input: '',
   });
 }

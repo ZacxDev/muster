@@ -1,4 +1,5 @@
 agent-spawn
+agent-spawn-codex-no-sandbox
 agent-spawn-dir
 agent-spawn-log
 agent-spawn-officer-rate
@@ -9,9 +10,12 @@ agent-spawn-skip-permissions
 agent-spawn-tenant-server
 allow-http
 attempt-code-file
+cairn
+cairn-bin
 catalog
 claude
 claude-path
+codex-send
 host
 interactive
 jobs

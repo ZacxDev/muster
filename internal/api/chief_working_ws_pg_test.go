@@ -17,6 +17,7 @@ import (
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/sse"
+	"github.com/ZacxDev/muster/internal/ui"
 )
 
 // heldAnswerAttention is the attention store with its in-session answer HELD:
@@ -41,6 +42,17 @@ func (h heldAnswerAttention) AnswerInSession(ctx context.Context, asker attentio
 	return h.Store.AnswerInSession(ctx, asker, message, queueID, keep)
 }
 
+// AnswerCardInSession is held alike: a chief's card answer is the in-session
+// step a chief chat's message reaches ("Chief: never close").
+func (h heldAnswerAttention) AnswerCardInSession(ctx context.Context, asker attention.Asker, id int64, message string) (attention.Ask, error) {
+	select {
+	case h.entered <- struct{}{}:
+	default:
+	}
+	<-h.release
+	return h.Store.AnswerCardInSession(ctx, asker, id, message)
+}
+
 // TestARefetchRightAfterASocketSendDrawsWorking (the operator's report: in a
 // fresh chief chat, "ping" drew "working…", and the #chat-log refetch that
 // followed it re-rendered the log with the row HIDDEN while the turn ran): from
@@ -49,7 +61,10 @@ func (h heldAnswerAttention) AnswerInSession(ctx context.Context, asker attentio
 // turn ends.
 //
 // The window is held open deterministically: the in-session answer step, which
-// the socket runs after the echo and before the turn, waits for the test. On
+// the socket runs after the echo and before the turn, waits for the test. Since
+// "Chief: never close" only a chief's ask_owner card's own answer reaches that
+// step (a typed line settles none of the chief's asks), so "ping" is sent as
+// a card's answer — naming an open card (ui.OwnerCardField). On
 // origin/main the session's count began only inside chatTurnWhenFree, after that
 // step, so the refetch inside the window drew the row hidden (red); it is counted
 // from the read now (green). Control: before the send it draws hidden.
@@ -94,7 +109,15 @@ func TestARefetchRightAfterASocketSendDrawsWorking(t *testing.T) {
 	defer cancel()
 	c := chiefWSSession(t, ctx, f, ts, chief.Name, sess.ID)
 	defer c.CloseNow()
-	wsSend(t, ctx, c, "ping")
+	card, err := held.Store.Create(asUser(1), attention.New{Asker: attention.Asker{AgentID: chief.ID}, Question: "Ping or pong?",
+		Options: []string{"ping", "pong"}, OwnerCard: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(map[string]any{"type": "message", "text": "ping", ui.OwnerCardField: card.ID})
+	if err := c.Write(ctx, websocket.MessageText, raw); err != nil {
+		t.Fatal(err)
+	}
 	// The echo: the socket has read the message.
 	_, data, err := c.Read(ctx)
 	if err != nil {

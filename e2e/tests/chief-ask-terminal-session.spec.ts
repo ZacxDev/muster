@@ -2,6 +2,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { Locator, Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures';
+import { createFakeRuntime } from '../lib/fakeruntime';
 import { signIn } from '../lib/signin';
 import { chiefAskTermConnectPort, chiefAskTermFakePort, chiefAskTermPort, versionTerm } from '../lib/env';
 import { mkchat } from '../lib/mirrorhost';
@@ -21,7 +22,7 @@ import { openSessions, sessionsTab } from '../lib/chief-sessions';
 // no buttons. And the Terminal took no session at all: it attached the chief
 // pod's ORIGINAL CLI, a different conversation.
 //
-// Here: a chief with two chats; the NEWER one is picked in the Sessions tab; it
+// Here: a chief with two chats; the NEWER one is picked in the sessions dropdown; it
 // asks the real question's shape; the owner answers it in the Rendered view
 // (the answer must reach THAT chat's runtime, by its own session header); then
 // the Terminal is opened from the ⋯ menu and must be the same chat — an
@@ -35,7 +36,7 @@ import { openSessions, sessionsTab } from '../lib/chief-sessions';
 // paths muster routes them to (/v1/responses for a claude-code lane, carrying
 // X-Muster-CC-Session; /v1/opencode/responses for an opencode one, carrying
 // X-Muster-OC-Session) in ccd's own wire format (internal/podagent
-// WriteResponse: the tool call is a native_tool_call item). The chief's pod is a
+// WriteResponseUsage: the tool call is a native_tool_call item). The chief's pod is a
 // fixture row; the terminal is the e2eterm build's fake.
 
 const origin = `http://localhost:${chiefAskTermPort}`;
@@ -90,7 +91,7 @@ function reply(res: http.ServerResponse, id: string, text: string, tool?: { name
 
 test.beforeAll(async () => {
   test.setTimeout(180_000);
-  runtime = http.createServer((req, res) => {
+  runtime = createFakeRuntime((req, res) => {
     let body = '';
     req.on('data', (d) => (body += d));
     req.on('end', () => {
@@ -192,7 +193,7 @@ async function chips(page: Page): Promise<{ ids: string[]; primary: string; crea
   return { ids, primary, create };
 }
 
-// newChat starts a chat of the chief's on runtime/model (the Sessions tab's
+// newChat starts a chat of the chief's on runtime/model (the sessions dropdown's
 // "+ New session" form's POST) and returns its id: the one chat not there before.
 async function newChat(page: Page, runtime: string, model: string): Promise<string> {
   const before = await chips(page);
@@ -216,7 +217,7 @@ for (const vp of [
     const tap = (l: Locator) => (vp.use.hasTouch ? l.tap() : l.click());
 
     // pickAndAsk opens the chief page on the primary, picks chat `id` in the
-    // Sessions tab, has it ask the question, and returns its card and the
+    // sessions dropdown, has it ask the question, and returns its card and the
     // session header the asking turn carried.
     async function pickAndAsk(page: Page, primary: string, id: string, key: string) {
       await page.goto(`${origin}/agents/${chief}?session=${primary}`);

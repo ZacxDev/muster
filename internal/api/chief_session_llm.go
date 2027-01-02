@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
@@ -37,7 +38,8 @@ import (
 // (ChiefLLMOwner, the same predicate as the chief's own proxy route: the key
 // is the admin's); the chief is on (chiefActing); and the header names a chat
 // session that is this chief's — owned by the chief's owner and of this
-// chief agent — is not its primary chat, and runs on OpenRouter
+// chief agent — is not its primary chat unless the owner chose that model for
+// the primary (chief_primary_model.go), and runs on OpenRouter
 // (agents.SessionOnOpenRouter). Every other case is refused, nothing sent.
 //
 // 🔴 EVERY REFUSAL THIS DOOR WRITES ITSELF IS A 400 — its checks above and
@@ -58,8 +60,9 @@ import (
 // ⚠ THE HEADER CAN BE FORGED FROM INSIDE THE POD. Anything in the chief's pod
 // holds the chief's token and can send any session key. What that buys, and
 // only that: spend booked to ANOTHER OpenRouter side chat of the SAME chief,
-// pinned to that session's model. Another owner's session, the primary chat
-// and a Claude session are refused above. The daily cap is per owner and is
+// pinned to that session's model — the primary's included, when it is on the
+// owner's chosen OpenRouter model. Another owner's session, a primary on any
+// other model and a Claude session are refused above. The daily cap is per owner and is
 // enforced by reservation (the budget section below), so a forged key admits
 // nothing the owner's day has no room for — with that section's one limit: a
 // request billed above its own estimate.
@@ -109,6 +112,11 @@ type ChiefSessionsLLM struct {
 	// Store is the spend book (chief_session_llm_usage). Required: a budget
 	// that a restart resets is not a budget.
 	Store chiefusage.SessionLLMStore
+	// FallbackModel is MUSTER_CHIEF_FALLBACK_MODEL: the OpenRouter model the
+	// "Continue on OpenRouter" card's picker starts on when the chief's Claude
+	// accounts are all at their limit (chief_limit.go), "" for the chief's
+	// most recently used OpenRouter model. Stored form, openrouter/<id>.
+	FallbackModel string
 	// Upstream replaces the provider's API base, HTTP its transport, Now the
 	// clock: tests.
 	Upstream string
@@ -125,6 +133,13 @@ type chiefSessionsRuntime struct {
 	sessionUSD float64
 	store      chiefusage.SessionLLMStore
 	now        func() time.Time
+	// fallbackModel is ChiefSessionsLLM.FallbackModel.
+	fallbackModel string
+	// primaries is what the door saw of each PRIMARY session today
+	// (recordPrimaryDoor, chief_primary_model.go), under primaryMu. In this
+	// process only.
+	primaryMu sync.Mutex
+	primaries map[int64]primaryDoorSeen
 }
 
 // EnableChiefSessionsLLM opens the spend door. Call it after UseExtensions.
@@ -155,13 +170,18 @@ func (s *Server) EnableChiefSessionsLLM(c ChiefSessionsLLM) error {
 	if err != nil {
 		return err
 	}
-	s.chiefSessions = &chiefSessionsRuntime{px: px, key: key, dailyUSD: c.DailyUSD, sessionUSD: c.SessionUSD, store: c.Store, now: now}
+	s.chiefSessions = &chiefSessionsRuntime{px: px, key: key, dailyUSD: c.DailyUSD, sessionUSD: c.SessionUSD, store: c.Store, now: now,
+		fallbackModel: strings.TrimSpace(c.FallbackModel)}
 	per := "no per-session cap"
 	if c.SessionUSD > 0 {
 		per = fmt.Sprintf("$%.2f a session", c.SessionUSD)
 	}
+	fallback := "the chief's last used"
+	if m := strings.TrimSpace(c.FallbackModel); m != "" {
+		fallback = m
+	}
 	s.logger.Printf("chief sessions: the admin's chief's OpenRouter side chats may reach their models through the LLM proxy "+
-		"on %s, $%.2f a UTC day, %s", envChiefSessionsKeyName, c.DailyUSD, per)
+		"on %s, $%.2f a UTC day, %s; Continue on OpenRouter starts on %s", envChiefSessionsKeyName, c.DailyUSD, per, fallback)
 	return nil
 }
 
@@ -227,8 +247,9 @@ func (s *Server) serveChiefSessionLLM(w http.ResponseWriter, r *http.Request, a 
 
 // chiefSessionFor reads the session the header names and checks it is one
 // this door may spend on for chief a: owned by a's owner, of a itself, not
-// a's primary chat, on OpenRouter. why is "" when it is; else the refusal's
-// metric reason and message.
+// a's primary chat unless its model is the owner's choice for the primary
+// (openRouterPrimaryChosen), on OpenRouter. why is "" when it is; else the
+// refusal's metric reason and message.
 func (s *Server) chiefSessionFor(ctx context.Context, a agents.Agent, key string) (chiefusage.SessionRef, string, string) {
 	sess, ok, err := s.chiefSessions.store.SessionRef(ctx, key)
 	switch {
@@ -243,8 +264,13 @@ func (s *Server) chiefSessionFor(ctx context.Context, a agents.Agent, key string
 		// depend on it, and the one that refuses a session of another agent
 		// of the same owner.
 		return sess, "not_this_chief", "the session " + ChiefSessionHeader + " names is not one of this chief's; nothing was sent"
-	case sess.IsDefault:
-		return sess, "primary", "the chief's primary chat does not run on the chief sessions' OpenRouter key; nothing was sent"
+	case sess.IsDefault && !s.openRouterPrimaryChosen(ctx, a, sess.Model):
+		// 🔴 THE PRIMARY ONLY BY THE OWNER'S CHOICE (chief_primary_model.go):
+		// a primary on OpenRouter is served while its model is the one the
+		// owner chose for the primary chat, and refused otherwise, as every
+		// primary was before that choice existed.
+		return sess, "primary", "the chief's primary chat runs on the chief sessions' OpenRouter key only on the model chosen " +
+			"for it (Primary model); nothing was sent"
 	case !agents.SessionOnOpenRouter(sess.Model):
 		return sess, "not_openrouter", "this session does not run on OpenRouter (it is a Claude session); nothing was sent"
 	}
@@ -412,6 +438,11 @@ func (l chiefSessionLedger) Admit(ctx context.Context, req llmproxy.LedgerReques
 	})
 	if err != nil {
 		return llmproxy.LedgerAdmission{}, fmt.Errorf("chief sessions: reserve: %w", err)
+	}
+	if l.session.IsDefault {
+		// The primary's budget check and its turn read what the door decided
+		// (chief_primary_model.go): the request's size, and a refusal.
+		cs.recordPrimaryDoor(l.session.AgentID, l.session.ID, req.Day, req.BodyBytes, refusal, cs.now())
 	}
 	if refusal != "" {
 		return llmproxy.LedgerAdmission{Refusal: refusal}, nil
@@ -602,12 +633,17 @@ func catalogSlug(id string) string {
 }
 
 // rankCatalog is the models matching q at searchrank tier maxTier or better,
-// best tier first, ties in the catalogue's (id) order: the picker search's
-// ranking (handleChiefSessionModels), never a model check.
+// in searchrank.Key order (best tier first; within it, the models holding each
+// typed word whole first: "gpt 6 luna" lists gpt-6-luna before gpt-5.6-luna);
+// then the model whose id is SHORTEST first (the closest to what was typed:
+// "luna" lists openai/gpt-6-luna before its -pro and :batch variants,
+// "dsflash" deepseek-v4.1-flash before -flash-1017), then the catalogue's
+// order: the picker search's ranking (handleChiefSessionModels), never a model
+// check.
 func rankCatalog(q string, cat []CatalogModel, maxTier int) []CatalogModel {
 	type hit struct {
-		m    CatalogModel
-		tier int
+		m   CatalogModel
+		key int
 	}
 	var hits []hit
 	for _, m := range cat {
@@ -616,15 +652,20 @@ func rankCatalog(q string, cat []CatalogModel, maxTier int) []CatalogModel {
 			if label == "" {
 				continue
 			}
-			if t := searchrank.Tier(label, q); t >= 0 && (best < 0 || t < best) {
-				best = t
+			if k := searchrank.Key(label, q); k >= 0 && (best < 0 || k < best) {
+				best = k
 			}
 		}
-		if best >= 0 && best <= maxTier {
+		if best >= 0 && best/2 <= maxTier {
 			hits = append(hits, hit{m, best})
 		}
 	}
-	sort.SliceStable(hits, func(i, j int) bool { return hits[i].tier < hits[j].tier })
+	sort.SliceStable(hits, func(i, j int) bool {
+		if hits[i].key != hits[j].key {
+			return hits[i].key < hits[j].key
+		}
+		return len(hits[i].m.ID) < len(hits[j].m.ID)
+	})
 	out := make([]CatalogModel, len(hits))
 	for i, h := range hits {
 		out[i] = h.m

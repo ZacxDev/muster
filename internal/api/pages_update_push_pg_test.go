@@ -6,7 +6,6 @@ import (
 	"io"
 	"log"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -14,19 +13,19 @@ import (
 	"github.com/ZacxDev/muster/internal/push"
 )
 
-// TestEveryPageVersionPushesItsOwnerUnderTheSendersCap: page_update pushes
-// "Page updated: <title> (v<N>)", opening THAT version in the owner's view, under the
-// page_updated toggle, one tag per page (a newer version replaces the older on
-// the device) — at most notifySenderBurst per notifySenderWindow from one
-// sender, each sender its own bucket, and every drop past it logged. The
-// page_create push ("Page ready") is unchanged and is not spent by updates.
+// TestAPageVersionPushesItsOwnerNothing: page_update publishes each version
+// and pushes nothing — from one agent past what was its cap, from a mirrored
+// session, and after the old cap's window — while page_create's "Page ready"
+// (the CONTROL) is pushed once per page and not repeated by any update. A
+// version the owner's own script publishes with notify still pushes
+// (TestAPersonalTokenPublishesTheCurrentVersionQuietly).
 //
-// 🔴 REGRESSION TEST: at the base page_update pushed nothing at all.
-func TestEveryPageVersionPushesItsOwnerUnderTheSendersCap(t *testing.T) {
+// 🔴 REGRESSION TEST: at the base each version pushed "Page updated", up to
+// the sender's cap.
+func TestAPageVersionPushesItsOwnerNothing(t *testing.T) {
 	f := newPageFixture(t)
-	store, pusher, logs := &memPush{}, &payloadPusher{}, &syncBuffer{}
+	store, pusher := &memPush{}, &payloadPusher{}
 	f.srv.ext.Push = push.NewService(store, pusher, push.VAPIDConfig{PublicKey: "k"}, log.New(io.Discard, "", 0))
-	f.srv.logger = log.New(logs, "", 0)
 	now := time.Unix(5_000_000, 0)
 	f.srv.now = func() time.Time { return now }
 	dev := ep("page-owner")
@@ -53,51 +52,27 @@ func TestEveryPageVersionPushesItsOwnerUnderTheSendersCap(t *testing.T) {
 			t.Fatalf("page_update v%d: %v", v, out)
 		}
 	}
-	got := tagged("page-" + sid + "-updated")
-	if len(got) != notifySenderBurst {
-		t.Fatalf("%d update pushes from one sender; want the cap, %d", len(got), notifySenderBurst)
-	}
-	if got[0].Title != "Page updated: Launch plan (v2)" || got[0].Data["url"] != "/pages/"+sid+"/view?v=2" ||
-		!strings.HasPrefix(got[0].Body, "From ") {
-		t.Fatalf("the first update push: %+v", got[0])
-	}
-	if last := got[len(got)-1]; last.Title != "Page updated: Launch plan (v"+strconv.Itoa(notifySenderBurst+1)+")" {
-		t.Fatalf("the last update push: %+v", last)
-	}
-	if n := strings.Count(logs.String(), "push: dropped tag=page-"+sid+"-updated event="+push.EventPageUpdated); n != 1 {
-		t.Fatalf("%d drop line(s) for the one update past the cap; log:\n%s", n, logs.String())
+	if got := tagged("page-" + sid + "-updated"); len(got) != 0 {
+		t.Fatalf("%d update pushes from one agent; want none: %+v", len(got), got)
 	}
 	if ready := tagged("page-" + sid + "-ready"); len(ready) != 1 {
-		t.Fatalf("page_create's push: %d", len(ready))
+		t.Fatalf("CONTROL: page_create's push: %d; want 1", len(ready))
 	}
 
-	// Another sender's own bucket: a mirrored session's page still pushes.
+	// A mirrored session's page: its create pushes, its update does not.
 	mc := mirrorCaller("host-echo", "sess-1")
 	mctx := f.as(f.owner, authz.ViaMirrorHost)
 	mp := f.toolAs(t, mctx, mc, pageCreateTool, map[string]any{"title": "Session page", "blocks": json.RawMessage(`[{"type":"markdown","text":"a"}]`)})
 	mid := strconv.FormatInt(pnum(mp["page_id"]), 10)
 	update(mc, mctx, pnum(mp["page_id"]), "b")
-	if len(tagged("page-"+mid+"-updated")) != 1 {
-		t.Fatal("another sender's update was capped by the first sender's")
+	if len(tagged("page-"+mid+"-updated")) != 0 || len(tagged("page-"+mid+"-ready")) != 1 {
+		t.Fatal("a mirrored session's page: want its one \"Page ready\" and no update push")
 	}
 
-	// The window rolls: the first sender pushes again.
+	// Past the old cap's window: still nothing.
 	now = now.Add(notifySenderWindow)
 	update(callerOfAgent(f.agent), agentCtx, id, "rolled")
-	if len(tagged("page-"+sid+"-updated")) != notifySenderBurst+1 {
-		t.Fatal("the sender's window did not roll")
-	}
-
-	// Its own toggle: page_updated off silences updates, not new pages.
-	if err := store.SetMuted(f.as(f.owner, authz.ViaSession), []string{push.EventPageUpdated}); err != nil {
-		t.Fatal(err)
-	}
-	update(callerOfAgent(f.agent), agentCtx, id, "muted")
-	if len(tagged("page-"+sid+"-updated")) != notifySenderBurst+1 {
-		t.Fatal("a muted page_updated still pushed")
-	}
-	nid := f.create(t, f.agent, "Second page", `[{"type":"markdown","text":"x"}]`)
-	if len(tagged("page-"+strconv.FormatInt(nid, 10)+"-ready")) != 1 {
-		t.Fatal("muting page_updated also hid a new page")
+	if n := len(tagged("page-" + sid + "-updated")); n != 0 {
+		t.Fatalf("after the window %d update pushes; want none", n)
 	}
 }

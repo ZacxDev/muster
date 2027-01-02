@@ -32,6 +32,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -77,16 +78,20 @@ import (
 	"github.com/ZacxDev/muster/internal/consumerusage"
 	"github.com/ZacxDev/muster/internal/credentials"
 	"github.com/ZacxDev/muster/internal/db"
+	"github.com/ZacxDev/muster/internal/demoseed"
 	"github.com/ZacxDev/muster/internal/devices"
+	"github.com/ZacxDev/muster/internal/errlog"
 	"github.com/ZacxDev/muster/internal/fleet"
 	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/focus"
+	"github.com/ZacxDev/muster/internal/github"
 	"github.com/ZacxDev/muster/internal/githubapp"
 	"github.com/ZacxDev/muster/internal/gotrue"
 	"github.com/ZacxDev/muster/internal/hostjobs"
 	"github.com/ZacxDev/muster/internal/jobs"
 	"github.com/ZacxDev/muster/internal/limitpark"
 	"github.com/ZacxDev/muster/internal/llmproxy"
+	"github.com/ZacxDev/muster/internal/managed"
 	"github.com/ZacxDev/muster/internal/metrics"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/morning"
@@ -99,6 +104,7 @@ import (
 	"github.com/ZacxDev/muster/internal/recents"
 	"github.com/ZacxDev/muster/internal/router"
 	"github.com/ZacxDev/muster/internal/sendqueue"
+	"github.com/ZacxDev/muster/internal/sessionshare"
 	"github.com/ZacxDev/muster/internal/sessionstate"
 	"github.com/ZacxDev/muster/internal/sessiontags"
 	"github.com/ZacxDev/muster/internal/sessionwake"
@@ -107,8 +113,11 @@ import (
 	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/suggest"
 	"github.com/ZacxDev/muster/internal/ui"
+	"github.com/ZacxDev/muster/internal/updatecheck"
+	"github.com/ZacxDev/muster/internal/updatelock"
 	"github.com/ZacxDev/muster/internal/uploads"
 	"github.com/ZacxDev/muster/internal/usageping"
+	"github.com/ZacxDev/muster/internal/waitdone"
 )
 
 const (
@@ -214,6 +223,15 @@ func Main(args []string) int {
 	if len(args) > 0 && args[0] == "vapid" {
 		return runVAPIDCLI(args[1:], os.Stdout, os.Stderr)
 	}
+	// `muster server demo-seed reset|ensure|ask` (internal/demoseed,
+	// docs/demo.md): a public demo's invented content, run by an operator's
+	// CronJob from this image. It refuses any database not named …_demo,
+	// before it connects. Its ask runs
+	// the agents' tools in-process (demoseed_cmd.go), so it reads the server's
+	// whole configuration, the VAPID keys among it.
+	if len(args) > 0 && args[0] == "demo-seed" {
+		return demoseed.Main(args[1:], getenv, os.Stdout, os.Stderr, demoSeedTools(getenv, os.Stderr))
+	}
 	logger := log.New(os.Stdout, "", log.LstdFlags|log.LUTC)
 
 	// One-shot account commands (`muster-server invite --claim-admin`,
@@ -252,9 +270,9 @@ func Main(args []string) int {
 	// Tracing (internal/telemetry): on only when an OTLP endpoint is set.
 	// BEFORE buildApp: the pool's query tracer and the handler's server spans
 	// are decided when they are built.
-	flushTraces, err := telemetry.Setup(ctx, osGetenv, telemetry.Options{Service: "muster-server", Version: api.BuildVersion, Logger: logger})
-	if err != nil {
-		logger.Printf("telemetry: tracing stays off: %v", err)
+	flushTraces, tracingErr := telemetry.Setup(ctx, osGetenv, telemetry.Options{Service: "muster-server", Version: api.BuildVersion, Logger: logger})
+	if tracingErr != nil {
+		logger.Printf("telemetry: tracing stays off: %v", tracingErr)
 	}
 	defer func() { _ = flushTraces(context.Background()) }()
 	db.SetQueryTracer(telemetry.QueryTracer())
@@ -264,6 +282,11 @@ func Main(args []string) int {
 		logger.Fatalf("startup: %v", err)
 	}
 	defer app.Close()
+	// A boot step that failed without stopping the server is the error
+	// log's (it exists only now, with the database).
+	if tracingErr != nil {
+		errlog.Report(errlog.Event{Source: errlog.SourceServer, Kind: "boot.telemetry", Message: tracingErr.Error(), Location: "telemetry.Setup"})
+	}
 
 	if err := app.Run(ctx, nil); err != nil {
 		logger.Fatalf("http server error: %v", err)
@@ -279,6 +302,13 @@ type app struct {
 	logger *log.Logger
 	srv    *api.Server
 	http   *http.Server
+	// errorLog is the error log's recorder and errorStore its table
+	// (internal/errlog): with a database, always. nil without one.
+	errorLog   *errlog.Recorder
+	errorStore errlog.Store
+	// errorReporter sends the error log to an intake (errorreport.go): nil
+	// — the default — unless MUSTER_ERROR_REPORT_URL is set.
+	errorReporter *errlog.Reporter
 	// connect is the second listener that serves ONLY the agent-facing connector
 	// surface (api.OnlyConnectSurface); nil unless MUSTER_CONNECT_PORT is set.
 	connect *http.Server
@@ -325,6 +355,9 @@ type app struct {
 	// usagePing is the anonymous daily heartbeat (usageping.go); nil when it
 	// is off (MUSTER_USAGE_PING=off, DO_NOT_TRACK, or no database).
 	usagePing *usageping.Pinger
+	// updateCheck asks GitHub for the latest release (updatecheck.go); nil
+	// when it is off.
+	updateCheck *updatecheck.Checker
 }
 
 // buildApp wires the whole service from cfg WITHOUT binding a port.
@@ -428,7 +461,12 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		}
 		a.pool = pool
 		ext.DatabaseSource = source
-		if err := db.Migrate(ctx, pool, logger); err != nil {
+		if cfg.NoMigrate {
+			if err := db.CheckCurrent(ctx, pool); err != nil {
+				a.Close()
+				return nil, err
+			}
+		} else if err := db.Migrate(ctx, pool, logger); err != nil {
 			a.Close()
 			return nil, fmt.Errorf("db migrate: %w", err)
 		}
@@ -444,6 +482,7 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		// done / failed / stuck, pushed once per change; RunAgentWatchdog sweeps it.
 		ext.Outcomes = agentoutcome.NewPG(pool)
 		ext.AgentWatchdog = cfg.AgentStuck
+		ext.AgentSleep = cfg.AgentSleep
 		// The request Principal's role comes from users.role (accounts PR 3b);
 		// without this store only user 1 would be admin, by fallback.
 		ext.Users = users.NewPG(pool)
@@ -467,6 +506,8 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		ext.SessionTags = sessiontags.NewPG(pool)
 		// The per-user recently viewed entries (migration 0018): the switcher's Recent.
 		ext.Recents = recents.NewPG(pool)
+		// The Asks page's Done of a waiting window (migration 0243).
+		ext.WaitDone = waitdone.NewPG(pool)
 		// The server-side send queue (migration 0019); RunSendQueue delivers it.
 		ext.SendQueue = sendqueue.NewPG(pool)
 		ext.SendQueueIdle = cfg.SendQueueIdle
@@ -489,6 +530,9 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 			}
 			ext.Pages = ps
 		}
+		// A mirrored session's share links (migration 0211): served only
+		// beside the mirror plugin (api.Server.sessionSharesOn).
+		ext.SessionShares = sessionshare.NewPG(pool)
 		// The ask log (migration 0089): off unless MUSTER_ASK_LOG=1.
 		if cfg.AskLog.On {
 			ext.AskLog = &api.AskLog{Store: asklog.NewPG(pool), TextTTL: cfg.AskLog.TextTTL, JevAtCapture: cfg.AskLog.JevAtCapture}
@@ -541,10 +585,6 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 			// The fleet reader's pull-request states (internal/api fleet_read.go):
 			// the App's own server-side read, behind the reader's two-minute cache.
 			ext.FleetPRStates = gapp
-			// The fleet's CI read (ci_result): the App's own
-			// checks + statuses read, a token of its own (githubapp
-			// CommitChecks).
-			ext.FleetChecks = gapp
 			if ext.Connectors != nil {
 				// Admins, and the listed teams' own agents: the App is the
 				// deployment's (connectors.WithVirtual). ONE predicate,
@@ -693,10 +733,30 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		// The counts and the auto-pause survive a restart (migration 0049).
 		ext.Suggest.Usage = suggest.NewPGUsage(a.pool)
 	}
+	// An ask's headline summary (migration 0220; internal/api
+	// ask_headline.go): the same per-owner OpenRouter key, its own (small)
+	// model, and only for an owner who turned suggested replies on — the
+	// question's text leaves muster for OpenRouter just as a suggestion's
+	// input does. MUSTER_ASK_HEADLINES=off kills it everywhere.
+	ext.AskHeadlines = &suggest.Headliner{Off: cfg.AskHeadlinesOff, Logger: logger, OptedIn: ext.Suggest.OwnerOptedIn,
+		Gen: &suggest.OpenRouter{Key: plane.OpenRouterKey, Missing: credentials.IsNoCredential, Model: cfg.AskHeadlineModel}}
 	if a.pool != nil {
 		// The chief's per-user on/off toggle (migration 0060). Off by default
 		// for a user with no chief agent; see internal/api chief_toggle.go.
 		ext.ChiefPrefs = chiefpref.NewPG(a.pool)
+		// THE CHIEF ON A HOST (MUSTER_CHIEF_RUNTIME=host; api chief_host.go,
+		// migration 0207): the machine each user chose and its spawn record.
+		// Unset, ext.ChiefHost stays nil and nothing of the host chief is
+		// offered anywhere: the opt-in is this one field.
+		if cfg.chiefOnHost() {
+			ext.ChiefHost = chiefpref.NewPG(a.pool)
+			how := envChiefRuntime + "=" + chiefRuntimeHost
+			if cfg.ChiefRuntimeDefaulted {
+				how += ", the default with no " + envAgentProvisioner + "; " + envChiefRuntime + "=" + chiefRuntimeNone + " turns it off"
+			}
+			logger.Printf("chief runtime: HOST (%s) — each user chooses one of their machines under Account → Chief, "+
+				"and muster starts their chief there as a tmux window, as that machine's user", how)
+		}
 		// Each user's notification preferences (migration 0094): off for
 		// everyone until they turn one on; see internal/api notify_prefs.go.
 		ext.NotifyPrefs = notifypref.NewPG(a.pool)
@@ -705,12 +765,18 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		// by the poller (MUSTER_CC_USAGE_POLL), below.
 		ext.CCUsage = ccusage.NewPG(a.pool)
 		// The instance's logo and name (migration 0105): nothing set until an
-		// admin uploads on the Account page; see internal/api branding.go.
+		// admin uploads on Account → Server appearance; see internal/api branding.go.
 		ext.Branding = branding.NewPG(a.pool)
 		// Session state's episodes (migration 0073): off unless
 		// MUSTER_SESSION_STATE=1, and then independent of the chief's nudges.
 		if cfg.SessionState {
 			ext.Episodes = sessionstate.NewPG(a.pool)
+		}
+		// Managed sessions (migration 0272): off unless
+		// MUSTER_MANAGED_SESSIONS=1. A day is counted in the zone the owner's
+		// browser names, else the morning report's.
+		if cfg.ManagedSessions {
+			ext.Managed, ext.ManagedZone = managed.NewPG(a.pool), cfg.MorningReportAt.Loc.String()
 		}
 		// The fleet digest's marks (migration 0148): the "since you last
 		// looked" baseline and the Fleet side chat (internal/api fleet_digest.go).
@@ -718,20 +784,15 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		// The fleet digest (MUSTER_FLEET_DIGEST=1): the card, its routes and
 		// fleet_list's fleet fields. Off by default; it needs a database.
 		ext.FleetDigest = cfg.FleetDigest
-		// Fleet proposals (MUSTER_FLEET_ORCHESTRATION=propose; migration
-		// 0158): the chief's fleet write tools, the digest's cards and the
-		// fleet's action log. Off by default; it needs the digest (config).
-		ext.FleetPropose = cfg.FleetPropose
-		ext.FleetActions = fleet.NewPG(a.pool)
 		// A decision wakes the mirrored session it is for (migration 0177,
 		// internal/api session_wake.go): through the send queue, when
 		// mirroring and the queue are on.
 		ext.SessionWakes = sessionwake.NewPG(a.pool)
 		// The morning report (MUSTER_MORNING_REPORT=1, migration 0161): one
-		// report per owner per day and its push. Off by default; it needs a
-		// database.
+		// report per owner per day, and its push only with
+		// MUSTER_MORNING_REPORT_PUSH=1. Off by default; it needs a database.
 		if cfg.MorningReport {
-			ext.MorningReport = &api.MorningReport{Store: morning.NewPG(a.pool), Schedule: cfg.MorningReportAt}
+			ext.MorningReport = &api.MorningReport{Store: morning.NewPG(a.pool), Schedule: cfg.MorningReportAt, Push: cfg.MorningReportPush}
 		}
 		// The chief's stall nudges (migration 0064): off unless
 		// MUSTER_CHIEF_NUDGES=1, and then shadow for every owner not listed live.
@@ -745,6 +806,10 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 				Classifier:   &chiefnudge.Classifier{Key: plane.OpenRouterKey, Missing: credentials.IsNoCredential}}
 		}
 	}
+	// The chief's automatic primary rollover (chief_primary_rollover.go): on by
+	// default, MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS=0 turns it off. Its sweep
+	// returns at once without the stores it needs.
+	ext.ChiefPrimaryRolloverTokens = cfg.ChiefPrimaryRolloverTokens
 	ccPool, err := buildClaudePool(cfg, plane, marks)
 	if err != nil {
 		a.Close()
@@ -790,6 +855,20 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 			a.Close()
 			return nil, err
 		}
+		// A job whose pull ref lags its pull request asks GitHub's API for the
+		// head (jobPullHeads): through the App when there is one.
+		var heads pullStateReader
+		if gapp, ok := ext.GitHubApp.(*githubapp.App); ok && gapp != nil {
+			heads = gapp
+		}
+		prov.UsePullHeads(jobPullHeads(heads, github.APIBaseURL))
+		// The App's bot as the pods' git author, and which pods reach nothing
+		// public (wireAgentPodFacts).
+		var bot botIdentity
+		if gapp, ok := ext.GitHubApp.(*githubapp.App); ok && gapp != nil {
+			bot = gapp
+		}
+		wireAgentPodFacts(ctx, &ext, prov, bot, logger)
 	}
 	if gw != nil {
 		ext.Gateway = gw
@@ -862,6 +941,13 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 			return nil, err
 		}
 	}
+	// The sliding window's cap, after the window (SetMaxAge refuses one
+	// shorter than it). Zero keeps stepup.MaxAge's default.
+	if cfg.StepUpMaxAge != 0 {
+		if err := stepup.SetMaxAge(cfg.StepUpMaxAge); err != nil {
+			return nil, err
+		}
+	}
 	// The live heartbeat (internal/ui/live.go) is process-wide too: every
 	// stream's server beats at it and every page derives its staleness bounds
 	// from it. Zero keeps the default.
@@ -921,6 +1007,10 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		// from the same store's audit rows.
 		if cfg.TaskRouting {
 			ext.TaskRouting = &api.TaskRouting{DispatchOwners: cfg.ChiefDispatchOwners, DispatchModels: cfg.ChiefDispatchModels}
+			// The officer lane's caps (MUSTER_OFFICER_DISPATCH_LIVE / _PER_DAY;
+			// zero keeps the defaults): counted in the same ledger, apart from
+			// the chief's.
+			pluginStore.WithOfficerLaneCaps(plugins.LaneCaps{Live: cfg.OfficerDispatchLive, PerDay: cfg.OfficerDispatchPerDay})
 			ext.ChiefDispatch = pluginStore
 		}
 		// The namespaces POST /plugin/v1/tasks files tasks by; validated at boot
@@ -949,11 +1039,27 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		// a database, always — shapes and reason codes, never question or
 		// answer text; a failure's pane snapshot redacted and capped.
 		ext.AskAttempts = askattempt.NewPG(a.pool)
+		// The error log (internal/errlog; the Errors page, docs/errors.md):
+		// with a database, always, on this server only. Its recorder is the
+		// process's default too, for the chokepoints with no server at hand
+		// (a goroutine's or a loop's recovered panic).
+		errPG := errlog.NewPG(a.pool)
+		a.errorLog, a.errorStore = errlog.NewRecorder(api.BuildVersion, logger.Printf), errPG
+		errlog.SetDefault(a.errorLog)
+		ext.ErrorLog, ext.ErrorStore = a.errorLog, a.errorStore
+		// Opt-in reporting (errorreport.go): nil unless MUSTER_ERROR_REPORT_URL
+		// is set. And this server as an intake for other installs' reports:
+		// with a database, always (a key of the error-report scope opens it).
+		a.errorReporter = buildErrorReporter(cfg, errPG, errlog.NewPGState(errPG), logger)
+		ext.ErrorReporter, ext.ErrorIntake = a.errorReporter, errlog.NewPGIntake(errPG)
 	}
 	var mirrorSvc *mirror.Service
 	if cfg.Mirror && a.pool != nil {
 		mirrorSvc = mirror.NewService(mirror.NewPG(a.pool), logger)
 		ext.Mirror = mirrorSvc
+		// The chief's Cairn arc read (MUSTER_FLEET_CAIRN=1): read on each
+		// session's own host, so the server holds no Cairn credential.
+		ext.FleetCairn = cfg.FleetCairn
 		// The mirrored sessions' MCP door (POST /mirror/mcp) checks the same tokens.
 		ext.MirrorTokens = mirror.NewPG(a.pool)
 	}
@@ -962,6 +1068,8 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 	// subscriptions are rows; config.validate refuses a partial triple).
 	if cfg.pushConfigured() && a.pool != nil {
 		ext.Push = buildPushService(cfg, a.pool, logger)
+		// Every push sent is recorded (push_log, migration 0255).
+		ext.PushLog = push.NewLogPG(a.pool)
 	}
 
 	// Dictation: the message box's microphone, only with MUSTER_STT_TOKEN.
@@ -985,7 +1093,16 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		a.Close()
 		return nil, err
 	}
+	// Approved content sets keep their media under plugin-content/ (outside
+	// the uploads/ rule's expiry): a lifecycle rule READ from the bucket that
+	// expires them refuses the boot; an unreachable store or a key that cannot
+	// write there is only a warning (checkContentMediaStore).
+	if err := checkContentMediaStore(ctx, ext.Plugins != nil, ext.Uploads, logger); err != nil {
+		a.Close()
+		return nil, err
+	}
 	ext.PagesUploadBytes = cfg.PagesUploadBytes
+	applyPageAssetCaps(cfg)
 
 	srv := api.New(bus, cfg.authConfig(), logger)
 	srv.UseExtensions(ext)
@@ -1032,6 +1149,9 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		// a pushed idle stop, ended the moment the owner takes the window back
 		// (the hub has one slot; MirrorStatusChanged runs both).
 		mirrorSvc.SetStatusNotify(srv.MirrorStatusChanged)
+		// A host's own errors, reported over its tunnel, to the error log
+		// (internal/api errors.go).
+		mirrorSvc.SetHostErrorNotify(srv.MirrorHostError)
 		// The host-dispatch reconciler's two inputs (host_dispatch_reconcile.go):
 		// every agent-spawned frame, late or not, and every applied listing.
 		mirrorSvc.SetSpawnReplyNotify(srv.HostDispatchSpawnReply)
@@ -1047,6 +1167,11 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 			mirrorSvc.SetJobResultNotify(srv.HostJobResult)
 		}
 	}
+	// The Lander (lander.go): the merge queue, when it is configured.
+	if err := enableLander(cfg, srv, a.pool); err != nil {
+		a.Close()
+		return nil, err
+	}
 	// The anonymous usage ping (usageping.go): nil when it is off. Started by
 	// startBackgroundLoops.
 	var hub *mirror.Hub
@@ -1054,6 +1179,19 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		hub = mirrorSvc.Hub()
 	}
 	a.usagePing = buildUsagePinger(cfg, usagePingStore(a.pool), hub, logger)
+	// The update check (updatecheck.go): nil when it is off. The UI shows
+	// the running version either way; only a check's answer can say a newer
+	// one is out. Started by startBackgroundLoops.
+	a.updateCheck = buildUpdateChecker(cfg, logger)
+	if a.updateCheck != nil {
+		srv.UseUpdates(a.updateCheck)
+	}
+	srv.UseDeployMode(cfg.UsagePingDeploy)
+	// One update at a time, server-wide (internal/updatelock): in the audit
+	// log with a database; else this process's own.
+	if a.pool != nil {
+		srv.UseUpdateLock(updatelock.NewPG(a.pool))
+	}
 	if port.Configured() {
 		srv.UseRouter(port)
 	}
@@ -1192,7 +1330,7 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 			return agentprovision.ChiefLLMRouted(ctx, ag, rule)
 		}
 		if err := srv.EnableChiefLLM(api.ChiefLLM{Model: cfg.ChiefLLMModel, Key: cfg.AgentOpenRouterKey, Upstream: upstream,
-			Routed: routed}); err != nil {
+			Routed: routed, ClaudeToken: cfg.ChiefClaudeToken != ""}); err != nil {
 			a.Close()
 			if cfg.chiefCompose() {
 				return nil, fmt.Errorf("%s=%s: %w", envChiefRuntime, chiefRuntimeCompose, err)
@@ -1212,9 +1350,25 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 				envChiefSessionsOpenRouter)
 		}
 		if err := srv.EnableChiefSessionsLLM(api.ChiefSessionsLLM{Key: cs.Key, DailyUSD: cs.DailyUSD, SessionUSD: cs.SessionUSD,
-			Store: chiefusage.NewPG(a.pool)}); err != nil {
+			Store: chiefusage.NewPG(a.pool), FallbackModel: cs.FallbackModel}); err != nil {
 			a.Close()
 			return nil, fmt.Errorf("%s=1: %w", envChiefSessionsOpenRouter, err)
+		}
+	}
+
+	if cfg.CodexContainers.On {
+		if err := enableCodexContainers(srv, cfg.CodexContainers, cfg.AgentCCBypassTasks, a.pool); err != nil {
+			a.Close()
+			return nil, err
+		}
+	}
+
+	// Chat inside a preview (previewchat.go): the minted key, the per-preview
+	// cap and the chats live in the database; it needs the viewer plugins.
+	if cfg.PreviewChat.On {
+		if err := enablePreviewChat(srv, cfg, a.pool, logger); err != nil {
+			a.Close()
+			return nil, err
 		}
 	}
 
@@ -1307,7 +1461,15 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 // caller.
 func officersConfig(cfg config, prov *agentprovision.Adapter) api.OfficersConfig {
 	return api.OfficersConfig{Officers: cfg.Officers, InstallSession: installSessionOn(prov),
-		ImagePullSecret: cfg.OfficerImagePullSecret, AutoRestart: cfg.OfficerAutoRestart}
+		ImagePullSecret: cfg.OfficerImagePullSecret, AutoRestart: cfg.OfficerAutoRestart,
+		// From the provisioner's own spec config: the network an officer's pod
+		// is built with. No provisioner, no pod officers (EnableOfficers
+		// refuses them): false, the fail-closed answer.
+		InstancesReachPublic: prov != nil && prov.OfficerReachesPublicAddresses(),
+		// The same spec config: whether a locked pod reaches muster's
+		// connect surface, where a chat's file is fetched instead
+		// (officer_chat_files.go). No provisioner: false, fail closed.
+		InstancesReachConnect: prov != nil && prov.OfficerReachesConnectSurface()}
 }
 
 func installSessionOn(prov *agentprovision.Adapter) func(func(agents.Agent) (agentspec.ClaudeCodeSession, bool)) {
@@ -1553,6 +1715,16 @@ func (a *app) Run(ctx context.Context, ready func(net.Addr)) error {
 // effect — but it is not zero, and it is why this deployment is
 // single-replica until the gate exists.
 func (a *app) startBackgroundLoops(ctx context.Context) {
+	// The error log's writer (internal/errlog): the one goroutine that writes
+	// what the chokepoints queued.
+	if a.errorLog != nil {
+		a.loop(ctx, "a.errorLog.Run", func(ctx context.Context) { a.errorLog.Run(ctx, a.errorStore) })
+	}
+	// Opt-in error reports (errorreport.go): only when MUSTER_ERROR_REPORT_URL
+	// is set.
+	if a.errorReporter != nil {
+		a.loop(ctx, "a.errorReporter.Run", func(ctx context.Context) { a.errorReporter.Run(ctx, nil) })
+	}
 	// 🔴 THE KICKOFF DELIVERER IS STARTED BEFORE THE pool GUARD, AND THE ORDER IS
 	// NOT INCIDENTAL. It exists only when the adapter was told a kickoff is
 	// deliverable, which already implies a store (buildAgentPlane refuses a
@@ -1632,6 +1804,11 @@ func (a *app) startBackgroundLoops(ctx context.Context) {
 	if a.srv != nil {
 		a.loop(ctx, "a.srv.RunSuggestSweep", func(ctx context.Context) { a.srv.RunSuggestSweep(ctx) })
 	}
+	// The update check (updatecheck.go): one plain request every 6 hours,
+	// nothing waits on it (nil when off). In memory, no database.
+	if a.updateCheck != nil {
+		a.loop(ctx, "a.updateCheck.Run", func(ctx context.Context) { a.updateCheck.Run(ctx) })
+	}
 	if a.pool == nil {
 		return
 	}
@@ -1643,6 +1820,12 @@ func (a *app) startBackgroundLoops(ctx context.Context) {
 		a.loop(ctx, "a.usagePing.Run", func(ctx context.Context) { a.usagePing.Run(ctx) })
 	}
 	a.loop(ctx, "a.srv.RunTaskRetention", func(ctx context.Context) { a.srv.RunTaskRetention(ctx, retentionInterval) })
+	// Approved content sets' media no post can need any more (vetoed, posted,
+	// or the set rejected, suspended or expired) are deleted: no lifecycle
+	// rule may expire them (returns at once without plugins or attachments).
+	// Unguarded at replicas > 1: a delete twice is a no-op and the mark is
+	// conditional on the binding it listed.
+	a.loop(ctx, "a.srv.RunContentMediaSweep", func(ctx context.Context) { a.srv.RunContentMediaSweep(ctx, api.ContentMediaSweepInterval) })
 	// 🔴 ITS OWN LOOP, ON ITS OWN INTERVAL, NOT THE DAILY ONE. A ticker's first
 	// tick lands a full interval in, so on a 24h ticker a pod had to survive a
 	// day to reap even once — upstream, across 11 pod lifetimes, only 2 did, and
@@ -1663,13 +1846,22 @@ func (a *app) startBackgroundLoops(ctx context.Context) {
 	a.loop(ctx, "a.srv.RunRouteTimeouts", func(ctx context.Context) { a.srv.RunRouteTimeouts(ctx, api.RouteSweepInterval) })
 	// The attention queue: lapsed asks expire and leave the owner's devices.
 	a.loop(ctx, "a.srv.RunAttentionSweep", func(ctx context.Context) { a.srv.RunAttentionSweep(ctx, 0) })
+	// The silent signal to paired phones whose summary changed.
+	a.loop(ctx, "a.srv.RunPhoneSignals", func(ctx context.Context) { a.srv.RunPhoneSignals(ctx) })
 	// The ask log's retention (MUSTER_ASK_LOG=1; returns at once when off).
 	a.loop(ctx, "a.srv.RunAskLogSweep", func(ctx context.Context) { a.srv.RunAskLogSweep(ctx, api.AskLogSweepInterval) })
 	// Single sign-on's role re-check: each link about daily (returns at once
 	// when single sign-on is off).
 	a.loop(ctx, "a.srv.RunOIDCRecheck", func(ctx context.Context) { a.srv.RunOIDCRecheck(ctx, api.OIDCRecheckInterval) })
+	// Guest accounts whose full-access links have all ended are removed (returns
+	// at once without GoTrue). Unguarded at replicas > 1: each removal locks and
+	// re-checks the guest's row, so two pods remove it once.
+	a.loop(ctx, "a.srv.RunGuestCleanup", func(ctx context.Context) { a.srv.RunGuestCleanup(ctx, api.GuestCleanupInterval) })
 	// Host dispatches whose host was not seen for a day end (and free their slot).
 	a.loop(ctx, "a.srv.RunHostDispatchSweep", func(ctx context.Context) { a.srv.RunHostDispatchSweep(ctx, api.HostDispatchSweepInterval) })
+	// The chief on a host (MUSTER_CHIEF_RUNTIME=host; returns at once when
+	// off): its window, started again when gone, with no restart loop.
+	a.loop(ctx, "a.srv.RunHostChiefSweep", func(ctx context.Context) { a.srv.RunHostChiefSweep(ctx, api.HostChiefSweepInterval) })
 	// Scheduled host jobs: due crons fired, overdue results called lost
 	// (returns at once while jobs are off). A fire is a compare-and-set on
 	// the job's next fire, so it is never fired twice; but a host is
@@ -1677,11 +1869,26 @@ func (a *app) startBackgroundLoops(ctx context.Context) {
 	// more than one replica a pod not holding the host's connection would
 	// record it offline. The mirror, and so this, needs one replica.
 	a.loop(ctx, "a.srv.RunHostJobScheduler", func(ctx context.Context) { a.srv.RunHostJobScheduler(ctx, api.HostJobScheduleInterval) })
+	// The Lander's queue (returns at once while it is off). Every replica runs
+	// it; one leads, fenced by its table's epoch (internal/lander Store).
+	a.loop(ctx, "a.srv.RunLander", func(ctx context.Context) { a.srv.RunLander(ctx, api.LanderInterval) })
 	// Task claims whose session ended (its window gone from a reporting host)
 	// are released (returns at once without a mirror).
 	a.loop(ctx, "a.srv.RunClaimSweep", func(ctx context.Context) { a.srv.RunClaimSweep(ctx, api.ClaimSweepInterval) })
 	// The chief's stall nudges (MUSTER_CHIEF_NUDGES=1; returns at once when off).
 	a.loop(ctx, "a.srv.RunChiefNudgeSweep", func(ctx context.Context) { a.srv.RunChiefNudgeSweep(ctx, api.ChiefNudgeInterval) })
+	// Managed sessions (MUSTER_MANAGED_SESSIONS=1; returns at once when off).
+	// Unguarded at replicas > 1: each round is recorded under its session's row
+	// lock, where every limit and an earlier check's wait are asked again, and its
+	// message is one unique row. Two pods can each ask the chief once; one counts.
+	a.loop(ctx, "a.srv.RunManagedSweep", func(ctx context.Context) { a.srv.RunManagedSweep(ctx, api.ManagedSweepInterval) })
+	// The chief's automatic primary rollover (returns at once when off: no
+	// threshold, gateway or chat store). Unguarded at replicas > 1 like the
+	// sweeps around it: the switch is the store's one transaction under the
+	// primary row's lock (ErrFreshPrimaryBusy), so two pods roll a chief once.
+	a.loop(ctx, "a.srv.RunChiefPrimaryRollover", func(ctx context.Context) {
+		a.srv.RunChiefPrimaryRollover(ctx, api.ChiefPrimaryRolloverInterval)
+	})
 	// The morning report (MUSTER_MORNING_REPORT=1; returns at once when off).
 	// Unguarded at replicas > 1: a day's report is one row per owner (the
 	// primary key) and its push one conditional claim, so two pods send once.
@@ -1690,6 +1897,11 @@ func (a *app) startBackgroundLoops(ctx context.Context) {
 	// (returns at once with no outcome store). Unguarded at replicas > 1 like
 	// the sweeps above: each verdict is a conditional write, so two pods apply —
 	// and push — it once.
+	// Idle agents sleep, and wake for the next message; starts that found every
+	// slot working go ahead (returns at once with no provisioner). Unguarded at
+	// replicas > 1: a sleep, a wake and each waiting row is claimed by one
+	// conditional write.
+	a.loop(ctx, "a.srv.RunAgentSleep", func(ctx context.Context) { a.srv.RunAgentSleep(ctx) })
 	a.loop(ctx, "a.srv.RunAgentWatchdog", func(ctx context.Context) { a.srv.RunAgentWatchdog(ctx, a.cfg.AgentWatchdogInterval) })
 	// Session state: every session's state and its episodes
 	// (MUSTER_SESSION_STATE=1; returns at once when off).
@@ -1884,6 +2096,10 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 	// The anonymous usage ping (usageping.go), in both directions, and how
 	// to turn it off.
 	l.Print(usagePingBannerLine(a.cfg, a.pool != nil))
+	// The update check (updatecheck.go), in both directions.
+	l.Print(updateCheckBannerLine(a.cfg))
+	// Opt-in error reports (errorreport.go): ON and where to, or OFF.
+	l.Print(errorReportBannerLine(a.cfg, a.pool != nil))
 
 	// The dial guard (internal/safedial), in both directions. It reads the
 	// WIRED guard (ext.DialGuard, set from config.dialGuard), not the variable.
@@ -1916,6 +2132,17 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 			envAgentStuckNoReply, envAgentStuckSilent, envAgentWatchdogInterval)
 	}
 
+	// Idle agents sleep (internal/api agent_sleep.go), in both directions.
+	switch {
+	case ext.Provisioner == nil || ext.Outcomes == nil:
+		l.Printf("agent sleep: OFF — no provisioner or no database, so there is no agent to put to sleep (%s is not read)", envAgentSleepAfter)
+	case a.cfg.AgentSleep.On():
+		l.Printf("agent sleep: ON — an idle agent is stopped after %s once done, %s once failed, %s otherwise, and started again by the "+
+			"next message to it (%s; 0 or off turns it off)", a.cfg.AgentSleep.Done, a.cfg.AgentSleep.Failed, a.cfg.AgentSleep.Idle, envAgentSleepAfter)
+	default:
+		l.Printf("agent sleep: OFF (%s) — an idle agent keeps running until it is stopped", envAgentSleepAfter)
+	}
+
 	// The officer runtime (docs/officers.md), in both directions. Each
 	// declared officer also gets its own `officers: <id> on: …` line from
 	// api.Server.EnableOfficers. It reports the CONFIG: a declared officer the
@@ -1941,6 +2168,7 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 	} else {
 		l.Printf("officers: OFF (%s declares none, and there is no database to declare one in)", envOfficers)
 	}
+	l.Print(landerBanner(a.cfg))
 	// The bounded auto-restart of an officer instance in error
 	// (internal/officers autorestart.go), in both directions.
 	if p := a.cfg.OfficerAutoRestart; p.On() {
@@ -2209,8 +2437,9 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 		l.Printf("mirrored sessions: ENABLED (%s=1) — hosts running muster-mirror dial GET %s with a "+
 			"per-host mirror token (mint one with `muster-server mirror token create <host>`), and their "+
 			"tmux sessions are shown (in memory, to the token owner only) as Mirrored cards whose terminal attaches through that tunnel. "+
-			"Typing into one needs a sign-in from the last %s in that same browser session (%s)",
-			envMirror, mirror.ConnectPath, stepup.WindowText(), envStepUpWindow)
+			"Typing into one needs a sign-in, or a step-up action, from the last %s in that same browser session (%s), "+
+			"and a sign-in from the last %s whatever it did since (%s)",
+			envMirror, mirror.ConnectPath, stepup.WindowText(), envStepUpWindow, stepup.HumanDuration(stepup.MaxAge()), envStepUpMaxAge)
 	} else {
 		l.Printf("mirrored sessions: OFF — %s is unset (or there is no database), so GET %s answers 404, "+
 			"no mirrored session is listed and the plugin's UI is not drawn", envMirror, mirror.ConnectPath)
@@ -2220,6 +2449,9 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 	case ext.Plugins != nil && ext.PluginGateway != nil:
 		l.Printf("plugins: ENABLED (%s=1) — owners mint plugin tokens on /plugins; a plugin POSTs messages to "+
 			"/plugin/v1/messages and each is handed to its owner's chief as a fenced turn", envPlugins)
+	case ext.Plugins != nil && ext.ChiefHost != nil:
+		l.Printf("plugins: ENABLED (%s=1) with the chief on a host (%s=%s): each message is pasted into its owner's chief's window "+
+			"while the host reports it idle, and stays queued otherwise", envPlugins, envChiefRuntime, chiefRuntimeHost)
 	case ext.Plugins != nil:
 		l.Printf("plugins: ENABLED (%s=1) with NO agent gateway (%s): a plugin bound to an officer (Deliver to officer:<id>) is "+
 			"delivered to it; an unbound plugin's messages are stored and stay queued, since no chief can be reached", envPlugins, envAgentGateway)
@@ -2306,6 +2538,17 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 	default:
 		l.Printf("task routing: OFF — %s is unset, so route_to_chief is ignored and the chief has no task-routing tools", envTaskRouting)
 	}
+	if ext.TaskRouting != nil && ext.ChiefDispatch != nil {
+		live, day := a.cfg.OfficerDispatchLive, a.cfg.OfficerDispatchPerDay
+		if live <= 0 {
+			live = plugins.DefaultOfficerLaneLive
+		}
+		if day <= 0 {
+			day = plugins.DefaultOfficerLanePerDay
+		}
+		l.Printf("officer lane: an officer's task starts only from its owner's approval card, in its own lane: at most %d live and %d a day "+
+			"per owner (%s, %s), apart from the chief's", live, day, envOfficerDispatchLive, envOfficerDispatchPerDay)
+	}
 	switch {
 	case ext.ChiefNudge != nil && chiefNudgesProblem(a.cfg, ext) != "":
 		// The registry's verdict, from the same predicate (features.go).
@@ -2329,6 +2572,26 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 	default:
 		l.Printf("chief nudges: OFF — %s is unset", envChiefNudges)
 	}
+	switch why := managedSessionsProblem(a.cfg, ext); {
+	case !a.cfg.ManagedSessions:
+		l.Printf("managed sessions: OFF — %s is unset", envManagedSessions)
+	case why != "":
+		l.Printf("managed sessions: MISCONFIGURED — %s; nothing is sent", why)
+	default:
+		l.Printf("managed sessions: ON (%s=1) — every %s the sessions their owners asked their chief to keep going are looked at, and a saved prompt sent to one that is due",
+			envManagedSessions, api.ManagedSweepInterval)
+	}
+	switch {
+	case ext.ChiefPrimaryRolloverTokens > 0 && ext.Gateway != nil && ext.ChiefUsage != nil:
+		l.Printf("chief primary rollover: ON (%s=%d) — every %s a chief whose primary chat's latest recorded context is over "+
+			"that many tokens is given a fresh primary once it is idle",
+			envChiefPrimaryRolloverTokens, ext.ChiefPrimaryRolloverTokens, api.ChiefPrimaryRolloverInterval)
+	case ext.ChiefPrimaryRolloverTokens > 0:
+		l.Printf("chief primary rollover: INERT — %s=%d but there is no agent gateway or no database to read the chief's usage from",
+			envChiefPrimaryRolloverTokens, ext.ChiefPrimaryRolloverTokens)
+	default:
+		l.Printf("chief primary rollover: OFF — %s=0", envChiefPrimaryRolloverTokens)
+	}
 	switch {
 	case ext.Pages != nil:
 		quota := ext.PagesUploadBytes
@@ -2342,7 +2605,9 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 		l.Printf("shareable pages: ON (%s=1) — agents publish pages for their owner, and ask before a share link goes live unless the owner "+
 			"lets their agents share without asking (a per-owner Account setting); %s; "+
 			"links are served at %s<token>, sandboxed (an opaque origin, no page network); a page's files are kept under %s "+
-			"until it is deleted, %d bytes per page at most (%s)", envPages, reuse, pages.SharePrefix, uploads.PagePrefix, quota, envPagesUploadBytes)
+			"until it is deleted, %d bytes per page at most (%s); a page's author assets at most %d bytes each (%s), %d bytes (%s) and %d (%s) "+
+			"per page", envPages, reuse, pages.SharePrefix, uploads.PagePrefix, quota, envPagesUploadBytes,
+			pages.MaxAssetBytes, envPagesAssetMaxBytes, pages.MaxAssetBytesPerPage, envPagesAssetsMaxBytes, pages.MaxAssetsPerPage, envPagesAssetsMaxCount)
 	case a.cfg.Pages:
 		l.Printf("shareable pages: INERT — %s=1 but there is no database", envPages)
 	default:
@@ -2418,21 +2683,19 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 		l.Printf("fleet digest: OFF — %s is unset", envFleetDigest)
 	}
 	switch {
-	case ext.FleetPropose && ext.Episodes != nil:
-		l.Printf("fleet proposals: ON (%s=propose) — the chief's session_instruct, session_answer, session_wrap, work_reassign and fleet_actions_list "+
-			"tools, and \"Write handoff, then close\" for each finished session (the session-state pass), become cards in the fleet "+
-			"digest; NOTHING is sent until the owner taps Approve; the chief keeps judging stops (its nudges and the per-stop pushes are "+
-			"unchanged)", envFleetOrchestration)
-	case a.cfg.FleetPropose:
-		l.Printf("fleet proposals: INERT — %s=propose but there is no database", envFleetOrchestration)
+	case ext.FleetCairn:
+		l.Printf("fleet cairn: ON (%s=1) — the chief is offered session_arc and session_cairn_search and session_context carries a session's arc, read on "+
+			"the session's own host by its muster-mirror (which needs MUSTER_MIRROR_CAIRN=1 there); this server holds no Cairn credential", envFleetCairn)
+	case a.cfg.FleetCairn:
+		l.Printf("fleet cairn: INERT — %s=1 but the mirror is off (%s, and a database)", envFleetCairn, envMirror)
 	default:
-		l.Printf("fleet proposals: OFF — %s is not propose", envFleetOrchestration)
+		l.Printf("fleet cairn: OFF — %s is unset", envFleetCairn)
 	}
 	switch {
 	case ext.MorningReport != nil:
 		sc := ext.MorningReport.Schedule
-		l.Printf("morning report: ON (%s=1) — one push a day at %02d:%02d %s, only on a day something happened; "+
-			"plan usage %s", envMorningReport, sc.Hour, sc.Minute, morningZoneLine(sc.Loc), morningPlanUsageLine(ext))
+		l.Printf("morning report: ON (%s=1) — one report a day at %02d:%02d %s, %s; "+
+			"plan usage %s", envMorningReport, sc.Hour, sc.Minute, morningZoneLine(sc.Loc), morningPushLine(ext.MorningReport.Push), morningPlanUsageLine(ext))
 	case a.cfg.MorningReport:
 		l.Printf("morning report: INERT — %s=1 but there is no database", envMorningReport)
 	default:
@@ -2806,7 +3069,7 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 			// 🔴 AND THE NAME IS READ OFF THE CONSTRUCTED GATEWAY, NOT OFF THE CONFIG.
 			// An earlier revision printed a.cfg.agentGateway() while its own comment
 			// claimed the line said "which formula this process is using" — a readback
-			// of the REQUEST, not of the object, so a buildGateway that mapped a value
+			// of the REQUEST, not of the object, so a buildGatewayWith that mapped a value
 			// to the wrong Runtime would print the value the operator set and be wrong.
 			// The type assertion is what makes this the object's own answer.
 			//
@@ -2978,6 +3241,7 @@ func checkGitHubApp(ctx context.Context, app *githubapp.App, logger *log.Logger)
 	logins, err := app.Check(cctx)
 	if err != nil {
 		logger.Printf("github app: the boot check FAILED: %v", err)
+		errlog.Report(errlog.Event{Source: errlog.SourceServer, Kind: "boot.github_app", Message: err.Error(), Location: "githubapp.(*App).Check"})
 		return
 	}
 	if r := app.Renames(); len(r) > 0 {
@@ -3038,8 +3302,8 @@ func withInternalHTTP(store connectors.Store, list []*connectors.InternalHTTP, l
 	for _, ih := range list {
 		ih.Logger = logger
 		store = connectors.WithVirtual(store, ih, authz.IsAdmin)
-		logger.Printf("internal_http connector %s: %s under %s (cap %d bytes, timeout %s; admins' agents, approved "+
-			"per agent)", ih.Name(), ih.BaseURL(), ih.PathPrefix(), ih.MaxResponseBytes(), ih.Timeout())
+		logger.Printf("internal_http connector %s: %s %s under %s (cap %d bytes, timeout %s; admins' agents, approved "+
+			"per agent)", ih.Name(), ih.MethodsText(), ih.BaseURL(), ih.PathPrefix(), ih.MaxResponseBytes(), ih.Timeout())
 	}
 	return store
 }
@@ -3071,6 +3335,16 @@ func morningZoneLine(loc *time.Location) string {
 	return fmt.Sprintf("%s (%s)", loc, envMorningReportTZ)
 }
 
+// morningPushLine says, on the morning report's boot line, whether the report
+// is pushed (MUSTER_MORNING_REPORT_PUSH) or only stored for the hub and
+// /morning.
+func morningPushLine(push bool) string {
+	if push {
+		return "pushed only on a day something happened (" + envMorningReportPush + "=1)"
+	}
+	return "NOT PUSHED: it is at /morning (" + envMorningReportPush + " is unset)"
+}
+
 // morningPlanUsageLine says, on the morning report's boot line, whether its
 // plan-usage part has readings to show.
 func morningPlanUsageLine(ext api.Extensions) string {
@@ -3078,4 +3352,13 @@ func morningPlanUsageLine(ext api.Extensions) string {
 		return "NOT TRACKED (" + envCCUsagePoll + " is unset; the report says so)"
 	}
 	return "from the usage poll"
+}
+
+// applyPageAssetCaps sets the page asset caps in force from cfg (each 0 or
+// unset leaves its default): before the server serves a request.
+func applyPageAssetCaps(cfg config) {
+	pages.MaxAssetBytes, pages.MaxAssetBytesPerPage, pages.MaxAssetsPerPage =
+		cmp.Or(cfg.PagesAssetMaxBytes, pages.DefaultMaxAssetBytes),
+		cmp.Or(cfg.PagesAssetsMaxBytes, pages.DefaultMaxAssetBytesPerPage),
+		cmp.Or(cfg.PagesAssetsMaxCount, pages.DefaultMaxAssetsPerPage)
 }

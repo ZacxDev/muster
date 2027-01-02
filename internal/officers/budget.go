@@ -52,8 +52,12 @@ const MaxRoutineKinds = 32
 // Budget is an officer's `daily_budget_usd`, `routine_kinds` and
 // `routine_wake_at`. The zero value caps nothing and batches nothing.
 type Budget struct {
-	// DailyUSD is the spend cap per UTC day; 0 is none.
-	DailyUSD float64
+	// DeclaredUSD is the declared daily_budget_usd (MUSTER_OFFICERS): the
+	// spend cap per UTC day unless its owner set another on its page; 0 is
+	// none. 🔴 NOT THE CAP: the cap is Officer.DailyBudget, which applies the
+	// page's limit and today's raise over it. Read it only to SAY what was
+	// declared.
+	DeclaredUSD float64
 	// RoutineKinds is the item kinds batched into the daily routine wake,
 	// sorted and distinct; empty batches nothing.
 	RoutineKinds []string
@@ -81,7 +85,7 @@ func parseBudget(o Officer, d declared) (Budget, error) {
 	if v := d.DailyBudgetUSD; math.IsNaN(v) || v < 0 || v > MaxLLMDailyBudgetUSD {
 		return b, fieldErr("daily_budget_usd", fmt.Errorf("officer %s: daily_budget_usd %v is not in [0, %v] (0 is no cap)", o.ID, v, MaxLLMDailyBudgetUSD))
 	}
-	b.DailyUSD = d.DailyBudgetUSD
+	b.DeclaredUSD = d.DailyBudgetUSD
 	if len(d.RoutineKinds) > MaxRoutineKinds {
 		return b, fieldErr("routine_kinds", fmt.Errorf("officer %s: routine_kinds lists %d kinds, over %d", o.ID, len(d.RoutineKinds), MaxRoutineKinds))
 	}
@@ -142,46 +146,83 @@ func (o Officer) BypassesBudget(it Item) bool {
 	return it.Origin == OriginOwner && !o.IsRoutineKind(it.Kind)
 }
 
-// OverBudget reports whether spent has reached o's daily budget. An officer
-// with no budget is never over it.
-func (o Officer) OverBudget(spent float64) bool {
-	return o.Budget.DailyUSD > 0 && spent >= o.Budget.DailyUSD
+// DailyCap is what an officer's owner stored over its declared daily budget,
+// as read for one UTC day: Limit, the daily limit set on its page
+// (officer_defs.daily_limit_usd, nil for none: the declared one applies; 0 is
+// no limit), and Raise, today's "Raise cap for today" (officer_cap_raises; 0
+// for none). The zero value is "nothing stored".
+type DailyCap struct {
+	Limit *float64
+	Raise float64
 }
 
-// WithRaisedCap is o with its daily budget for one UTC day raised to usd (its
-// owner's "Raise cap for today", builtin.Store.RaiseCapToday). THE rule for a
-// raise: it only ever RAISES — usd at or below the declared budget changes
-// nothing, and an officer with no budget (0, uncapped) is never given one.
-// Every reader of a raise (the wake loop, the claim, the pages) applies it
-// through here, then asks OverBudget.
-func (o Officer) WithRaisedCap(usd float64) Officer {
-	if o.Budget.DailyUSD > 0 && usd > o.Budget.DailyUSD {
-		o.Budget.DailyUSD = usd
+// DailyBudget is THE daily spend cap of o under c, in USD (0: none) — the
+// ONE accessor every reader of a budget goes through (the wake loop, the
+// claim, a raise, the pages), so a limit set on the page cannot be bypassed
+// by a reader that read the declared value instead:
+//
+//   - the limit set on its page when there is one, else the declared
+//     daily_budget_usd;
+//   - raised to today's raise when that is higher. A raise only ever RAISES:
+//     at or below the limit it changes nothing, and an officer with no limit
+//     (0, uncapped) is never given one.
+func (o Officer) DailyBudget(c DailyCap) float64 {
+	b := o.Budget.DeclaredUSD
+	if c.Limit != nil {
+		b = *c.Limit
 	}
-	return o
+	if b > 0 && c.Raise > b {
+		return c.Raise
+	}
+	return b
 }
 
-// RaisedCapBackend is a backend whose officer's daily budget its owner may
-// raise for one UTC day (builtin.Backend): the raised cap for now's UTC day,
-// 0 for none.
-type RaisedCapBackend interface {
-	RaisedCapToday(ctx context.Context, now time.Time) (float64, error)
+// RaiseStep is one raise's worth under c: o's daily limit without today's
+// raise (the page's, else the declared one). 0: there is no budget to raise.
+func (o Officer) RaiseStep(c DailyCap) float64 {
+	return o.DailyBudget(DailyCap{Limit: c.Limit})
 }
 
-// raisedCapReader is the part of the loop's HQ that reads a raise
-// (Backends.RaisedCapToday), asserted so an HQ without it raises nothing.
-type raisedCapReader interface {
-	RaisedCapToday(ctx context.Context, o Officer, now time.Time) (float64, error)
+// UnreadableCapHolds reports whether o is held back when what its owner
+// stored over its declared budget (DailyCap: the page's limit, today's raise)
+// cannot be read: only when it is declared with a budget. The failed read
+// cannot say whether a limit is stored, so the declared budget decides — a
+// lower stored limit may be in force (hold, fail closed); an officer declared
+// with none is not held for a budget it may never have been given. THE one
+// rule the wake loop and the claim (builtin budgetGate) both read.
+func (o Officer) UnreadableCapHolds() bool {
+	return o.DailyBudget(DailyCap{}) > 0
 }
 
-// RaisedCapToday is o's raised cap for now's UTC day through its backend; 0
-// when the backend has none or raises nothing.
-func (h *Backends) RaisedCapToday(ctx context.Context, o Officer, now time.Time) (float64, error) {
-	rb, ok := h.Backend(o).(RaisedCapBackend)
+// OverBudget reports whether spent has reached o's daily budget under c
+// (DailyBudget). An officer with no budget is never over it.
+func (o Officer) OverBudget(c DailyCap, spent float64) bool {
+	b := o.DailyBudget(c)
+	return b > 0 && spent >= b
+}
+
+// DailyCapBackend is a backend whose officer's owner may store a daily limit
+// and a raise for today over its declared budget (builtin.Backend): what is
+// stored for now's UTC day (DailyCap).
+type DailyCapBackend interface {
+	DailyCapToday(ctx context.Context, now time.Time) (DailyCap, error)
+}
+
+// dailyCapReader is the part of the loop's HQ that reads what an owner stored
+// over the declared budget (Backends.DailyCapToday), asserted so an HQ
+// without it stores nothing (the declared budget applies).
+type dailyCapReader interface {
+	DailyCapToday(ctx context.Context, o Officer, now time.Time) (DailyCap, error)
+}
+
+// DailyCapToday is what o's owner stored over its declared budget for now's
+// UTC day, through its backend; nothing when the backend keeps none.
+func (h *Backends) DailyCapToday(ctx context.Context, o Officer, now time.Time) (DailyCap, error) {
+	rb, ok := h.Backend(o).(DailyCapBackend)
 	if !ok {
-		return 0, nil
+		return DailyCap{}, nil
 	}
-	return rb.RaisedCapToday(ctx, now)
+	return rb.DailyCapToday(ctx, now)
 }
 
 // BudgetBackend is a backend that can say what its officer has spent on

@@ -1,6 +1,7 @@
 package mirror
 
 import (
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -11,8 +12,9 @@ import (
 // it changes (TypeSpawnReady), so muster can tell — before it asks — whether a
 // host officer's start would land, and say why not:
 //
-//   - its -agent-spawn-repos allow-list (Repos) and whether it starts an
-//     officer with no repository in a scratch directory (Scratch);
+//   - its -agent-spawn-repos allow-list (Repos), whether it starts an
+//     officer with no repository in a scratch directory (Scratch), and whether
+//     it starts the chief itself there (Chief);
 //   - whether claude resolves on the tmux server's PATH, or -claude-path
 //     (Claude, ClaudeDetail);
 //   - whether that claude is logged in (Login): Claude Code's own `claude auth
@@ -68,11 +70,29 @@ type SpawnReadiness struct {
 	// a private scratch directory of its own (any host with -agent-spawn; an
 	// older muster-mirror sends false).
 	Scratch bool `json:"scratch,omitempty"`
+	// Chief: the host starts THE CHIEF itself in a scratch directory (a
+	// prompt beginning with ChiefSpawnPreface; three components PR 5a). An
+	// older muster-mirror sends false, and refuses such a spawn.
+	Chief bool `json:"chief,omitempty"`
+	// ChiefNoMCP: the host would start the chief but its MCP endpoint
+	// (-mcp-listen) is not up, without which it refuses the chief's spawn
+	// (Chief is false). An older muster-mirror never sends it.
+	ChiefNoMCP bool `json:"chiefNoMCP,omitempty"`
+	// Update: the host starts an UPDATE agent in a scratch directory (a
+	// prompt beginning with UpdateSpawnPreface). An older muster-mirror sends
+	// false, and refuses such a spawn.
+	Update bool `json:"update,omitempty"`
 	// Claude is ClaudeFound or ClaudeMissing; ClaudeDetail why it is missing.
 	Claude       string `json:"claude"`
 	ClaudeDetail string `json:"claudeDetail,omitempty"`
 	// Login is LoginYes, LoginNo or LoginUnknown.
 	Login string `json:"login"`
+	// Standing is each runtime beside Claude Code that the host starts the
+	// chief, an officer's instance or an update agent as (SpawnSpec.Kinds), by
+	// name, and its login: LoginYes, LoginNo or LoginUnknown. A muster-mirror
+	// that starts Codex for the chief's own agents alone sends none. The chief
+	// needs Chief beside it, whatever it runs as.
+	Standing map[string]string `json:"standing,omitempty"`
 }
 
 // readyRepoRE is an allow-list entry's shape as muster keeps it: an
@@ -87,7 +107,7 @@ func CleanSpawnReady(r *SpawnReadiness) *SpawnReadiness {
 	if r == nil {
 		return nil
 	}
-	out := SpawnReadiness{Scratch: r.Scratch, Unavailable: capText(r.Unavailable, MaxReadyDetail), Repos: []string{},
+	out := SpawnReadiness{Scratch: r.Scratch, Chief: r.Chief, ChiefNoMCP: r.ChiefNoMCP, Update: r.Update, Unavailable: capText(r.Unavailable, MaxReadyDetail), Repos: []string{},
 		Claude: r.Claude, ClaudeDetail: capText(r.ClaudeDetail, MaxReadyDetail), Login: r.Login}
 	for _, e := range r.Repos {
 		e = strings.ToLower(strings.TrimSpace(e))
@@ -98,12 +118,24 @@ func CleanSpawnReady(r *SpawnReadiness) *SpawnReadiness {
 	if out.Claude != ClaudeFound {
 		out.Claude = ClaudeMissing
 	}
-	switch out.Login {
-	case LoginYes, LoginNo:
-	default:
-		out.Login = LoginUnknown
+	out.Login = cleanLogin(out.Login)
+	for name, login := range r.Standing {
+		if spec, ok := SpawnSpecOf(name); ok && name != SpawnRuntimeClaude && len(spec.Kinds) > 0 {
+			if out.Standing == nil {
+				out.Standing = map[string]string{}
+			}
+			out.Standing[name] = cleanLogin(login)
+		}
 	}
 	return &out
+}
+
+// cleanLogin is a host's word on a login as muster keeps it.
+func cleanLogin(s string) string {
+	if s == LoginYes || s == LoginNo {
+		return s
+	}
+	return LoginUnknown
 }
 
 // capText is s, trimmed, at most n bytes on a rune boundary.
@@ -137,7 +169,7 @@ func (r *SpawnReadiness) clone() *SpawnReadiness {
 		return nil
 	}
 	c := *r
-	c.Repos = slices.Clone(r.Repos)
+	c.Repos, c.Standing = slices.Clone(r.Repos), maps.Clone(r.Standing)
 	return &c
 }
 
@@ -146,6 +178,6 @@ func (r *SpawnReadiness) Same(o *SpawnReadiness) bool {
 	if r == nil || o == nil {
 		return r == nil && o == nil
 	}
-	return r.Unavailable == o.Unavailable && slices.Equal(r.Repos, o.Repos) && r.Scratch == o.Scratch &&
-		r.Claude == o.Claude && r.ClaudeDetail == o.ClaudeDetail && r.Login == o.Login
+	return r.Unavailable == o.Unavailable && slices.Equal(r.Repos, o.Repos) && r.Scratch == o.Scratch && r.Chief == o.Chief && r.ChiefNoMCP == o.ChiefNoMCP && r.Update == o.Update &&
+		r.Claude == o.Claude && r.ClaudeDetail == o.ClaudeDetail && r.Login == o.Login && maps.Equal(r.Standing, o.Standing)
 }

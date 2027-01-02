@@ -152,6 +152,45 @@ func NormalizeHandle(handle string) (string, error) {
 	return h, nil
 }
 
+// VenueWhatsApp is the WhatsApp venue (internal/plugins' VenueWhatsApp: the
+// two must agree), whose handles are JIDs (NormalizeVenueHandle).
+const VenueWhatsApp = "whatsapp"
+
+// WhatsAppServer is the server part of a person's canonical WhatsApp JID.
+const WhatsAppServer = "s.whatsapp.net"
+
+// whatsappUserRE is a JID's user part as a phone number in E.164 digits (no
+// "+", no leading 0, 5-15 digits), with an optional device suffix ":<n>".
+var whatsappUserRE = regexp.MustCompile(`^([1-9][0-9]{4,14})(?::[0-9]{1,3})?$`)
+
+// NormalizeVenueHandle is handle as a contact of venue stores it — THE rule
+// both the inbound engagement (RecordEngagementTx) and the outreach guard
+// (a DM's target.handle) apply, so the two meet on one contact.
+//
+// On VenueWhatsApp a handle is a person's JID, canonical as
+// "<digits>@s.whatsapp.net": a leading "+" is dropped, a device suffix
+// (":<n>") is dropped, the legacy server "c.us" becomes "s.whatsapp.net", and
+// a bare phone number gets the server. Anything else — a group (@g.us), a
+// linked id (@lid), a broadcast or newsletter, a number that is not E.164
+// digits — is refused, so no two spellings of one person are two contacts
+// and nothing that is not one person is a contact. Every other venue:
+// NormalizeHandle.
+func NormalizeVenueHandle(venue, handle string) (string, error) {
+	if venue != VenueWhatsApp {
+		return NormalizeHandle(handle)
+	}
+	h := strings.ToLower(strings.TrimSpace(handle))
+	user, server, hasServer := strings.Cut(h, "@")
+	if hasServer && server != WhatsAppServer && server != "c.us" {
+		return "", fmt.Errorf("%w: a whatsapp handle is a person's JID, <digits>@%s (not @%s)", ErrInvalid, WhatsAppServer, server)
+	}
+	m := whatsappUserRE.FindStringSubmatch(strings.TrimPrefix(user, "+"))
+	if m == nil {
+		return "", fmt.Errorf("%w: a whatsapp handle is a person's JID, <digits>@%s, the number in E.164 digits", ErrInvalid, WhatsAppServer)
+	}
+	return m[1] + "@" + WhatsAppServer, nil
+}
+
 // ValidRef reports whether r is an upstream reference: 1-200 bytes of UTF-8
 // with no space, control or invisible character (it is matched exactly).
 func ValidRef(r string) bool {
@@ -384,7 +423,7 @@ type EngagementResult struct {
 func (s *Store) RecordEngagementTx(ctx context.Context, tx pgx.Tx, owner int64, officer, venue string, p Person, e Engagement,
 	src EngagementSource, now time.Time) (EngagementResult, error) {
 	var out EngagementResult
-	handle, err := NormalizeHandle(p.Handle)
+	handle, err := NormalizeVenueHandle(venue, p.Handle)
 	if err != nil {
 		return out, err
 	}
@@ -673,7 +712,7 @@ const MaxContactEvents = 50
 // ContactGet is owner's officer's contact (venue, handle) and its newest n
 // events (at most MaxContactEvents). ErrNotFound when there is none.
 func (s *Store) ContactGet(ctx context.Context, owner int64, officer, venue, handle string, n int) (Contact, []ContactEvent, error) {
-	h, err := NormalizeHandle(handle)
+	h, err := NormalizeVenueHandle(venue, handle)
 	if err != nil {
 		return Contact{}, nil, err
 	}
@@ -728,6 +767,10 @@ type ContactFilter struct {
 	HandlePrefix string `json:"handle_prefix,omitempty"`
 	// EngagedSince keeps those who engaged at or after it.
 	EngagedSince *time.Time `json:"engaged_since,omitempty"`
+	// EngagedBefore keeps those who last engaged strictly before it: with
+	// the list's newest-engaged-first order, a page's last last_engaged is
+	// the next page's EngagedBefore.
+	EngagedBefore *time.Time `json:"engaged_before,omitempty"`
 	// Limit bounds the list (default and at most MaxContactsListed).
 	Limit int `json:"limit,omitempty"`
 }
@@ -769,6 +812,9 @@ func (s *Store) ContactsList(ctx context.Context, owner int64, officer string, f
 	if f.EngagedSince != nil {
 		add("last_engaged >= ?", *f.EngagedSince)
 	}
+	if f.EngagedBefore != nil {
+		add("last_engaged < ?", *f.EngagedBefore)
+	}
 	limit := f.Limit
 	if limit <= 0 || limit > MaxContactsListed {
 		limit = MaxContactsListed
@@ -784,6 +830,133 @@ func (s *Store) ContactsList(ctx context.Context, owner int64, officer string, f
 		out = []Contact{}
 	}
 	return out, err
+}
+
+// PostEngagementKinds are the inbound kinds EngagementByPost counts, in the
+// order its counts name them. A block and the officer's own outreach are not
+// engagement with a post.
+var PostEngagementKinds = []string{EventReply, EventNestedReply, EventQuote, EventMention, EventLike, EventRepost, EventFollow, EventDMIn}
+
+// PostEngagementFilter narrows EngagementByPost.
+type PostEngagementFilter struct {
+	// Since keeps events at or after it (zero: DefaultPostEngagementSince
+	// before now).
+	Since time.Time
+	// Venue keeps one venue's ("" all).
+	Venue string
+	// Limit bounds the posts (default DefaultPostsListed, at most
+	// MaxPostsListed); the row not tied to a post is outside it.
+	Limit int
+}
+
+// EngagementByPost's bounds.
+const (
+	DefaultPostEngagementSince = 14 * 24 * time.Hour
+	DefaultPostsListed         = 50
+	MaxPostsListed             = 200
+	// MaxPostHandles bounds the handles a post's row names.
+	MaxPostHandles = 5
+)
+
+// PostEngagement is the engagement with one of the owner's posts (or, with
+// an empty OurPostRef, every event not tied to one): counts per kind and the
+// most active handles. 🔴 NO WORDS of the people's: handles and counts only.
+type PostEngagement struct {
+	// Venue is the post's venue; on the row not tied to a post, the venue of
+	// its events when they share one, else "".
+	Venue      string         `json:"venue"`
+	OurPostRef string         `json:"our_post_ref"`
+	Counts     map[string]int `json:"counts"`
+	Total      int            `json:"total"`
+	FirstAt    time.Time      `json:"first_at"`
+	LastAt     time.Time      `json:"last_at"`
+	// Handles are at most MaxPostHandles of the people who engaged, the most
+	// events first (then the most recent, then the handle).
+	Handles []string `json:"handles"`
+}
+
+// EngagementByPost is owner's officer's inbound engagement since f.Since,
+// one row per (venue, our_post_ref), the most recent last event first — and,
+// apart, the row of the events not tied to a post (nil when there are none).
+// Scoped exactly as ContactsList: the contact's owner_id and officer.
+func (s *Store) EngagementByPost(ctx context.Context, owner int64, officer string, f PostEngagementFilter, now time.Time) ([]PostEngagement, *PostEngagement, error) {
+	since := f.Since
+	if since.IsZero() {
+		since = now.Add(-DefaultPostEngagementSince)
+	}
+	limit := f.Limit
+	if limit <= 0 {
+		limit = DefaultPostsListed
+	}
+	if limit > MaxPostsListed {
+		limit = MaxPostsListed
+	}
+	args := []any{owner, officer, PostEngagementKinds, since}
+	venue := ""
+	if f.Venue != "" {
+		args = append(args, f.Venue)
+		venue = " AND c.venue = $" + strconv.Itoa(len(args))
+	}
+	args = append(args, limit)
+	lim := "$" + strconv.Itoa(len(args))
+	counts := ""
+	for _, k := range PostEngagementKinds {
+		counts += ", count(*) FILTER (WHERE kind = '" + k + "')"
+	}
+	// One aggregate: the events of the officer's own contacts, grouped by
+	// post (the untied ones under one key, whatever their venue); each
+	// group's handles ranked by their events in it. The tied posts are
+	// limited; the untied row (at most one) always rides along.
+	q := `WITH ev AS (
+			SELECT CASE WHEN e.our_post_ref IS NULL THEN '' ELSE c.venue END AS gvenue, c.venue,
+				coalesce(e.our_post_ref, '') AS post, e.kind, e.at, c.handle
+			FROM officer_contact_events e
+			JOIN officer_contacts c ON c.id = e.contact_id AND c.owner_id = e.owner_id
+			WHERE c.owner_id = $1 AND c.officer = $2 AND e.owner_id = $1
+				AND e.draft_id IS NULL AND e.kind = ANY($3) AND e.at >= $4` + venue + `
+		), posts AS (
+			SELECT gvenue, post, CASE WHEN count(DISTINCT venue) = 1 THEN min(venue) ELSE '' END AS venue` + counts + `,
+				count(*) AS total, min(at) AS first_at, max(at) AS last_at
+			FROM ev GROUP BY gvenue, post
+		), ranked AS (
+			(SELECT * FROM posts WHERE post <> '' ORDER BY last_at DESC, gvenue, post LIMIT ` + lim + `)
+			UNION ALL
+			(SELECT * FROM posts WHERE post = '')
+		)
+		SELECT r.*, coalesce((SELECT array_agg(h.handle ORDER BY h.n DESC, h.last DESC, h.handle) FROM (
+				SELECT handle, count(*) AS n, max(at) AS last FROM ev
+				WHERE ev.gvenue = r.gvenue AND ev.post = r.post
+				GROUP BY handle ORDER BY n DESC, last DESC, handle LIMIT ` + strconv.Itoa(MaxPostHandles) + `) h), '{}')
+		FROM ranked r ORDER BY r.last_at DESC, r.gvenue, r.post`
+	rows, err := s.pool.Query(ctx, q, args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	posts := []PostEngagement{}
+	var untied *PostEngagement
+	for rows.Next() {
+		var gvenue string
+		p := PostEngagement{Counts: map[string]int{}}
+		n := make([]int, len(PostEngagementKinds))
+		dest := []any{&gvenue, &p.OurPostRef, &p.Venue}
+		for i := range n {
+			dest = append(dest, &n[i])
+		}
+		dest = append(dest, &p.Total, &p.FirstAt, &p.LastAt, &p.Handles)
+		if err := rows.Scan(dest...); err != nil {
+			return nil, nil, err
+		}
+		for i, k := range PostEngagementKinds {
+			p.Counts[k] = n[i]
+		}
+		if p.OurPostRef == "" {
+			untied = &p
+			continue
+		}
+		posts = append(posts, p)
+	}
+	return posts, untied, rows.Err()
 }
 
 // ContactNote is what an officer writes on a contact (ContactNoteBy): each
@@ -805,7 +978,7 @@ var ErrMarkOnly = errors.New("builtin: an officer only sets a mark; its owner cl
 // (venue, handle). ErrNotFound when there is none; ErrMarkOnly for a mark set
 // false.
 func (s *Store) NoteContact(ctx context.Context, owner int64, officer, venue, handle string, n ContactNote, now time.Time) (Contact, error) {
-	h, err := NormalizeHandle(handle)
+	h, err := NormalizeVenueHandle(venue, handle)
 	if err != nil {
 		return Contact{}, err
 	}
@@ -858,7 +1031,7 @@ type FlagsSet struct {
 // SetContactFlags is the OWNER's change to its officer's contact's marks:
 // do-not-contact on (reason "owner") or off, bot and hostile either way.
 func (s *Store) SetContactFlags(ctx context.Context, owner int64, officer, venue, handle string, f FlagsSet, now time.Time) (Contact, error) {
-	h, err := NormalizeHandle(handle)
+	h, err := NormalizeVenueHandle(venue, handle)
 	if err != nil {
 		return Contact{}, err
 	}
@@ -879,7 +1052,7 @@ func (s *Store) SetContactFlags(ctx context.Context, owner int64, officer, venue
 // draft still naming it can then never be approved or sent
 // (ContactBlockedTx fails closed). ErrNotFound when there is none.
 func (s *Store) DeleteContact(ctx context.Context, owner int64, officer, venue, handle string) error {
-	h, err := NormalizeHandle(handle)
+	h, err := NormalizeVenueHandle(venue, handle)
 	if err != nil {
 		return err
 	}
@@ -989,7 +1162,7 @@ func (s *Store) OutreachGuardTx(ctx context.Context, tx pgx.Tx, owner int64, o O
 		}
 	}
 	if o.Handle != "" {
-		h, err := NormalizeHandle(o.Handle)
+		h, err := NormalizeVenueHandle(o.Venue, o.Handle)
 		if err != nil {
 			return Contact{}, err
 		}

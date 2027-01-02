@@ -270,7 +270,7 @@ func TestTheOfficerPageListsItsContent(t *testing.T) {
 	rec := w.do("GET", officersPagePath+"/"+builtinOfficerID, "", func(r *http.Request) { r.Header.Set("Cookie", sessionCookieFor(w.srv)) })
 	body := rec.Body.String()
 	for _, want := range []string{`id="` + officerContentID + `"`, `data-officer-content-set="` + strconv.FormatInt(w.set.ID, 10) + `"`,
-		`data-content-state="` + plugins.ContentStateWaitingMedia + `"`, "waiting for media", "data-content-suspend"} {
+		`data-content-state="` + plugins.ContentStateWaitingMedia + `"`, "Waiting for media", "data-content-suspend"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the officer page (%d) lacks %q", rec.Code, want)
 		}

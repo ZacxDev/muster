@@ -89,7 +89,7 @@ for (const size of sizes) {
       await expect(step(5)).toBeVisible();
       await expect(step(5).locator('input[name=cap]:checked')).toHaveCount(0);
       await next.click();
-      // 6. Review: the answers, and Start in Shadow chosen.
+      // 6. Review: the answers, and Trial run chosen.
       await expect(step(6)).toBeVisible();
       await expect(page.locator('#wizard-review')).toContainText(name);
       await expect(page.locator('#wizard-review')).toContainText('Only when you give it work');
@@ -104,6 +104,10 @@ for (const size of sizes) {
       // No Shadow / Live button (the operator): Shadow is a setting.
       await expect(page.locator('form[action$="/mode"]')).toHaveCount(0);
       await expect(page.locator('#officer-edit')).toBeVisible();
+      // How it runs: no schedule, said on top; the schedules fold under one
+      // disclosure.
+      await expect(page.locator('#officer-schedules [data-next-run]')).toContainText('Not scheduled');
+      await page.locator('#officer-schedules-more > summary').click();
       await expect(page.locator('#officer-schedules-none')).toBeVisible();
       await noSidewaysScroll(page);
 
@@ -111,20 +115,32 @@ for (const size of sizes) {
       await page.goto('/officers');
       const row = page.locator(`#officers-mine [data-officer="${id}"]`);
       await expect(row).toBeVisible();
-      await expect(row.locator('a')).toHaveText(name);
-      await row.locator('a').click();
+      // The officer page's layout (operator walkthrough: "not using the full
+      // width"): the list's section spans its column, never a card-grid cell
+      // (at 1280 the grid held it to half the column).
+      const span = await page.locator('#officers-mine').evaluate((el) => {
+        const main = el.closest('main') as HTMLElement;
+        const cs = getComputedStyle(main);
+        const inner = main.getBoundingClientRect().width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+        return { section: el.getBoundingClientRect().width, inner };
+      });
+      expect(span.section, 'the Officers section spans the column').toBeGreaterThanOrEqual(span.inner - 1);
+      await expect(row.locator('a[data-officer-open]')).toHaveText(name);
+      await row.locator('a[data-officer-open]').click();
       await page.waitForURL((u) => u.pathname === `/officers/${id}`);
 
-      // Pause, then resume: the Needs-you section's run controls.
-      await page.click('#officer-run button:has-text("Pause")');
+      // Pause, then resume: the Budget card's run controls, icon buttons
+      // named by their aria-label.
+      await page.getByRole('button', { name: 'Pause', exact: true }).click();
       await page.waitForURL((u) => u.searchParams.get('notice') === 'paused');
-      await expect(page.locator('#officer-run button', { hasText: 'Resume' })).toBeVisible();
-      await page.click('#officer-run button:has-text("Resume")');
+      await expect(page.locator('#officer-run button[aria-label="Resume"]')).toBeVisible();
+      await page.getByRole('button', { name: 'Resume', exact: true }).click();
       await page.waitForURL((u) => u.searchParams.get('notice') === 'resumed');
-      await expect(page.locator('#officer-run button', { hasText: 'Pause' })).toBeVisible();
+      await expect(page.locator('#officer-run button[aria-label="Pause"]')).toBeVisible();
 
-      // Delete: only with its id typed.
-      await page.fill('#officer-delete-confirm', id);
+      // Delete: folded, and only with its name typed (UI audit B5).
+      await page.locator('#officer-delete > summary').click();
+      await page.fill('#officer-delete-confirm', name);
       await page.click('#officer-delete button[type=submit]');
       await page.waitForURL((u) => u.pathname === '/officers' && u.searchParams.get('notice') === 'deleted');
       await expect(page.locator('#officer-notice')).toBeVisible();
@@ -137,7 +153,7 @@ for (const size of sizes) {
       try {
         const made = await fetch(`${baseURL}/api/officers/declared`, {
           method: 'POST', headers: { Authorization: `Bearer ${hookToken}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: hid, name: 'E2E host keeper', charter: 'Summarise the queue. Never post.', runtime: 'host', host: 'e2e-laptop', mode: 'shadow' }),
+          body: JSON.stringify({ policy: { starter_prompts: ['What are you working on?', 'What is waiting on me?', 'What did you do today?'] }, id: hid, name: 'E2E host keeper', charter: 'Summarise the queue. Never post.', runtime: 'host', host: 'e2e-laptop', mode: 'shadow' }),
         });
         expect(made.status, 'the host officer is declared').toBe(201);
         await page.goto(`/officers/${hid}/edit`);

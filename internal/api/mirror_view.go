@@ -67,6 +67,10 @@ func (s *Server) handleMirrorViewPage(w http.ResponseWriter, r *http.Request) {
 	op := s.openPhases(r, openViewMirror, openPartDocument, "host", q.Get("host"), "session", q.Get("session"), "window", q.Get("window"))
 	outcome := telemetry.ReasonOK
 	defer func() { op.finish(outcome) }()
+	// The stream's mark, read BEFORE the header's asks badge and the nav's
+	// counts are: the badge's live script skips its first re-read when the
+	// stream's hello matches it (ui.AttentionLiveScript).
+	asksMark := s.streamMark(r.Context())
 	h, e, _, redirect, ok := s.mirrorEntry(r.WithContext(op.begin("entry")), q.Get("host"), q.Get("session"), q.Get("window"))
 	if !ok {
 		outcome = "not_found"
@@ -98,11 +102,11 @@ func (s *Server) handleMirrorViewPage(w http.ResponseWriter, r *http.Request) {
 		DictateOff: s.dictatePath() == "", UploadOff: s.uploadPath() == "",
 		FocusHistory: s.mirrorFocusHistoryPath(e.SessionKey()), DraftUser: draftUser(ctx),
 		LiveCopy: e.LiveCopyWarning(),
-		// The header's ⓘ: the window's exact tmux target, its owner's (none
-		// on a team host's session, as no name is).
-		PlaceAddress: placeAddressUnlessTeam(team, e),
 		// What the retired list's card said: "offline", and the host's note.
 		Offline: !h.Online, Note: e.AgentNote}
+	// The header's ⓘ: the window's exact tmux target and its codename, its
+	// owner's (none on a team host's session, as no name is).
+	v.PlaceAddress, v.PlaceAt = placeUnlessTeam(team, e)
 	// 🔴 A WINDOW OF A RUNTIME MUSTER ONLY VIEWS (Caps.Send off) has its
 	// composer drawn disabled, with no queue; every send is refused again at
 	// the hub (lookupAgent) and on the host (the paste guard).
@@ -111,8 +115,8 @@ func (s *Server) handleMirrorViewPage(w http.ResponseWriter, r *http.Request) {
 		case !rt.Caps.Send:
 			v.ViewOnly = rt.Kind
 		case why != "":
-			// 🔴 A GATED SEND THAT CANNOT GO (opencode: the host did not opt in,
-			// or the pane is not launcher-bound) is drawn disabled, saying why,
+			// 🔴 A GATED SEND THAT CANNOT GO (the host did not opt in, or it
+			// cannot confirm which session the pane shows) is drawn disabled, saying why,
 			// with no queue; the hub and the host refuse it again.
 			v.ViewOnly, v.ViewOnlyWhy, v.ViewOnlySetting = rt.Kind, why, mirror.SendOffSetting(h, e)
 		default:
@@ -169,6 +173,12 @@ func (s *Server) handleMirrorViewPage(w http.ResponseWriter, r *http.Request) {
 	}
 	// The rename offer, when the conversation has moved on from its name.
 	v.Drift = s.mirrorDrift(r, e, v.SessionName)
+	// The ⋯'s Share entry: the owner's own session only (session_share.go).
+	if s.sessionSharesOn() {
+		v.Share = sessionSharesPageQuery(e)
+	}
+	// "Keep this session going" (managed_sessions_ui.go).
+	v.Managed, v.ManagedHref = s.managedForView(r.WithContext(op.begin("managed")), e)
 	// The composer's chief mode (view_chief.go): a window whose conversation
 	// muster can name, for an owner whose chief is on.
 	v.Chief = e.SessionKey() != "" && s.viewChiefOffered(op.begin("chief"))
@@ -183,8 +193,7 @@ func (s *Server) handleMirrorViewPage(w http.ResponseWriter, r *http.Request) {
 		v.Queue = s.mirrorComposerQueue(op.begin("queue"), h, e, sendQueueEditing(r))
 	}
 	v.Notice, v.NoticeOK = composerNotice(r)
-	// The suggested replies' row (suggest.go): a Claude Code window on an
-	// interactive host, while the server has suggestions wired at all.
+	// The suggested replies' row (suggest.go): a window muster sends to, while the server has suggestions wired at all.
 	ctx = op.begin("suggest")
 	v.Suggest = s.suggestPath(ctx, h, e)
 	v.SuggestPaused = v.Suggest == "" && s.suggestPaused(ctx, h, e)
@@ -192,6 +201,7 @@ func (s *Server) handleMirrorViewPage(w http.ResponseWriter, r *http.Request) {
 	// The header's badge of the window's sessions' open attention asks,
 	// opening the Asks page filtered to them (attention_asker.go).
 	v.Asks, v.AsksSrc = s.askerAsksBadge(op.begin("asks"), askerRef{mirror: ui.MirrorRef{Host: h.Host, Session: e.Session, Window: e.Window}})
+	v.AsksMark = asksMark
 	v.Nav = ui.NavChrome{Feat: s.shellFeatures(op.begin("nav"))}
 	// The session switcher below the composer (ui/switcher.go).
 	v.Switcher = s.switcher(op.begin("switcher"), ui.SwitcherCurrent{Mirror: ui.MirrorRef{Host: h.Host, Session: e.Session, Window: e.Window}})
@@ -235,12 +245,26 @@ type mirrorViewBatch struct {
 // (metrics.ViewDisconnects) and told to the page as a closed `reason` beside
 // the human `message`, so the page can report why it disconnected.
 func (s *Server) handleMirrorViewWS(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	s.serveMirrorViewStream(w, r, q.Get("host"), q.Get("session"), q.Get("window"), true)
+}
+
+// serveMirrorViewStream is the Rendered view's socket on one window: the
+// owner's own (and a team member's) page through handleMirrorViewWS, and a
+// session share link's holder (session_share.go) with owned false.
+//
+// 🔴 owned FALSE LEAVES OUT EVERYTHING THAT IS THE OWNER'S OWN ESTATE: the
+// mentions index (it links the names of the owner's OTHER sessions and
+// agents), a routed paste's "From …" card (it reads the owner's routes), the
+// question cards' nudge, the tool-context ledger the owner's own sockets
+// resume from, and the suggested replies (a model call on the owner's key).
+// What is left is the window's own transcript, as the host sends it.
+func (s *Server) serveMirrorViewStream(w http.ResponseWriter, r *http.Request, host, session, window string, owned bool) {
 	if s.ext.Mirror == nil {
 		http.NotFound(w, r)
 		return
 	}
 	q := r.URL.Query()
-	host, session, window := q.Get("host"), q.Get("session"), q.Get("window")
 	gen := q.Get("gen")
 	offset, _ := strconv.ParseInt(q.Get("offset"), 10, 64)
 	op := s.openPhases(r, openViewMirror, openPartStream, "host", host, "session", session, "window", window,
@@ -288,20 +312,39 @@ func (s *Server) handleMirrorViewWS(w http.ResponseWriter, r *http.Request) {
 	var drawn ui.MirrorTranscript
 	// The mentions an assistant's text names are linked (ui/mentions.go),
 	// against the sessions and agents that exist as the socket opens.
-	drawn.Mentions = s.mentionIndex(live)
+	if owned {
+		drawn.Mentions = s.mentionIndex(live)
+	}
 	// A reconnect that resumes (gen + offset) draws onto a page that already
 	// holds the conversation so far; see ui.MirrorTranscript.Resumed.
 	drawn.Resumed = gen != "" && offset > 0
 	// A routed paste is drawn as its "From …" card only when muster has it on
 	// record for this very window's session (route_answer_cards.go).
-	drawn.RoutedPasteOnRecord = func(routeID, text string, at time.Time) bool {
-		return s.routedPasteOnRecord(r.WithContext(live), host, session, window, routeID, text, at)
+	if owned {
+		drawn.RoutedPasteOnRecord = func(routeID, text string, at time.Time) bool {
+			return s.routedPasteOnRecord(r.WithContext(live), host, session, window, routeID, text, at)
+		}
 	}
+	// Each ask the window's session raised is drawn under its attention_ask
+	// call (ask_cards.go): for a session link's holder, read-only
+	// (askCardOf). The session's caller keys are read when a card is drawn,
+	// so a session restarted in the window still names its asks.
+	drawn.AskCard = s.mirrorAskCards(live, func() string {
+		if h, _, _, _, ok := s.mirrorEntry(r.WithContext(live), host, session, window); ok {
+			return h.Host
+		}
+		return ""
+	}, func() []string {
+		if h, e, _, _, ok := s.mirrorEntry(r.WithContext(live), host, session, window); ok {
+			return windowAsksQuery(h, e).MirrorSessions
+		}
+		return nil
+	})
 	// The tool-context ledger resumes from the checkpoint the socket before
 	// this one left at this very place (mirror_ledger.go), so a call still
 	// running across the reconnect is attributed when its next turn arrives.
 	lkey := ledgerKey{windowOwner(r.Context()), host, session, window}
-	if drawn.Resumed {
+	if owned && drawn.Resumed {
 		if l, routed, ok := s.ledgers.take(lkey, gen, offset); ok {
 			drawn.RestoreLedger(l)
 			drawn.RestoreRoutedSeen(routed)
@@ -312,7 +355,7 @@ func (s *Server) handleMirrorViewWS(w http.ResponseWriter, r *http.Request) {
 	// so a question shows here the moment its hook registers it. The page's
 	// own poll is the fallback.
 	sctx := op.begin("subscribe")
-	if h, e, _, _, ok := s.mirrorEntry(r.WithContext(sctx), host, session, window); ok && e.ClaudeSession != "" {
+	if h, e, _, _, ok := s.mirrorEntry(r.WithContext(sctx), host, session, window); owned && ok && e.ClaudeSession != "" {
 		changed, stop := s.askSubscribe(askWatchKey{windowOwner(r.Context()), h.Host, e.ClaudeSession})
 		defer stop()
 		safeGo(s.logger, "mirror: tell a rendered view its questions changed", func() {
@@ -332,7 +375,7 @@ func (s *Server) handleMirrorViewWS(w http.ResponseWriter, r *http.Request) {
 	// None on a team host's session (G4: suggested replies run on the viewer's
 	// own key; mirrorTeamRoutes refuses their routes there).
 	var sg *suggestSocket
-	if !onTeamHost(r) {
+	if owned && !onTeamHost(r) {
 		sg = s.suggestSocket(live, r.WithContext(telemetry.Detached(r.Context())), c, host, session, window, drawn.Resumed)
 	}
 	// What the hub measures of the open (the round trip to the host, the
@@ -368,6 +411,10 @@ func (s *Server) handleMirrorViewWS(w http.ResponseWriter, r *http.Request) {
 		if m.QueuedList {
 			b.Ops = append(b.Ops, drawn.QueuedOps(m.Queued)...)
 		}
+		// The calls a Codex session is running now (ui/running_calls.go).
+		if m.RunningList {
+			b.Ops = append(b.Ops, drawn.RunningOps(m.Running)...)
+		}
 		// After Ops: Ops is what records the usage TakeContext reports — and
 		// a runtime's own report (opencode's, beside its events) after it.
 		drawn.SetAgentContext(m.Context)
@@ -375,7 +422,9 @@ func (s *Server) handleMirrorViewWS(w http.ResponseWriter, r *http.Request) {
 		if m.Gen != "" {
 			curGen = m.Gen
 		}
-		s.ledgers.put(lkey, curGen, m.Offset, drawn.Ledger(), drawn.RoutedSeen())
+		if owned {
+			s.ledgers.put(lkey, curGen, m.Offset, drawn.Ledger(), drawn.RoutedSeen())
+		}
 		if m.PromptIndex {
 			refs, dropped := mirror.BoundPrompts(m.Prompts)
 			b.Index = ui.NewMirrorIndex(refs, m.PromptsMore+dropped)
@@ -418,9 +467,19 @@ func (s *Server) handleMirrorViewWS(w http.ResponseWriter, r *http.Request) {
 		s.logger.Printf("mirror: view %s/%s: %v", host, session, err)
 	}
 	// The exact error is an admin's (setup); anyone else's frame carries none.
-	msg, detail := viewErrorWords(err, host, authz.IsAdmin(r.Context()))
+	msg, detail := viewErrorWords(err, wordsHost(r.Context(), host), authz.IsAdmin(r.Context()))
 	_ = terminalWriteJSON(ctx, c, map[string]string{"type": "error", "message": msg, "detail": detail, "reason": reason})
 	_ = c.Close(websocket.StatusNormalClosure, "view ended")
+}
+
+// wordsHost is the computer's name a plain error line may say: host, or ""
+// ("this computer") for a session link's holder, who is never told the
+// owner's host names.
+func wordsHost(ctx context.Context, host string) string {
+	if p, _ := authz.From(ctx); p.Via == authz.ViaSessionLink {
+		return ""
+	}
+	return host
 }
 
 // viewErrorWords is a Rendered view's error frame's two texts: the plain line
@@ -505,13 +564,48 @@ func mirrorSendKind(target mirror.PasteTarget) string {
 	return mirrorSendKindTerm
 }
 
-// mirrorSendPage is the view a send to e at target came from: where the
-// browser is sent back to.
-func mirrorSendPage(e mirror.SessionView, target mirror.PasteTarget) string {
-	if target == mirror.PasteClaude {
-		return mirrorRef(e).ViewPath()
+// mirrorSendPage is where the browser is sent back to after a send to e at
+// target (window as the request named it, "" for the session's active one),
+// carrying notice ("" for none): the view the send came from.
+//
+// 🔴 NOT FOR A GUEST: a guest reaches none of the mirror's pages (guestRoutes;
+// refuseGuestElsewhere answers them 404), so theirs is the page of the shared
+// session they typed from (sharedSessionPath of the grant on that window), or
+// their shared sessions when no such grant is found. That page shows no
+// notice, so a guest's carries none. EVERY back link and redirect of a send
+// goes through here.
+func (s *Server) mirrorSendPage(ctx context.Context, e mirror.SessionView, window string, target mirror.PasteTarget, notice string) string {
+	if p, _ := authz.From(ctx); p.Guest {
+		return s.guestSendPage(ctx, e, window)
 	}
-	return mirrorRef(e).TerminalPath()
+	path := mirrorRef(e).TerminalPath()
+	if target == mirror.PasteClaude {
+		path = mirrorRef(e).ViewPath()
+	}
+	if notice == "" {
+		return path
+	}
+	return withNotice(path, notice)
+}
+
+// guestSendPage is a guest's mirrorSendPage: the shared session page of their
+// grant on e's owner's host, session and window (matched as mirrorGrantGate
+// matches it), else their shared sessions.
+func (s *Server) guestSendPage(ctx context.Context, e mirror.SessionView, window string) string {
+	if s.ext.SessionShares == nil {
+		return sharedPath
+	}
+	grants, err := s.ext.SessionShares.MyGrantsOn(ctx, e.Owner)
+	if err != nil {
+		s.logger.Printf("session share: read a guest's grants for a send's way back: %v", err)
+		return sharedPath
+	}
+	for _, g := range grants {
+		if g.Host == e.Host && g.Session == e.Session && g.Window == window {
+			return sharedSessionPath(g.ID)
+		}
+	}
+	return sharedPath
 }
 
 // mirrorPending is one send as it arrived.
@@ -537,8 +631,9 @@ type mirrorPending struct {
 // status and the reason, to the browser a redirect back to the view with the
 // notice code.
 func (s *Server) mirrorRefuse(w http.ResponseWriter, r *http.Request, p mirrorPending, status int, msg, notice string) {
+	stepup.Abandon(r.Context()) // a refusal slides nothing, even as a redirect
 	if p.nav {
-		http.Redirect(w, r, withNotice(mirrorSendPage(p.e, p.target), notice), http.StatusSeeOther)
+		http.Redirect(w, r, s.mirrorSendPage(r.Context(), p.e, p.window, p.target, notice), http.StatusSeeOther)
 		return
 	}
 	http.Error(w, msg, status)
@@ -556,7 +651,7 @@ func (s *Server) mirrorStepUpPage(ctx context.Context, w http.ResponseWriter, p 
 	// The team (owner=) rides the action's query: only the query aims a
 	// request at a team window (mirrorTeamGate).
 	if err := ui.StepUpFormPage(ui.StepUpFormView{Action: ownerQuery(mirrorConfirmSendPath, p.e.Owner), Fields: fields,
-		BackHref: mirrorSendPage(p.e, p.target), Window: stepup.WindowText(), Error: problem, Brand: s.uiBrand(ctx)}).Render(w); err != nil {
+		BackHref: s.mirrorSendPage(ctx, p.e, p.window, p.target, ""), Window: stepup.WindowText(), Error: problem, Brand: s.uiBrand(ctx)}).Render(w); err != nil {
 		s.logger.Printf("mirror: render confirm page: %v", err)
 	}
 }
@@ -637,7 +732,7 @@ func (s *Server) mirrorSend(w http.ResponseWriter, r *http.Request, target mirro
 		s.mirrorRefuse(w, r, p, http.StatusConflict, noticeText(noticeReadOnly, h.Host), noticeReadOnly)
 		return
 	}
-	if !stepup.Fresh(r.Context(), s.stepUpNow()) {
+	if !stepup.Admit(r.Context(), s.stepUpNow()) {
 		if p.nav {
 			s.mirrorStepUpPage(r.Context(), w, p, "")
 			return
@@ -723,7 +818,7 @@ func (s *Server) mirrorSendAgain(w http.ResponseWriter, r *http.Request, target 
 		http.NotFound(w, r)
 		return
 	}
-	http.Redirect(w, r, withNotice(mirrorSendPage(e, target), noticeAgain), http.StatusSeeOther)
+	http.Redirect(w, r, s.mirrorSendPage(r.Context(), e, q.Get("window"), target, noticeAgain), http.StatusSeeOther)
 }
 
 // mirrorDeliver pastes p's text and answers. ctx carries the sign-in time the
@@ -736,7 +831,7 @@ func (s *Server) mirrorDeliver(ctx context.Context, w http.ResponseWriter, r *ht
 	}
 	sent := func() {
 		if p.nav {
-			http.Redirect(w, r, withNotice(mirrorSendPage(p.e, p.target), noticeSent), http.StatusSeeOther)
+			http.Redirect(w, r, s.mirrorSendPage(r.Context(), p.e, p.window, p.target, noticeSent), http.StatusSeeOther)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -759,7 +854,7 @@ func (s *Server) mirrorDeliver(ctx context.Context, w http.ResponseWriter, r *ht
 			return
 		}
 		if errors.Is(err, errUnconfirmedRepeat) && p.nav {
-			s.heldRefusal(r.Context(), w, true, ownerQuery(mirrorSendPath(p.target), p.e.Owner), mirrorSendFields(p, newSendNonce()), p.text, "Send again", mirrorSendPage(p.e, p.target))
+			s.heldRefusal(r.Context(), w, true, ownerQuery(mirrorSendPath(p.target), p.e.Owner), mirrorSendFields(p, newSendNonce()), p.text, "Send again", s.mirrorSendPage(r.Context(), p.e, p.window, p.target, ""))
 			return
 		}
 		// msg is what the composer's script shows inline: a case's own words,
@@ -767,6 +862,7 @@ func (s *Server) mirrorDeliver(ctx context.Context, w http.ResponseWriter, r *ht
 		// the log line below, never on the page).
 		status, notice, msg := http.StatusBadGateway, noticeFailed, ""
 		var pr *mirror.PasteRefusedError
+		var ni *mirror.GatedNotIdleError
 		// 🔴 A send that MAY have landed offers "Send again" (a new nonce): the
 		// same nonce is never delivered again (claim's nonceUnconfirmed).
 		if errors.Is(err, errUnconfirmedRepeat) || errors.Is(err, mirror.ErrPasteUnconfirmed) {
@@ -789,16 +885,10 @@ func (s *Server) mirrorDeliver(ctx context.Context, w http.ResponseWriter, r *ht
 			var pr *mirror.PasteRefusedError
 			errors.As(err, &pr)
 			status, notice, msg = http.StatusConflict, pasteGuardNotices[pr.Refusal], pr.Why
-		case errors.Is(err, mirror.ErrOpenCodeNotIdle):
-			// The hub's idle gate for opencode: its own words.
-			// Its own words (busy, or waiting on the person) when it is the
-			// hub's *OpenCodeNotIdleError — plain text, never the wrapped
-			// error's; else the notice's.
-			status, notice = http.StatusConflict, noticeOpenCodeNotIdle
-			var ni *mirror.OpenCodeNotIdleError
-			if errors.As(err, &ni) {
-				msg = ni.Error()
-			}
+		case errors.As(err, &ni):
+			// The hub's idle gate for a gated send: its own words (busy, or
+			// waiting on the person), never the wrapped error's.
+			status, notice, msg = http.StatusConflict, pasteGuardNotices[ni.Refusal()], ni.Error()
 		case errors.Is(err, mirror.ErrBadPaste):
 			status, notice = http.StatusBadRequest, noticeBadText
 		case errors.Is(err, mirror.ErrInteractiveRefused):
@@ -986,12 +1076,15 @@ func (s *Server) mirrorPasteOnce(ctx context.Context, host, session, window, tex
 	return false, err
 }
 
-// placeAddressUnlessTeam is the tmux target (mirror.WhereTarget: "tmux
-// fern:1 @ atlas") the Rendered view header's ⓘ holds, "" on a team host's
-// session.
-func placeAddressUnlessTeam(team bool, e mirror.SessionView) string {
+// placeUnlessTeam is what the Rendered view header's ⓘ holds: the tmux target
+// (mirror.WhereTarget: "tmux fern:1 @ atlas") and the window's place, whose
+// codename leads its sheet (ui.SessionPlaceSheet) — neither on a team host's
+// session. Withheld TOGETHER, in one place: an unlabelled window's codename
+// IS its tmux address ("fern:1@atlas"), so a sheet given one but not the
+// other would show the team's address after all.
+func placeUnlessTeam(team bool, e mirror.SessionView) (string, mirror.Place) {
 	if team {
-		return ""
+		return "", mirror.Place{}
 	}
-	return e.WhereTarget()
+	return e.WhereTarget(), e.Place()
 }

@@ -76,6 +76,7 @@ func (s *Server) registerPushRoutes(mux Mux) {
 	mux.HandleFunc("GET "+pushKeyPath, s.requireSession(s.handlePushKey))
 	mux.HandleFunc("POST "+pushSubscribePath, s.requireOperatorWrite(s.handlePushSubscribe))
 	mux.HandleFunc("POST "+pushUnsubscribePath, s.requireOperatorWrite(s.handlePushUnsubscribe))
+	mux.HandleFunc("POST "+pushStaleTagsPath, s.requireOperatorWrite(s.handlePushStaleTags))
 	mux.HandleFunc("POST "+accountPushTestPath, s.requireOperatorWrite(s.handlePushTest))
 	mux.HandleFunc("POST /account/push/{id}/remove", s.requireOperatorWrite(s.handlePushRemove))
 	mux.HandleFunc("POST "+accountPushPrefsPath, s.requireOperatorWrite(s.handlePushPreferences))
@@ -195,7 +196,7 @@ func (s *Server) handlePushTest(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), pushTestTimeout)
 	defer cancel()
-	rep := s.sendPush(ctx, requestOwner(r.Context()), push.Payload{
+	rep := s.sendPush(ctx, requestOwner(r.Context()), pushLogEventTest, push.Payload{
 		Type:  "notify",
 		Title: "muster test notification",
 		Body:  "Notifications reach this device.",
@@ -423,15 +424,23 @@ func pushDropSentence(reason string) string {
 
 // sendPush is the ONE caller of PushService.SendTo. Everything that delivers a
 // notification comes through here, so "who receives it" is decided in one
-// place: owner, and only owner.
-func (s *Server) sendPush(ctx context.Context, owner int64, p push.Payload) push.Report {
+// place: owner, and only owner. event is the /account switch the push is
+// under (push.Events), or pushLogEventTest / pushLogEventSecurity.
+//
+// 🔴 AND THE ONE PLACE A PUSH IS RECORDED (push_log.go): beginPushLog before
+// the send — a row, and the tap marker on its url — and settlePushLog after.
+// TestEveryPushSendIsRecorded holds every SendTo call to that order.
+func (s *Server) sendPush(ctx context.Context, owner int64, event string, p push.Payload) push.Report {
 	if !s.pushServed() || owner <= 0 {
 		return push.Report{}
 	}
 	if p.Type != push.TypeResolved {
 		p.Icon = s.pushIcon(ctx)
 	}
-	return s.ext.Push.SendTo(ctx, owner, p)
+	key := s.beginPushLog(ctx, owner, event, &p)
+	rep := s.ext.Push.SendTo(ctx, owner, p)
+	s.settlePushLog(ctx, owner, key, rep)
+	return rep
 }
 
 // defaultPushIcon is muster's own notification icon (web/static/sw.js draws
@@ -497,7 +506,7 @@ func (s *Server) clearPushDeviceCookie(w http.ResponseWriter, r *http.Request) {
 // the caller's devices (row-level security), "send test", remove.
 func (s *Server) accountNotificationsSection(r *http.Request) string {
 	var b strings.Builder
-	b.WriteString(`<section id="notifications" data-testid="push-devices" class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
+	b.WriteString(`<section id="notifications" data-testid="push-devices" data-settings-card class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
 <h2 class="text-base font-semibold text-fg">Notifications</h2>
 `)
 	b.WriteString(s.accountNotifyTmuxForm(r))

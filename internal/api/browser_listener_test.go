@@ -33,6 +33,10 @@ var wantBrowserDoors = map[authz.Via]bool{
 	authz.ViaToken:    true,
 	authz.ViaDevice:   true,
 	authz.ViaPageLink: true,
+	// A mirrored session's share link: a holder opens it in a browser.
+	authz.ViaSessionLink: true,
+	// A preview's chat token: the chat frame runs in the viewer's browser.
+	authz.ViaPreviewChat: true,
 }
 
 // machineCredentials is every credential kind that is NOT a browser's: each one
@@ -48,7 +52,8 @@ var wantBrowserOpen = map[string]bool{
 	"GET /login": true, "POST /login": true, "POST /logout": true,
 	"GET /auth/claim": true, "POST /auth/claim": true,
 	"GET /invite": true, "POST /invite": true,
-	"GET /auth/reset": true, "POST /auth/reset": true,
+	"POST /shared/join": true,
+	"GET /auth/reset":   true, "POST /auth/reset": true,
 	"POST /auth/passkey/options": true, "POST /auth/passkey/verify": true,
 	"POST /auth/clear-caches": true,
 	"POST /login/app":         true, "GET /login/app/status": true, "POST /login/app/redeem": true,
@@ -59,9 +64,13 @@ var wantBrowserOpen = map[string]bool{
 	"GET /api/instance":   true,
 	"GET /brand/logo.png": true, "GET /brand/icon-192.png": true, "GET /brand/icon-512.png": true,
 	"GET /ui-kit/v1/kit.css": true, "GET /ui-kit/v1/theme.css": true, "GET /ui-kit/v1/icons.svg": true, "GET /ui-kit/v1/kit.js": true,
+	"GET /ui-kit/v1/pdf.mjs": true, "GET /ui-kit/v1/pdf.worker.mjs": true, "GET /embed/preview-chat": true,
 	"GET /.well-known/assetlinks.json": true, "GET /api/device/web": true, "POST /api/device/pair": true,
 	"GET /f/{id}": true,
-	"GET /health": true,
+	// A page's media stream (page_asset_stream.go): a share link's video, as
+	// its shell is.
+	"GET /page-media/{cap}": true,
+	"GET /health":           true,
 }
 
 // isBrowserRefusal reports whether rec is one of the browser listener's 403s.
@@ -100,6 +109,14 @@ type browserWalk struct {
 func newBrowserWalk(t *testing.T, cfg AuthConfig) *browserWalk {
 	t.Helper()
 	s, h, seen := newPrincipalTestServerWith(t, cfg)
+	// Every drive of a /w/ route here ends as a link-door MISS after the door
+	// admitted it (this server has no mirror, so the window check refuses),
+	// and the walk drives each of those routes many times from one address:
+	// past sessionLinkMissLimit the later ones would be the throttle's 429,
+	// never reaching the door this walk is about. (The throttle has its own
+	// test, TestLinkGuessingIsThrottledBeforeTheLookup.)
+	defer func(n int) { t.Cleanup(func() { sessionLinkMissLimit = n }) }(sessionLinkMissLimit)
+	sessionLinkMissLimit = 1 << 20
 	nobody := new(int)
 	s.serverNobodyProbe = func(*http.Request) { *nobody++; panic(errProbeAbort) }
 	return &browserWalk{t: t, s: s, main: h, browser: BrowserListener(h), seen: seen, nobody: nobody}
@@ -141,7 +158,7 @@ func (bw *browserWalk) walkDoorRoute(t *testing.T, pattern string, doors []authz
 		if via == authz.ViaSession && !sessions {
 			continue
 		}
-		want := authz.Principal{UserID: authz.OperatorUserID, Role: authz.RoleAdmin, Via: via}
+		want := authz.Principal{UserID: authz.OperatorUserID, Role: doorRole(via), Via: via}
 		// The main port: the door still opens the route.
 		if rec, aborted := bw.do(bw.main, method, path, via, true); !aborted || len(*bw.seen) != 1 || (*bw.seen)[0] != want {
 			t.Errorf("main port, %s door, %s: status %d %q saw %v; want the handler reached as %v",

@@ -33,17 +33,14 @@ import (
 // the window's address), and the sheet is a FIXED height, so neither switching
 // tabs nor a history page arriving moves anything outside the list.
 //
-// 🔴 ON A CHIEF'S SURFACES IT HAS A THIRD TAB, FIRST: "Sessions" (an operator
-// ask: "make it part of the same button that opens the slide up that shows the
-// focus and the user messages, and just make it another tab"). It is every
-// chat of the chief's — switch, New session, each row's ⋯, a search box and
-// filter chips (chiefSessionsTab, chief_chats.go) — and it replaced the
-// Sessions drawer that slid in from the right. The tab choice is still
-// remembered, so Sessions is the tab a first open lands on and the one a
-// returning reader left on after that. The chief's PAGE has the sheet under the
-// header (its ⋯ entry, or a gateway chief's list icon); the chief PANEL has its own, under the list icon in the
-// panel's title bar, inside the panel's column. A mirrored session's sheet has
-// no Sessions tab: its sessions are not the chief's.
+// 🔴 ON A CHIEF'S SURFACES IT HAS THE SAME TWO TABS, AND NO SESSIONS TAB. The
+// chief's chats were a third tab here, first (it had replaced a drawer from the
+// right, which had replaced a strip of pills, which had replaced a sheet); an
+// operator ask gave them a section of their own instead: the dropdown on the
+// bar naming the chat on screen (chiefCurrentChat, chief_chats.go). The
+// chief's PAGE has this sheet under the header (its ⋯ entry, or a gateway
+// chief's list icon); the chief PANEL has its own, under the list icon in the
+// panel's title bar, inside the panel's column.
 //
 // 🔴 ONE SHEET PER SURFACE, EACH ITS OWN IDS, AND THE SCRIPT SCOPED TO THE
 // SHEET IT OPENED. The page's sheet is #chat-index (its parts chat-index-*:
@@ -70,13 +67,6 @@ const (
 // chatIndexLabel is the index control's and sheet's name on a mirrored view.
 const chatIndexLabel = "Your messages and what it worked on"
 
-// chiefIndexLabel is the chief's: the sheet has its Sessions too.
-const chiefIndexLabel = "Sessions, your messages and what it worked on"
-
-// chiefIndexUnreadName is what the chief's list icon's name adds while another
-// chat has an unread reply (its dot says so on screen).
-const chiefIndexUnreadName = ", unread replies in other sessions"
-
 // The data marks the script finds a sheet's parts by (inside the sheet, never
 // by a document-wide id): the sheet itself, its opener, its messages list and
 // its three notes.
@@ -87,22 +77,11 @@ const (
 )
 
 // chiefIndexButton is the chief's list icon (the page's header, the panel's
-// title bar) that opens sheet sheetID — its first tab the chief's Sessions —
-// for #chat-log. unread: another chat than the one on screen has an unread
-// reply; the icon carries the dot that said so on the Sessions button before
-// (chiefSessionsUnreadAttr), and its name says it in words.
-func chiefIndexButton(sheetID string, unread bool) g.Node {
-	name := chiefIndexLabel
-	var dot g.Node
-	if unread {
-		name += chiefIndexUnreadName
-		dot = Span(
-			g.Attr(chiefSessionsUnreadAttr, ""),
-			g.Attr("aria-hidden", "true"),
-			Class("pointer-events-none absolute right-2 top-2 h-2 w-2 rounded-full bg-accent ring-2 ring-bg"),
-		)
-	}
-	return chatIndexOpener(sheetID, "chat-log", name, dot)
+// title bar) that opens sheet sheetID — Your messages and What it worked on —
+// for #chat-log, named as a mirrored session's is. The chief's sessions are not
+// here: they are the bar's dropdown, whose trigger counts the unread ones.
+func chiefIndexButton(sheetID string) g.Node {
+	return chatIndexOpener(sheetID, "chat-log", chatIndexLabel, nil)
 }
 
 // chatIndexOpener is a list icon opening sheet sheetID for the log with id
@@ -149,9 +128,6 @@ const (
 type chatIndexSpec struct {
 	ID, Label                     string
 	HistoryPath, TabsKey, Partial string
-	// Sessions, when set, is the chief's Sessions tab (chiefSessionsTab),
-	// drawn FIRST; nil on a mirrored view.
-	Sessions *Tab
 	// InPanel: the sheet is in the chief panel body's relative column —
 	// `absolute`, never `fixed`: ChiefPanel carries a transform, so a fixed
 	// descendant would be placed against the panel by a rule this file does not
@@ -164,18 +140,13 @@ type chatIndexSpec struct {
 // needs (each bound once per document).
 //
 // 🔴 A FIXED HEIGHT, ON EVERY SURFACE: 70dvh (and in the panel never more than
-// the column it is in), so switching tabs, a search narrowing the sessions or a
-// history page arriving grows or shrinks the list INSIDE it and moves nothing
-// else.
+// the column it is in), so switching tabs or a history page arriving grows or
+// shrinks the list INSIDE it and moves nothing else.
 func chatIndexSheetOf(sp chatIndexSpec) g.Node {
-	var tabs []Tab
-	if sp.Sessions != nil {
-		tabs = append(tabs, *sp.Sessions)
+	tabs := []Tab{
+		{ID: "messages", Label: "Your messages", Panel: chatIndexMessages(sp.ID, sp.Partial)},
+		{ID: "focus", Label: FocusHistoryLabel, Panel: focusHistoryList(sp.HistoryPath)},
 	}
-	tabs = append(tabs,
-		Tab{ID: "messages", Label: "Your messages", Panel: chatIndexMessages(sp.ID, sp.Partial)},
-		Tab{ID: "focus", Label: FocusHistoryLabel, Panel: focusHistoryList(sp.HistoryPath)},
-	)
 	set := Tabs(sp.ID+"-tabs", sp.TabsKey, "Session index", tabs...)
 	outer := "fixed inset-0 z-50 flex items-end justify-center sm:items-center"
 	box := "relative z-10 flex h-[70dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl bg-s1 shadow-2xl ring-1 ring-line sm:rounded-2xl"
@@ -198,10 +169,10 @@ func chatIndexSheetOf(sp chatIndexSpec) g.Node {
 			Class(box),
 			Div(
 				Class("flex flex-none items-center gap-2 border-b border-line pl-2 pr-2"),
-				// 🔴 THE TABS SCROLL SIDEWAYS, THE ROW DOES NOT GROW: three tabs and
-				// the ✕ are wider than a 390px phone (and the panel's column), so
-				// the tablist sits in a scroller of its own and the ✕ keeps its
-				// place at the row's end.
+				// 🔴 THE TABS SCROLL SIDEWAYS, THE ROW DOES NOT GROW: should the tabs
+				// and the ✕ be wider than a 390px phone (or the panel's column), the
+				// tablist sits in a scroller of its own and the ✕ keeps its place at
+				// the row's end.
 				Div(Class("flex min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"), set.List),
 				Button(
 					Type("button"),
@@ -333,9 +304,8 @@ func chatIndexScript() g.Node {
   // shown: el is on screen (a hidden row, a shut panel's, is not).
   function shown(el) { return !!(el && el.getClientRects().length); }
 
-  // open shows sheet s (shutting another first). The focus goes to the row of
-  // the chat on screen when the tab open is the chief's Sessions and the row is
-  // not filtered away, else to ✕. Called with no sheet (window.muIndex.open(),
+  // open shows sheet s (shutting another first). The focus goes to ✕. Called
+  // with no sheet (window.muIndex.open(),
   // the one-sheet contract this script had before the chief's panel got a
   // sheet of its own): the document's first sheet.
   function open(s) {
@@ -358,8 +328,7 @@ func chatIndexScript() g.Node {
     var list = part(s, 'list');
     var last = list && list.lastElementChild;
     if (last) last.scrollIntoView({ block: 'nearest' }); // the newest is nearest the reader
-    var f = s.querySelector('[role="tabpanel"]:not([hidden]) [aria-current="true"]');
-    if (!shown(f)) f = s.querySelector('button[data-chat-index-close]');
+    var f = s.querySelector('button[data-chat-index-close]');
     try { if (f) f.focus({ preventScroll: true }); } catch (e) {}
   }
   // close shuts the open sheet; the focus goes back to its opener unless

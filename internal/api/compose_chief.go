@@ -337,28 +337,59 @@ func (s *Server) composeChiefKindAccount(ctx context.Context, p dispatchParams) 
 	return agents.KindClaudeCode, ComposeChiefAccount, nil
 }
 
-// ChiefNotSetUp is the Account page's text where the chief cannot run (no
-// Compose chief runtime and no agent provisioner), for an admin;
-// ChiefNotSetUpAsk is a member's. The enable step — ChiefSetupLead and
-// ChiefSetupCode — is in the admin's ⓘ beside it, never in the top layer
-// (the jargon audit's F086).
+// ChiefNotSetUp is the Account page's text where the chief cannot run, for an
+// admin; ChiefNotSetUpAsk is a member's. The enable step is in the admin's ⓘ
+// beside it, never in the top layer (the jargon audit's F086), and it names
+// the actual cause (chiefSetupStep; PR 5c round 1, F3):
+//
+//   - ChiefSetupLead and ChiefSetupCode: no chief runtime of its own and no
+//     agent provisioner, so MUSTER_CHIEF_RUNTIME=none (since three components
+//     PR 5c an unset runtime there is the chief on a machine): delete it;
+//   - ChiefSetupMirrorLead and ChiefSetupMirrorCode: the chief on a machine is
+//     the runtime, but mirrored sessions are off (MUSTER_MIRROR), and it
+//     starts and reaches the chief through them: turn them on;
+//   - ChiefSetupDatabaseLead and ChiefSetupDatabaseCode: no database, where
+//     every chief keeps its state.
 const (
 	ChiefNotSetUp    = "Not set up on this server yet."
 	ChiefNotSetUpAsk = "Not set up on this server yet — your admin can turn it on."
-	ChiefSetupLead   = "Add these lines to the server's .env, run the command, and come back here (docs/features.md#chief). " +
-		"Everything else works without it."
-	ChiefSetupCode = "COMPOSE_PROFILES=chief\nMUSTER_CHIEF_RUNTIME=compose\nMUSTER_CONNECTOR_ENCRYPTION_KEY=<32 random bytes>\n\ndocker compose up -d --wait"
+	ChiefSetupLead   = "The chief runs on one of your machines unless the server's .env turns it off with this line. Delete it, run the " +
+		"command, and come back here to choose the machine (docs/features.md#chief). Everything else works without it."
+	ChiefSetupCode       = "MUSTER_CHIEF_RUNTIME=none\n\ndocker compose up -d --wait"
+	ChiefSetupMirrorLead = "The chief runs on one of your machines, and muster reaches it through mirrored sessions, which are off on this " +
+		"server. Turn them on with this setting (in the Helm chart, mirror: true), restart the server, and come back here to choose " +
+		"the machine (docs/mirroring.md). Everything else works without it."
+	ChiefSetupMirrorCode   = "MUSTER_MIRROR=1"
+	ChiefSetupDatabaseLead = "The chief keeps its state in muster's database, and this server runs without one. Set DATABASE_URL and restart " +
+		"the server (docs/configuration.md)."
+	ChiefSetupDatabaseCode = "DATABASE_URL=<your Postgres URL>"
 )
+
+// chiefSetupStep is the enable step for why the chief cannot run on this
+// server, read from what it was wired with: no chief preferences store is no
+// database; the chief on a host offered (MUSTER_CHIEF_RUNTIME=host, explicit
+// or the default) without the mirror hub is mirrored sessions off; else the
+// runtime is none.
+func (s *Server) chiefSetupStep() (lead, code string) {
+	switch {
+	case s.ext.ChiefPrefs == nil:
+		return ChiefSetupDatabaseLead, ChiefSetupDatabaseCode
+	case s.ext.ChiefHost != nil && s.ext.Mirror == nil:
+		return ChiefSetupMirrorLead, ChiefSetupMirrorCode
+	}
+	return ChiefSetupLead, ChiefSetupCode
+}
 
 // chiefNotSetUpHTML is the unavailable chief's line and its setup ⓘ, for the
 // viewer: the admin's sheet holds the enable step, anyone else's says to ask.
-func chiefNotSetUpHTML(admin bool) string {
+func (s *Server) chiefNotSetUpHTML(admin bool) string {
 	words := ChiefNotSetUp
 	if !admin {
 		words = ChiefNotSetUpAsk
 	}
+	lead, code := s.chiefSetupStep()
 	return `<div class="flex items-center gap-1"><p id="chief-state" data-state="unavailable" class="text-sm text-fg">` + words + `</p>` +
-		ui.InfoSheetHTML(ui.SetupSheet("chief-setup", "How to turn on the chief", ChiefSetupLead, ChiefSetupCode, admin)) + `</div>
+		ui.InfoSheetHTML(ui.SetupSheet("chief-setup", "How to turn on the chief", lead, code, admin)) + `</div>
 `
 }
 

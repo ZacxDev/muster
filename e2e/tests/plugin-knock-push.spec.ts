@@ -5,7 +5,7 @@ import path from 'node:path';
 import { request as pwRequest, APIRequestContext } from '@playwright/test';
 import { test, expect } from '../lib/fixtures';
 import { signIn } from '../lib/signin';
-import { binDir, knockPushPort, knockPushSinkPort, repoRoot, stateDir, versionA } from '../lib/env';
+import { binDir, dsn, knockPushPort, knockPushSinkPort, repoRoot, stateDir, versionA } from '../lib/env';
 import { serverBinary, startServer, Running } from '../lib/server';
 
 // THE KNOCK PUSH SPEC (docs/design/meetings.md, "The knock push spec"; core PR
@@ -164,8 +164,12 @@ test.beforeAll(async () => {
   bearer = await pwRequest.newContext({ baseURL: origin });
 });
 
+const name = `e2e-knock-${Date.now()}`;
+
 test.afterAll(async () => {
   try {
+    // The database outlives this spec: no later one may see its plugin, revoked or not.
+    execFileSync('go', ['run', './e2e/pluginfix', 'rmplugin', '1', name], { cwd: repoRoot, env: { ...process.env, DATABASE_URL: dsn } });
     // The phone unpairs, pass or fail: the shared database keeps no phone of this spec's.
     if (deviceToken && bearer) await bearer.delete('/api/device', { headers: { Authorization: 'Bearer ' + deviceToken } });
     await bearer?.dispose();
@@ -200,7 +204,6 @@ test('a knock reaches the paired phone as muster\'s text, is capped per ref, and
   expect(await nthToPhone(0)).toEqual({ v: 2, type: 'test' });
 
   // --- The plugin: an app token minted on /plugins.
-  const name = `e2e-knock-${Date.now()}`;
   const minted = await session.post(origin + '/plugins', {
     headers: { Origin: origin },
     form: { name, label: 'Example meetings', data_scope: 'example', capability: 'app', origin: appOrigin, entry_url: appEntry, app_label: tabLabel, app_icon: 'video' },
@@ -220,10 +223,14 @@ test('a knock reaches the paired phone as muster\'s text, is capped per ref, and
     const first = await bearer!.post('/plugin/v1/notify', { headers: plug, data: { kind: 'knock', ref, count: 1 } });
     expect(first.status(), await first.text()).toBe(202);
     const knock = await nthToPhone(1);
-    expect(knock).toEqual({
+    // The tap URL carries the push log's marker (docs/push.md "What is
+    // recorded"): its own query, then via=push and the push's random key.
+    const { url: knockURL, ...knockRest } = knock;
+    expect(knockRest).toEqual({
       v: 2, type: 'app', id: tag, tag,
-      title: tabLabel, body: 'Someone is waiting to join your meeting', url: `/apps/${id}?ref=${ref}`,
+      title: tabLabel, body: 'Someone is waiting to join your meeting',
     });
+    expect(String(knockURL)).toMatch(new RegExp(`^/apps/${id}\\?ref=${ref}&via=push&p=[A-Za-z0-9_-]{16}$`));
 
     // A guest's name the plugin tries to send is refused, never delivered.
     const named = await bearer!.post('/plugin/v1/notify', { headers: plug, data: { kind: 'knock', ref: ref + 'x', count: 1, name: guestName } });

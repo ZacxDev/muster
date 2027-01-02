@@ -465,7 +465,8 @@ nothing raises a notice, `KindNotice`, `ErrNotice` and its push and tap cases
 |---|---|---|
 | a waiting window (an answerable ask's too) | **code only, after its grace** | row at once (a plain waiting row while in its grace); pushed once the grace has passed unless it ended first (a host that dropped meanwhile ends nothing; it pushes once known offline for the grace too). Never sent to the Chief, never nudged |
 | an idle `needs-you` (classifier: asked) | code; the Chief **if available** | `nudge` (sent) → no push. Anything else, **`leave` included** → push and row |
-| an idle `stalled` (classifier: did not ask) | code; the Chief **if available** | `nudge` (sent) → no push. `leave` → quiet row, no push. `notify` or anything else → push and row |
+| an idle `stalled` (classifier: did not ask) | code; the Chief **if available** | `nudge` (sent) → quiet row. `leave` → quiet row. `notify` → push and row. Anything else → row, **no push** (decision 18): the session is marked **Stalled** in the sidebar's Agents list instead |
+| an idle `stalled` **no classifier judged** (none runs, its call failed, not read yet: counted as asked) | code; the Chief **if available** | as before decision 18: `nudge` (sent) → no push. Anything else, **`leave` included** → push and row. Never marked |
 
 **`leave` quiets only a session that asked nothing** (operator decision 12).
 A session the classifier says asked always pushes once per episode unless a
@@ -474,7 +475,9 @@ nudge to it was sent. This keeps the backtested rule
 
 **Independence** (F3d): the state, the episodes, the rows and the pushes run
 with `MUSTER_CHIEF_NUDGES` unset and for an owner with no chief. Then every
-idle episode is `notify`. `MUSTER_CHIEF_NUDGES` becomes the switch for the
+idle episode is `notify` — `stalled` with no classifier to judge it, so
+counted as asked and pushed (decision 18 marks only a stall a classifier
+judged). `MUSTER_CHIEF_NUDGES` becomes the switch for the
 Chief's call and nudges only.
 
 ### The Chief: nudge, leave or notify
@@ -541,7 +544,13 @@ first"):
   `muster chief ask` arrives over a token, the same door a session's own
   question uses, which any session of the owner's can hold. With session
   state on, the nudge's quote may come from those typed turns within
-  `OwnerWindow`, for any of the owner's sessions; the Chief names the quote's
+  `OwnerWindow`: a turn typed in the Chief chat itself counts for any of the
+  owner's sessions, and a turn typed to the Chief from a session's view
+  (`chat_messages.about`, migration 0098) counts for that session only
+  (decision 10 as amended). The scoping is in the read's SQL, before its
+  limit, so lines about other sessions cannot crowd out this session's, and
+  one filtered list feeds the prompt, the quote check and
+  `chief_chat_in_view`. The Chief names the quote's
   source (`quote_source`) and code checks the quote verbatim in that source
   only; an unverifiable one meets the one quote guard
   (`suppressed:quote_unverified`, its source recorded, the stop pushed); the
@@ -557,8 +566,9 @@ first"):
 - **3b-2 (proposal): panes.** Host provenance for typed pane input, normalised
   origin remotes, and same-repository cross-session pane quotes. It needs a
   host ship, and same-repository matching waits for host-reported remotes.
-  The Chief chat needs neither: it is a source for any of the owner's
-  sessions.
+  The Chief chat needs neither: plain Chief chat is a source for any of the
+  owner's sessions, plus the lines typed to the Chief from this session's
+  view (decision 10 as amended).
 
 The full shape, both halves:
 
@@ -590,7 +600,20 @@ The full shape, both halves:
 
 ### Push
 
-One push per episode, under the existing `attention` toggle:
+One push per episode, under the existing `attention` toggle. **A `stalled`
+episode the classifier judged (it asked nothing) is not pushed** unless the
+Chief said `notify` (decision 18): it is a row here and a **Stalled** mark on
+its session's row in the sidebar's Agents list (`internal/api/nav_stalled.go`,
+drawn from the same open episodes through the push rule's own predicate,
+`stallMarkOnly`, with "asked" read as the push rule reads it — a streak not
+classified yet counts as asked, whatever the previous streak's answer — and
+only while no push speaks for the episode's current state: a stop pushed
+when it asked that then stops again in the same episode as a judged stall is
+marked, since that stall is never pushed). A `stalled` episode
+no classifier judged is counted as asked and pushed as before: a failure
+never quiets a stop. A judged stall that later needs you (its window starts
+waiting, or it is read again as asking) is pushed then, once: it was never
+marked pushed.
 
 - **Title:** the window as every attention text names it (`mirror.Where`):
   the host's label for it, then its tmux session, window **index** and host,
@@ -811,7 +834,12 @@ Recorded 2026-11-03.
    shows as a quiet row on the Attention board and never pushes.
 10. **Quote sources: same repository only.** The owner's messages in sessions
     on the same repository, plus their Chief chat. This supersedes "any
-    session" in decision 2.
+    session" in decision 2. **Amended (session-scoped Chief chat):** "their
+    Chief chat" means plain Chief chat (lines typed in the Chief chat
+    itself), which counts for any of the owner's sessions, plus the lines
+    typed to the Chief from THIS session's view. A line typed from another
+    session's view is about that session: it is not shown to, quoted for, or
+    counted as in view for any other session's stall check.
 11. **`needs-you` nudges: yes.** A `needs-you` session is eligible for a nudge
     when quoted words answer its question, shadow mode first.
 12. **`leave` on an asking session: "Push it anyway".** `leave` quiets only a
@@ -848,6 +876,24 @@ Recorded 2026-11-03.
     (`chief_nudges.chief_chat_in_view`, migration 0081), and the paste gate,
     an agent's turn and the reconcile retry read that stored fact. With no
     typed line in the window the decision is gated as before.
+18. **No push for a stall; a mark in the list instead** (recorded 2026-12-15).
+    The operator: notifications for stalled sessions "are often not
+    actionable", so drop them and show stalled sessions visually in the
+    agent list. A `stalled` episode **the classifier judged** (it asked
+    nothing) is no longer pushed (its quiet reasons still apply to its row),
+    and its session's row in the sidebar's Agents list carries a **Stalled**
+    mark with how long. Two exceptions, the operator's answers to the PR's
+    audit: a `stalled` episode **no classifier judged** (none configured, a
+    failed call, not read yet) is counted as asked and pushed as before — a
+    failure never quiets a stop — and is never marked; and the Chief's
+    `notify` on a judged stall still pushes it — only where the Chief judges
+    the owner's stops live (`chiefNudgeLive`): for an owner it only shadows,
+    no decision is read, so a shadow Chief changes no outcome and its
+    `notify` pushes nothing. A `needs-you` episode is
+    pushed as before. With session state off nothing changes: the Chief's
+    live notice about a stalled session is raised and pushed. This narrows
+    decision 4 ("One push per `needs-you` or `stalled` episode") by the
+    judged stalls the Chief did not notify.
 
 ## Effort
 

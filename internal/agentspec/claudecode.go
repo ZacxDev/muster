@@ -52,6 +52,10 @@ const (
 	ClaudeCodeDataPath = "/data"
 	// ClaudeCodeWorkspacePath is the CLI's workspace (the image's CCD_WORKSPACE).
 	ClaudeCodeWorkspacePath = "/data/workspace"
+	// ClaudeCodeConfigPath is the CLI's config directory (the image's
+	// CLAUDE_CONFIG_DIR): its settings, and under projects/ every session's
+	// transcripts.
+	ClaudeCodeConfigPath = "/data/claude"
 	// ClaudeCodeUID is the image's numeric user and group.
 	ClaudeCodeUID = 1000
 	// DefaultClaudeCodeStorage is the volume size when the profile names none.
@@ -163,13 +167,54 @@ func claudeCodeNetworkFor(cfg Config, officer, poolLocked bool) provision.Networ
 	return n
 }
 
+// OfficerReachesPublicAddresses reports whether an officer instance's pod may
+// open a connection to an arbitrary public address — what it needs to fetch a
+// link on muster's public URL (a file attached in its chat: docs/uploads.md).
+//
+// 🔴 ONE RULE: it is read off the network an officer's spec IS built with
+// (claudeCodeNetworkFor, officer=true), never a second guess at it. True only
+// where that network is not confined (the Compose container) or keeps a public
+// egress port; an egress-locked officer's network keeps neither. The officer
+// egress settings ([Config.OfficerEgressCIDRs], [Config.OfficerEgressDNS]) do
+// not count: they admit the named blocks of the model's API, not muster's
+// address.
+func OfficerReachesPublicAddresses(cfg Config) bool {
+	n := claudeCodeNetworkFor(cfg, true, false)
+	return !n.Isolate || len(n.PublicEgressTCPPorts) > 0
+}
+
+// OfficerReachesConnectSurface reports whether an officer instance's pod
+// reaches muster's connect surface AND is told where it is ([EnvConnectURL]):
+// the path a file attached in its chat takes when the pod cannot open a
+// public link (docs/uploads.md "An officer's chat") — the same port its MCP
+// tools and GitHub reads already use.
+//
+// 🔴 ONE RULE, AS ABOVE: read off the network an officer's spec IS built with
+// (claudeCodeNetworkFor, officer=true) and the env it is given
+// (ClaudeCodeMCPOffered, which claudeCodeEnv reads), never a second guess. True
+// only where the pod is told the address and its network either is not
+// confined or allows that one controller port. Nothing here widens anything.
+func OfficerReachesConnectSurface(cfg Config) bool {
+	if !cfg.ClaudeCodeMCPOffered() {
+		return false
+	}
+	// ⚠ A RELATIONSHIP GUARD, TRUE TODAY WHENEVER THE LINE ABOVE PASSES:
+	// claudeCodeNetworkFor adds the connect port exactly when
+	// ClaudeCodeMCPOffered, and the Compose container is unconfined. It is
+	// kept, not dropped, so that a future change that stops admitting the
+	// port to an officer turns this answer false (and the paperclip muted)
+	// instead of offering a file the pod could no longer fetch.
+	n := claudeCodeNetworkFor(cfg, true, false)
+	return !n.Isolate || slices.Contains(n.ControllerEgressTCPPorts, cfg.ConnectPort)
+}
+
 // ComposeChiefAllowedMCPTools are the muster MCP tools the Compose chief runs
 // without a prompt (operator decision): reading the fleet and the board, and
 // routing work to a session — and asking its owner a question in its own chat
 // (ask_owner: it only draws a card, operator decision). Every other prompt is
 // denied in its container. Pinned by TestTheComposeChiefsAllowedToolsArePinned.
 var ComposeChiefAllowedMCPTools = []string{
-	"sessions_overview", "fleet_list", "focus_search", "fleet_report",
+	"sessions_overview", "fleet_list", "fleet_find", "focus_search", "fleet_report",
 	"tasks_list", "task_get", "attention_list", composeChiefRouteTool, "ask_owner",
 }
 
@@ -200,13 +245,20 @@ func ComposeChiefAllowed(name string) bool {
 	return slices.Contains(ComposeChiefAllowedMCPTools, name)
 }
 
-// claudeCodeResourcesFor is ClaudeCodeResources, or none for the Compose
+// claudeCodeResourcesFor is ClaudeCodeResources (with the configured
+// ephemeral-storage request and limit, ClaudeCodeConfig.EphemeralStorage), or
+// none for the Compose
 // container (Config.ComposeContainer: its driver cannot enforce limits).
 func claudeCodeResourcesFor(cfg Config) provision.Resources {
 	if cfg.ComposeContainer {
 		return provision.Resources{}
 	}
-	return ClaudeCodeResources
+	r := ClaudeCodeResources
+	if cfg.ClaudeCode != nil && cfg.ClaudeCode.EphemeralStorage != "" {
+		r.EphemeralStorageRequest = cfg.ClaudeCode.EphemeralStorage
+		r.EphemeralStorageLimit = cfg.ClaudeCode.EphemeralStorage
+	}
+	return r
 }
 
 // EnvClaudeDisableNonessentialTraffic is the Claude Code CLI's switch for its
@@ -227,6 +279,36 @@ const EnvClaudeDisableNonessentialTraffic = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TR
 // how many session CLIs it runs beside the primary. Set from
 // ClaudeCodeSession.MaxSessions only.
 const EnvCCDMaxSessions = "CCD_MAX_SESSIONS"
+
+// EnvClaudeAutoCompactWindow is the Claude Code CLI's own override of the
+// window it auto-compacts a conversation against, in tokens; set to
+// LLMRouteAutoCompactWindow on a pod on the LLM route only.
+//
+// 🔴 WHY, AND ONLY THERE. On the LLM route the CLI believes it is on a Claude
+// model and compacts only near the window it believes that model has, while
+// the provider behind muster's proxy counts tokens its own way and reserves
+// room for the reply: the conversation can reach the provider's real limit
+// first, and every turn after fails with its context-window error. This is the
+// CLI-side backstop; the server-side fix is the chief's automatic primary
+// rollover (internal/api chief_primary_rollover.go). A pod on a Claude account
+// does not carry it: its spec is exactly what it was without it.
+//
+// READ FROM THE CLI'S OWN BUNDLE, the image's pinned 2.1.296 (its native
+// binary, statically): the resolver of the auto-compact window reads this
+// variable FIRST, before settings, as a token count — refused unless a
+// positive number, raised to at least 100000 and capped at 1000000 — and the
+// window it yields is min(the model's window, the value), source "env". Only
+// a window of source "auto" defers to the API's own prompt-too-long instead of
+// compacting at a threshold, so with it set the CLI compacts at the
+// threshold whatever it believes about the model; that threshold is the window
+// minus min(the model's max output, 20000) minus 13000. Read, not run: no pod
+// has been measured with it.
+const EnvClaudeAutoCompactWindow = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+
+// LLMRouteAutoCompactWindow is EnvClaudeAutoCompactWindow's value on the LLM
+// route: a 300000-token window, so the CLI compacts at about 267000 tokens —
+// a quarter or so of a 1M window — well before a provider's limit.
+const LLMRouteAutoCompactWindow = "300000"
 
 // EnvClaudeDisableAutoMemory is the Claude Code CLI's switch for its
 // auto-memory (ClaudeCodeSession.DisableAutoMemory). Read from the CLI's own
@@ -299,6 +381,12 @@ type ClaudeCodeConfig struct {
 	Accounts map[string]string
 	// StorageSize is the /data volume's size. Empty means [DefaultClaudeCodeStorage].
 	StorageSize string
+	// EphemeralStorage is the agent container's ephemeral-storage request AND
+	// limit (its writable layer: the image's Nix store and every download into
+	// it, caches, logs), a Kubernetes quantity. Empty sets none. Over it, the
+	// kubelet evicts that one pod — its /data volume survives — instead of
+	// the node reaching DiskPressure and evicting everything on it.
+	EphemeralStorage string
 	// BypassPools names the worker pools whose agents' JOB lanes run with
 	// permissions bypassed (MUSTER_AGENT_CC_BYPASS_POOLS): see [JobBypassListed].
 	// Empty is none, the default.
@@ -549,7 +637,13 @@ func buildClaudeCode(a agents.Agent, cfg Config, opts Options) (provision.Spec, 
 		return provision.Spec{}, fmt.Errorf("agentspec: agent %q is kind %s, which takes no seed files, extra "+
 			"environment or subsystem-store credential", a.Name, agents.KindClaudeCode)
 	}
-	if a.CCAccount == "" {
+	codex := opts.ClaudeCodeSession.CodexModel
+	if codex != "" {
+		if err := codexPodRefusal(a, cfg, opts.ClaudeCodeSession); err != nil {
+			return provision.Spec{}, err
+		}
+	}
+	if a.CCAccount == "" && codex == "" {
 		return provision.Spec{}, fmt.Errorf("agentspec: agent %q is kind %s but names no Claude account", a.Name, agents.KindClaudeCode)
 	}
 	// 🔴 A SESSION ON THE LLM ROUTE NEEDS NO TOKEN: it places none
@@ -557,7 +651,7 @@ func buildClaudeCode(a agents.Agent, cfg Config, opts Options) (provision.Spec, 
 	// has its account but no token at all. Every other session still refuses a
 	// missing one.
 	token, ok := cc.Accounts[a.CCAccount]
-	if !opts.ClaudeCodeSession.LLMRoute && (!ok || token == "") {
+	if !opts.ClaudeCodeSession.LLMRoute && codex == "" && (!ok || token == "") {
 		// The account NAME only — never a token, and not the configured set's
 		// values either.
 		return provision.Spec{}, fmt.Errorf("agentspec: agent %q runs on Claude account %q, which is not "+
@@ -621,7 +715,7 @@ func buildClaudeCode(a agents.Agent, cfg Config, opts Options) (provision.Spec, 
 		// into CCD_WORKSPACE, and ccd starts the CLI there
 		// (images/claude-code-agent/entrypoint.sh).
 		Runtime: provision.Runtime{Image: ccImage(cc, opts.ClaudeCodeSession)},
-		Env:     claudeCodeEnv(cfg, repo, JobBypassListed(a, cfg) && opts.JobBypassVeto == ""),
+		Env:     claudeCodeEnv(cfg, a.Name, opts.GitAuthorEmail, repo, JobBypassListed(a, cfg) && opts.JobBypassVeto == ""),
 		// 🔴 THE ONLY PLACE EnvClaudeOAuthToken IS EVER WRITTEN (claudeCodeSecrets).
 		//
 		// 🔴 NO EnvGatewayToken (HOOKS_TOKEN): ccd takes its bearer from
@@ -633,7 +727,7 @@ func buildClaudeCode(a agents.Agent, cfg Config, opts Options) (provision.Spec, 
 		// 🔴 A POD ON THE LLM ROUTE CARRIES NO SUBSCRIPTION TOKEN: its model is
 		// reached through muster's proxy with its own muster token, and the
 		// entrypoint refuses a routed pod that also holds one.
-		Secrets:   claudeCodeSecrets(a, token, route),
+		Secrets:   claudeCodeSecrets(a, token, route || codex != ""),
 		Resources: claudeCodeResourcesFor(cfg),
 		Workspace: provision.Workspace{Path: ClaudeCodeDataPath, Size: size, Persist: true},
 		Ports:     []provision.Port{{Name: provision.DefaultPortName, Port: DefaultGatewayPort}},
@@ -725,6 +819,9 @@ func buildClaudeCode(a agents.Agent, cfg Config, opts Options) (provision.Spec, 
 		}
 		spec.Env = append(spec.Env, provision.EnvVar{Name: podagent.EnvAllowMCPTools, Value: v})
 	}
+	if codex != "" {
+		spec.Env = append(spec.Env, provision.EnvVar{Name: podagent.EnvCodexModel, Value: codex})
+	}
 	if m := opts.ClaudeCodeSession.Model; m != "" {
 		if err := podagent.ValidModel(m); err != nil {
 			return provision.Spec{}, fmt.Errorf("agentspec: agent %q: %w", a.Name, err)
@@ -740,7 +837,8 @@ func buildClaudeCode(a agents.Agent, cfg Config, opts Options) (provision.Spec, 
 		spec.Env = append(spec.Env, provision.EnvVar{Name: podagent.EnvHQMCP, Value: "1"})
 	}
 	if route {
-		spec.Env = append(spec.Env, provision.EnvVar{Name: EnvLLMRoute, Value: LLMRouteMuster})
+		spec.Env = append(spec.Env, provision.EnvVar{Name: EnvLLMRoute, Value: LLMRouteMuster},
+			provision.EnvVar{Name: EnvClaudeAutoCompactWindow, Value: LLMRouteAutoCompactWindow})
 	}
 	if opts.ClaudeCodeSession.DisableAutoMemory {
 		spec.Env = append(spec.Env, provision.EnvVar{Name: EnvClaudeDisableAutoMemory, Value: "1"},
@@ -761,15 +859,38 @@ func buildClaudeCode(a agents.Agent, cfg Config, opts Options) (provision.Spec, 
 	return spec, nil
 }
 
+// codexPodRefusal is why agent a's pod may not run Codex as sess asks, nil when it may.
+//
+// 🔴 ONLY WHERE CLAUDE CODE WOULD RUN COMMANDS WITHOUT ASKING: Codex has nobody to ask in
+// a pod, so anywhere else it could do nothing it was started for.
+func codexPodRefusal(a agents.Agent, cfg Config, sess ClaudeCodeSession) error {
+	why := ""
+	switch {
+	case agents.IsChiefName(a.Name):
+		why = "a chief's container runs Claude Code; a chat with it can run in Codex"
+	case a.WorkerPool != "":
+		why = "a worker pool's jobs run in Claude Code"
+	case sess.Model != "" || sess.LLMRoute:
+		why = "it names a second model"
+	case cfg.ConnectURL == "":
+		why = "it reaches its model through muster (MUSTER_AGENT_CONNECT_URL), which is not set"
+	case !sess.BypassPermissions && !sess.TaskBypass:
+		why = "it could not run a command: agents started for a task run commands without asking only with MUSTER_AGENT_CC_BYPASS_TASKS=1"
+	default:
+		return nil
+	}
+	return fmt.Errorf("agentspec: agent %q cannot run Codex: %s", a.Name, why)
+}
+
 // claudeCodeSecrets is a claude-code pod's secrets: its muster identity, its
-// turn credential and — unless it is on the LLM route — its account's
-// subscription token.
-func claudeCodeSecrets(a agents.Agent, token string, llmRoute bool) []provision.EnvVar {
+// turn credential and — unless it is on the LLM route or runs Codex — its
+// account's subscription token.
+func claudeCodeSecrets(a agents.Agent, token string, noToken bool) []provision.EnvVar {
 	s := []provision.EnvVar{
 		{Name: EnvToken, Value: a.HooksToken},
 		{Name: EnvGatewayBearer, Value: a.GatewaySecret},
 	}
-	if !llmRoute {
+	if !noToken {
 		s = append(s, provision.EnvVar{Name: EnvClaudeOAuthToken, Value: token})
 	}
 	return s
@@ -808,10 +929,18 @@ var TurnCredentialEnv = []string{EnvGatewayBearer, EnvCCDGatewayUpstreamBearer, 
 // With bypassJobs ([JobBypassListed] and no Options.JobBypassVeto), ccd is told to start the pod's JOB lanes with
 // permissions bypassed ([EnvCCDJobPermissionMode]). Without it the variable is
 // absent, never set to some "off" value: ccd refuses every value but the one.
-func claudeCodeEnv(cfg Config, repo provision.Repo, bypassJobs bool) []provision.EnvVar {
+//
+// Every claude-code pod is told its agent's name ([EnvCCDAgentName]), and, when
+// gitEmail is set, the email its commits are authored with ([EnvCCDGitEmail]):
+// `ccd seed` makes them the pod's global git identity (cmd/ccd/gitidentity.go).
+func claudeCodeEnv(cfg Config, agentName, gitEmail string, repo provision.Repo, bypassJobs bool) []provision.EnvVar {
 	env := []provision.EnvVar{
 		{Name: EnvAPIURL, Value: cfg.APIBaseURL},
 		{Name: EnvGitTerminalPrompt, Value: "0"},
+		{Name: EnvCCDAgentName, Value: agentName},
+	}
+	if gitEmail != "" {
+		env = append(env, provision.EnvVar{Name: EnvCCDGitEmail, Value: gitEmail})
 	}
 	if cfg.ClaudeCodeMCPOffered() {
 		env = append(env, provision.EnvVar{Name: EnvConnectURL, Value: cfg.ConnectURL})
@@ -841,6 +970,18 @@ func claudeCodeEnv(cfg Config, repo provision.Repo, bypassJobs bool) []provision
 const (
 	EnvCCDJobPermissionMode = "CCD_JOB_PERMISSION_MODE"
 	CCDJobPermissionBypass  = "bypassPermissions"
+)
+
+// The variables that give a claude-code pod's commits an author. ccd reads them
+// (cmd/ccd/gitidentity.go); TestCcdReadsTheGitIdentityVariablesAgentspecWrites
+// pins the spellings on both sides.
+const (
+	// EnvCCDAgentName is the agent's muster name (its slug): the git author
+	// name is "<it> (muster agent)", and the fallback email's local part.
+	EnvCCDAgentName = "CCD_AGENT_NAME"
+	// EnvCCDGitEmail is the git author email, when muster has one to give
+	// (Options.GitAuthorEmail): the GitHub App's bot noreply address.
+	EnvCCDGitEmail = "CCD_GIT_EMAIL"
 )
 
 // The variables that hand a claude-code pod its repository. ccd reads them

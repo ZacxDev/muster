@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -192,7 +193,7 @@ func TestEscalationsReachOnlyPeopleWhoSeeTheOfficer(t *testing.T) {
 		}
 	}
 	jsonBody := func(esc int64) string {
-		return `{"id":"` + declID + `","name":"Scout","charter":"c","runtime":"pod","mode":"shadow","paused":false,"escalate_to":[` + strconv.FormatInt(esc, 10) + `]}`
+		return `{"policy":{"starter_prompts":` + tStartersJSON + `},"id":"` + declID + `","name":"Scout","charter":"c","runtime":"pod","mode":"shadow","paused":false,"escalate_to":[` + strconv.FormatInt(esc, 10) + `]}`
 	}
 	if err := r.store.PutType(sys, declTeam, builtin.Type{Key: "mk", Name: "Marketing", Charter: "c"}); err != nil {
 		t.Fatal(err)
@@ -255,7 +256,7 @@ func TestEscalationsReachOnlyPeopleWhoSeeTheOfficer(t *testing.T) {
 		t.Fatalf("seed: %d %.400s", rec.Code, rec.Body.String())
 	}
 	edit := func(esc int64) (int, string) {
-		rec := r.page(t, 1, http.MethodPost, "/officers/"+declID+"/edit", url.Values{"name": {"Scout"}, "charter": {"c"}, "runtime": {"auto"}, "mode": {"shadow"},
+		rec := r.page(t, 1, http.MethodPost, "/officers/"+declID+"/edit", url.Values{"name": {"Scout"}, "charter": {"c"}, "starter_prompts": {tStarterLines}, "runtime": {"auto"}, "mode": {"shadow"},
 			"escalate_to": {strconv.FormatInt(esc, 10)}})
 		return rec.Code, rec.Body.String()
 	}
@@ -515,7 +516,7 @@ func TestAnEditKeepsAnOfflineHostOfficersMachine(t *testing.T) {
 			}
 			wantHost("the edit saved as drawn")
 			for _, drop := range []string{"runtime", "host"} {
-				g := url.Values{"name": {"Scout"}, "charter": {"again"}, "mode": {"shadow"}, "runtime": {"host"}, "host": {hostOffHost}}
+				g := url.Values{"name": {"Scout"}, "charter": {"again"}, "starter_prompts": {tStarterLines}, "mode": {"shadow"}, "runtime": {"host"}, "host": {hostOffHost}}
 				g.Del(drop)
 				if drop == "runtime" {
 					g.Del("host")
@@ -553,13 +554,15 @@ func TestATeamHostOfficersInstancesShowTheirWindows(t *testing.T) {
 	if !o.OnHost() {
 		t.Fatalf("the team officer %+v; want a host officer", o)
 	}
-	notStarted := `data-instance="` + o.InstanceName(1) + `"><span class="text-sm text-fg">` + o.InstanceName(1) + `</span><span class="text-xs text-fg2">not started`
-	if body := r.page(t, declOther, http.MethodGet, "/officers/"+declID+"?owner="+team, nil).Body.String(); !strings.Contains(body, notStarted) {
+	// None started: each copy's card says so (a copy's name is behind the
+	// ⓘ, never the top layer).
+	notStarted := regexp.MustCompile(`data-instance-state="not-started"`)
+	if body := r.page(t, declOther, http.MethodGet, "/officers/"+declID+"?owner="+team, nil).Body.String(); !notStarted.MatchString(body) {
 		t.Fatalf("control: before any spawn the viewer does not read instance 1 as not started\n%.1500s", body)
 	}
 	octx := r.s.officerPrincipal(context.Background(), declTeam)
 	hs := officers.NewPGHostSpawnStore(r.f.pool)
-	row, err := hs.InsertHostSpawn(octx, declID, o.InstanceName(1), hostOffHost)
+	row, err := hs.InsertHostSpawn(octx, declID, o.InstanceName(1), hostOffHost, "claude")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -596,7 +599,7 @@ func TestTheWizardRedrawsForTheOwnerChosen(t *testing.T) {
 	f.Set("owner", strconv.FormatInt(declTeam, 10))
 	f.Set("name", "Typed name")
 	f.Set("escalate_to", strconv.FormatInt(reachTeam2Member, 10)) // the person's reach, not the team's
-	f.Set("refresh_owner", "1") // the redraw button's name: the contract
+	f.Set("refresh_owner", "1")                                   // the redraw button's name: the contract
 	rec := r.page(t, 1, http.MethodPost, "/officers/new", f)
 	body := rec.Body.String()
 	if rec.Code != http.StatusOK || !strings.Contains(body, `value="Typed name"`) || !strings.Contains(body, `data-first-step="2"`) {
@@ -716,7 +719,7 @@ func TestTheOfficerPagesSmallFixes(t *testing.T) {
 	hf.Set("runtime", "host")
 	hf.Set("host", hostOffHost)
 	page := r.page(t, 1, http.MethodPost, "/officers/new", hf)
-	api := r.hook(t, http.MethodPost, "/api/officers/declared", `{"id":"hosted:main","name":"Hosted","charter":"c","runtime":"host","host":"`+hostOffHost+`"}`)
+	api := r.hook(t, http.MethodPost, "/api/officers/declared", `{"policy":{"starter_prompts":`+tStartersJSON+`},"id":"hosted:main","name":"Hosted","charter":"c","runtime":"host","host":"`+hostOffHost+`"}`)
 	for name, rec := range map[string]struct {
 		code int
 		body string

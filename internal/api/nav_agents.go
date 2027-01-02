@@ -17,8 +17,9 @@ import (
 // live instance read — the rows show names, recency and attention, never a
 // pod's status, so no request waits on the apiserver). The row of the page the
 // request came from is marked: htmx names that page in HX-Current-URL. The
-// Officers group's roster (navOfficers, nav_officers.go) is in memory plus at
-// most three batched reads, never one per officer.
+// Officers section's roster (navOfficers, nav_officers.go) is in memory plus at
+// most six batched reads, never one per officer, and its rows and the Agents
+// tab's count ride on this answer out of band (internal/ui nav_tabs.go).
 //
 // No agent store: the empty list, not an error — the sidebar is on every
 // page, and a deployment without agents has nothing to list. A failed read is
@@ -39,8 +40,17 @@ func (s *Server) handleNavAgents(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not load agents", http.StatusInternalServerError)
 		return
 	}
-	officers, _ := s.navListExtras(r.Context(), mirrors)
-	if err := ui.RenderNavAgentsWithOfficers(w, cards, mirrors, officers, r.Header.Get("HX-Current-URL"), s.now()); err != nil {
+	officers, _ := s.navListExtras(r.Context(), cards, mirrors)
+	// Built for what the requesting sidebar DREW (ui.NavTabsParam, sent by
+	// its list), never for what the server would draw now: the roster
+	// may have changed since the page was drawn (ui's
+	// RenderNavAgentsWithOfficers says what each direction broke). A request
+	// that names nothing takes the server's own set (ui.NavTabKeys).
+	drawn, ok := ui.NavDrawnTabs(r.URL.Query().Get(ui.NavTabsParam))
+	if !ok {
+		drawn = ui.NavDrawn{Tabs: ui.NavTabKeys(s.ext.Attention != nil, s.pagesOn()), Officers: len(officers) > 0}
+	}
+	if err := ui.RenderNavAgentsWithOfficers(w, cards, mirrors, officers, drawn, r.Header.Get("HX-Current-URL"), s.now()); err != nil {
 		s.logger.Printf("nav agents: render: %v", err)
 	}
 }
@@ -49,12 +59,16 @@ func (s *Server) handleNavAgents(w http.ResponseWriter, r *http.Request) {
 // (agentsListEntries) before it is drawn — the ONE place for it, whether the
 // list is the partial (handleNavAgents) or a page's first paint
 // (navFeatures): the preview marks gated (gatePreviewMarks, in place on
-// mirrors), and the Officers group's roster (nav_officers.go: in memory, plus
-// at most three batched reads; none when the server keeps no officers).
+// mirrors), the Stalled marks (markStalled, in place on cards and mirrors:
+// one read of the open episodes, none with session state off), and the
+// Officers section's roster (nav_officers.go: in memory, plus at most eight
+// batched reads — six store queries, the drafts read and the asks read;
+// none when the server keeps no officers).
 //
 // whole: every read behind the Officers roster answered (navOfficersRead).
-func (s *Server) navListExtras(ctx context.Context, mirrors []ui.MirrorCardView) (officers []ui.NavOfficer, whole bool) {
+func (s *Server) navListExtras(ctx context.Context, cards []ui.AgentCardView, mirrors []ui.MirrorCardView) (officers []ui.NavOfficer, whole bool) {
 	s.gatePreviewMarks(ctx, mirrors)
+	s.markStalled(ctx, cards, mirrors)
 	return s.navOfficersRead(ctx)
 }
 
@@ -117,6 +131,28 @@ func (s *Server) handleNavWaiting(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// handleNavFrame serves GET ui.NavFramePath: the sidebar as a document of its
+// own (internal/ui nav_frame.go), which a page's own view opens in a frame over
+// itself (internal/pages shell_menu.go), with Pages marked.
+//
+// 🔴 FRAMED BY MUSTER'S OWN ORIGIN ONLY (allowSameOriginFrame). A page's
+// content is sandboxed, so its origin is opaque and not 'self': it can frame
+// this neither directly nor around the view. A browser opening it on its own
+// (Sec-Fetch-Dest) is sent to the Pages screen: alone it is a menu over nothing.
+func (s *Server) handleNavFrame(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Add("Vary", "Sec-Fetch-Dest")
+	if d := r.Header.Get("Sec-Fetch-Dest"); d != "" && d != "iframe" {
+		http.Redirect(w, r, ui.PagesPath, http.StatusFound)
+		return
+	}
+	allowSameOriginFrame(w, "")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := ui.RenderNavFrame(w, s.shellFeatures(r.Context()), ui.NavPages); err != nil {
+		s.logger.Printf("nav frame: render: %v", err)
+	}
+}
+
 // homeTarget is where home — `/`, and GET /agents — sends the viewer, "" for
 // nowhere (the onboarding page, handleAgentsHome):
 //
@@ -173,6 +209,16 @@ func (s *Server) homeResolve(r *http.Request, except homeExcept) (to string, tea
 		if err != nil {
 			s.logger.Printf("home: read the chief toggle: %v (opening the last session instead)", err)
 		}
+		// A chief on a host (chief_host_turns.go): its chat is its window's
+		// Rendered view, unless that is the page being left. With no window
+		// recorded (or the opt-in off) it is not home; its window, when there
+		// is one, is one of the mirrored sessions below.
+		if on && !chief.Provisioned() {
+			if to := s.hostChiefChatHref(ctx, chief); to != "" && !s.hostChiefWindowIs(ctx, chief, except.mirror) {
+				return to, false, nil
+			}
+			on = false
+		}
 		if on {
 			// The chat the owner was on last (chiefLastViewed), not the one
 			// touched last: home is how the app is reopened. A read only.
@@ -201,7 +247,7 @@ func (s *Server) homeResolve(r *http.Request, except homeExcept) (to string, tea
 	// are listed in their team's group, and never where `/` lands.
 	kept := cards[:0]
 	for _, c := range cards {
-		// With no Officers group (navOfficers: no officer store) an officer's
+		// With no Officers rows (navOfficers: no officer store) an officer's
 		// instance is an ordinary sidebar row, so home may open it: ui's
 		// HomeHref passes over an instance only when its Officer is set.
 		if !s.officersOn() {
@@ -253,13 +299,6 @@ func (s *Server) ownHostConnected(ctx context.Context) bool {
 // carrying HX-Redirect, because htmx follows a 3xx inside its XHR and would
 // swap the target's body under a `/` left in the address bar.
 func (s *Server) redirectHome(w http.ResponseWriter, r *http.Request) {
-	// 🔴 `/?chief=open…` (a fleet push sent before ui.FleetProposalsURL) is
-	// the chief PANEL, which the chief's own chat page — home — does not
-	// draw: it goes to the board with its query, never home with it dropped.
-	if r.URL.Query().Get(ui.ChiefOpenParam) == "open" {
-		s.redirectTo(w, r, ui.ChiefOpenLanding(r.URL.RawQuery))
-		return
-	}
 	to, err := s.homeTarget(r, s.leaving(r))
 	if err != nil {
 		s.logger.Printf("home: %v (opening /agents)", err)

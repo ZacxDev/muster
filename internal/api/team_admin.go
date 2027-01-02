@@ -217,7 +217,7 @@ func (s *Server) handleAgentRotateCredentials(w http.ResponseWriter, r *http.Req
 			s.writeNavDocument(w, actor, code, "Rotate credentials", "", false,
 				`<section class="`+adminCard+`" id="rotate-outcome" data-code="`+strconv.Itoa(code)+`"><h1 class="text-base font-semibold text-fg">Rotate credentials</h1>`+
 					`<p class="text-sm text-fg2">`+html.EscapeString(msg)+`</p>`+
-					`<p class="text-sm"><a class="text-accent underline" href="/agents/`+url.PathEscape(a.Name)+`">Back to the agent</a></p></section>`)
+					`<p class="text-sm"><a class="text-accent underline" href="/agents/`+url.PathEscape(a.Name)+`">Back to the agent</a></p></section>`, navNarrow)
 			return
 		}
 		http.Error(w, msg, code)
@@ -227,7 +227,7 @@ func (s *Server) handleAgentRotateCredentials(w http.ResponseWriter, r *http.Req
 	// rotation, so rotation takes the step-up the plan gives a manager's other
 	// credential decision (approving a team agent's grants): a new identity for
 	// an agent is worth more than an ordinary signed-in request.
-	if !stepup.Fresh(r.Context(), s.stepUpNow()) {
+	if !stepup.Admit(r.Context(), s.stepUpNow()) {
 		if doc {
 			w.Header().Set("X-Muster-Step-Up", "required")
 			answer(http.StatusForbidden, RotateStepUp)
@@ -375,7 +375,7 @@ func (s *Server) teamChiefRole(w http.ResponseWriter, r *http.Request) (int64, a
 		}
 	}
 	if isDocumentNavigation(r) {
-		s.renderNotice(w, r, http.StatusNotFound, "No such team", "There is no team here that you belong to.")
+		s.renderNotice(w, r, http.StatusNotFound, "No such team", noSuchTeamBody)
 	} else {
 		s.writeJSON(w, http.StatusNotFound, map[string]any{"error": "no such team"})
 	}
@@ -466,7 +466,7 @@ func (s *Server) renderTeamChief(w http.ResponseWriter, r *http.Request, team in
 		}
 		b.WriteString(`</section>`)
 	}
-	s.writeNavDocument(w, r, code, "Team chief", ui.NavAccount, false, `<div class="flex flex-col gap-4">`+b.String()+`</div>`)
+	s.writeNavDocument(w, r, code, "Team chief", ui.NavAccount, false, navCards(b.String(), ""))
 }
 
 // teamChiefWrite is a manager write's gate: team {id}, the caller manages it

@@ -145,8 +145,14 @@ func SourceFor(ctx context.Context, s Store, name string) string {
 //     changed and the server restarted. A grant recorded with none (or a
 //     repository) is re-opened too: it fails closed.
 //
+// Before any of those, an approval whose expiry has passed (Grant.ExpiredAt,
+// migration 0229) is marked EXPIRED, not re-opened: nobody is prompted, and the
+// agent renews it by asking again (a new request). That is checked first and
+// on any role: it only ever takes access away.
+//
 // reason is "" when the grant is returned unchanged, else the audit line's
-// why. The caller prompts the owner.
+// why. The caller prompts the owner when the grant came back PENDING (a
+// re-open), never for an expiry.
 //
 // 🔴 THIS IS THE ONE PLACE THE RULE LIVES; every reader that turns a grant into
 // "may this agent use the connector" calls it first (Proxy.CheckAccess, the
@@ -154,6 +160,19 @@ func SourceFor(ctx context.Context, s Store, name string) string {
 func ReconcileGrant(ctx context.Context, s Store, g Grant, repo string) (Grant, string, error) {
 	if g.Status != StatusApproved {
 		return g, "", nil
+	}
+	if now := time.Now(); g.ExpiredAt(now) {
+		// The same instant marks it, so the row is marked whenever Usable
+		// would refuse it (ONE CLOCK: ExpireGrant).
+		ng, expired, err := s.ExpireGrant(ctx, g.ID, now)
+		if err != nil {
+			return g, "", err
+		}
+		if !expired {
+			// The row changed under us (revoked, re-opened): returned as it now is.
+			return ng, "", nil
+		}
+		return ng, ExpiredReason(*g.ExpiresAt), nil
 	}
 	// 🔴 NEVER ON A FALLBACK ROLE. When the principal's role could not be read it
 	// acts as member, and for an admin that makes the App connector vanish —
@@ -219,6 +238,11 @@ func sameDestination(ctx context.Context, s Store, g Grant) bool {
 // grant approved for another destination. It names neither: an address is
 // never in an agent-visible line.
 const ReopenedDestinationChanged = "re-opened: the connector's configured service (base URL or path prefix) changed"
+
+// ExpiredReason is ReconcileGrant's audit line for a grant it marked expired.
+func ExpiredReason(at time.Time) string {
+	return "expired: the approval ran until " + at.UTC().Format(time.RFC3339) + "; the agent may ask again to renew it"
+}
 
 // ReopenedSourceChanged is ReconcileGrant's reason for a changed credential
 // source.

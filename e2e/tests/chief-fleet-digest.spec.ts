@@ -377,13 +377,13 @@ for (const vp of [
       await expect(card).toBeVisible();
       await above(page);
       // The open chat is a side chat called Fleet, not the primary: the bar
-      // over the transcript names it, and its row in the Sessions tab is the
-      // current one.
+      // over the transcript names it (its dropdown's trigger), and its row in
+      // the dropdown is the current one.
       const active = await page.locator('#chief-panel-body [data-chief-active-session]').getAttribute('data-chief-active-session');
       const named = page.locator('#chief-panel [data-chief-chat-strip]');
       await expect(named).toHaveAttribute('data-chief-chat-kind', 'side');
-      await expect(named).toHaveText('Session: Fleet');
-      await expect(page.locator(`#chief-panel-index [data-chief-chat-row="${active}"]`)).toHaveAttribute('aria-current', 'true');
+      await expect(page.locator('#chief-panel-sessions-picker-open')).toHaveAccessibleName(/^Session: Fleet\b/);
+      await expect(page.locator(`#chief-panel-sessions-picker [data-chief-chat-row="${active}"]`)).toHaveAttribute('aria-current', 'true');
       await page.waitForTimeout(1500);
       expect(turns.length, 'the runtime heard no turn').toBe(asked);
       await expect(page.locator('#chat-log [data-bubble]')).toHaveCount(0);

@@ -779,7 +779,7 @@ func stressCredentialWriters(t *testing.T, w world, rounds int, budget time.Dura
 		var sub push.Subscription
 		sub.Endpoint = fmt.Sprintf("https://ntfy.example.org/upStress%d", i)
 		sub.Keys.P256dh, sub.Keys.Auth = "k", "a"
-		err = ps.ClaimNative(ctx, w.a, list[0].ID, sub, "stress")
+		err = ps.ClaimNative(ctx, w.a, list[0].ID, sub, "stress", 0)
 		if errors.Is(err, push.ErrDeviceGone) {
 			return errRefusedNotFailed
 		}
@@ -1000,6 +1000,14 @@ func TestATokensScopeIsStoredAndReadBack(t *testing.T) {
 	}
 	if got, err := w.s.Authenticate(sysCtx(), cs); err != nil || got.Scope != ScopeContentSets {
 		t.Fatalf("Authenticate a content-sets token: %+v %v", got, err)
+	}
+	// Migration 0217: the task-delivery scope is stored and read back.
+	td, tdRec, err := w.s.Create(as(w.a, authz.RoleMember), "delivery", 0, ScopeTaskDelivery)
+	if err != nil || tdRec.Scope != ScopeTaskDelivery {
+		t.Fatalf("a task-delivery mint: %+v %v", tdRec, err)
+	}
+	if got, err := w.s.Authenticate(sysCtx(), td); err != nil || got.Scope != "task-delivery" {
+		t.Fatalf("Authenticate a task-delivery token: %+v %v", got, err)
 	}
 	// A row written without the column (an older image's INSERT) is full.
 	var dflt string

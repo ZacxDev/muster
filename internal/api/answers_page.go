@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/askattempt"
+	"github.com/ZacxDev/muster/internal/ui"
 )
 
 // THE ANSWERS PAGE (docs/mirroring.md#answer-attempts): how answering
@@ -70,7 +71,7 @@ func (s *Server) handleAnswersPage(w http.ResponseWriter, r *http.Request) {
 		b.WriteString(`</ol>
 <a href="` + answersPath + `" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">All answers</a>
 </section>`)
-		s.writeNavDocument(w, r, http.StatusOK, "Answers", "", false, b.String())
+		s.writeNavDocument(w, r, http.StatusOK, "Answers", "", false, navCards(b.String(), ""))
 		return
 	}
 	longest := answersWindows[len(answersWindows)-1].d
@@ -81,14 +82,22 @@ func (s *Server) handleAnswersPage(w http.ResponseWriter, r *http.Request) {
 	}
 	b.WriteString(`<section class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line" data-testid="answers-page">
 <h1 class="text-balance text-base font-semibold text-fg">Answers</h1>
-<p class="text-sm text-fg2">How answering question cards from muster has gone: every Submit and Dismiss, from a card, the Attention list or your phone. A success rate counts answers (not dismissals, nor the same answer submitted twice). Rows are kept 30 days and hold the question's shape, never its text; a failure keeps the terminal as the host read it then, with secrets redacted.</p>
+<div class="flex items-center gap-1"><p class="text-sm text-fg2">How your answers went.</p>` +
+		ui.InfoSheetHTML(ui.InfoSheet{ID: "answers-about", Label: "What this page counts", Heading: "What it counts",
+			Lead: "Every Submit and Dismiss on a question card, from a card, the Attention list or your phone. A success rate counts answers (not dismissals, nor the same answer submitted twice). Rows are kept 30 days and hold the question's shape, never its text; a failure keeps the terminal as the host read it then, with secrets redacted.", Inline: true}) + `</div>
 `)
 	b.WriteString(problemNode(problem))
 	for _, win := range answersWindows {
 		sum := askattempt.Summarise(rows, now.Add(-win.d))
+		// A window with no answers is plain muted text, not a box: boxed, the
+		// lone "no answers" read like an empty text field.
+		box, rate := flowsCardClass, "text-sm font-semibold text-fg"
+		if sum.Overall.Total == 0 {
+			box, rate = "flex flex-col", "text-sm text-muted"
+		}
 		b.WriteString(`<h2 class="text-sm font-semibold text-fg">` + win.label + `</h2>
-<div class="` + flowsCardClass + `" data-testid="answers-rate-` + win.id + `" data-ok="` + strconv.Itoa(sum.Overall.OK) + `" data-total="` + strconv.Itoa(sum.Overall.Total) + `">
-<span class="text-sm font-semibold text-fg">` + answersRateText(sum.Overall) + `</span>
+<div class="` + box + `" data-testid="answers-rate-` + win.id + `" data-ok="` + strconv.Itoa(sum.Overall.OK) + `" data-total="` + strconv.Itoa(sum.Overall.Total) + `">
+<span class="` + rate + `">` + answersRateText(sum.Overall) + `</span>
 `)
 		for _, g := range []struct {
 			title, attr string
@@ -134,7 +143,7 @@ func (s *Server) handleAnswersPage(w http.ResponseWriter, r *http.Request) {
 	b.WriteString(`</ul>
 <a href="` + usagePath + `" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Usage</a>
 </section>`)
-	s.writeNavDocument(w, r, http.StatusOK, "Answers", "", false, b.String())
+	s.writeNavDocument(w, r, http.StatusOK, "Answers", "", false, navCards(b.String(), ""))
 }
 
 // answersRateText is a rate as the page says it.
@@ -168,13 +177,13 @@ func answersAttemptHTML(a askattempt.Attempt, onCard bool) string {
 	}
 	var b strings.Builder
 	b.WriteString(`<li id="attempt-` + id + `" data-attempt="` + id + `" data-attempt-number="` + strconv.Itoa(a.Number) + `" data-reason="` + esc(a.Reason) +
-		`" data-method="` + esc(a.Method) + `" data-door="` + esc(a.Door) + `"><details class="rounded-md bg-s2/50 px-2 py-1"` + open + `>
+		`" data-method="` + esc(a.Method) + `" data-door="` + esc(a.Door) + `"><details class="` + ui.AnswerAttemptClass + `"` + open + `>
 <summary class="cursor-pointer text-xs text-fg">` + esc(a.At.UTC().Format("2 Jan 15:04:05")) + ` · attempt ` + strconv.Itoa(a.Number) + ` · ` + esc(a.Action) + ` (` +
 		esc(a.Method) + `) · ` + esc(a.Reason) + ` · ` + esc(a.Runtime) + ` · ` + esc(a.Door) + ` · ` + esc(where) + `</summary>
 <p class="text-xs text-fg2">` + esc(askattempt.ShapeKey(a.Shape)) + ` · ` + strconv.Itoa(a.Keys) + ` key(s) · ` + strconv.FormatInt(a.Duration.Milliseconds(), 10) + ` ms</p>
 `)
 	if a.Snapshot != "" {
-		b.WriteString(`<pre class="mt-1 max-h-80 overflow-auto whitespace-pre rounded bg-bg px-2 py-1 font-mono text-[11px] text-fg2" data-attempt-snapshot>` + esc(a.Snapshot) + `</pre>
+		b.WriteString(`<pre class="mt-1 max-h-80 overflow-auto rounded bg-bg px-2 py-1 font-mono text-[11px] text-fg2" data-attempt-snapshot>` + esc(a.Snapshot) + `</pre>
 `)
 	} else if a.Outcome == askattempt.OutcomeFailed {
 		b.WriteString(`<p class="text-xs text-muted">No snapshot: the host sent no screen with this outcome.</p>

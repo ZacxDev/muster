@@ -196,7 +196,7 @@ func TestRacingDeliveriesOfAHandBackMakeOneTurn(t *testing.T) {
 			if err := agents.NewPG(f.pool).ClearOwnerTurn(f.asOwner, f.chief.ID, said.ID); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := f.pool.Exec(authzSystem(), `UPDATE session_routes SET timeout_at = now() - interval '1 second' WHERE route_id = $1`, id); err != nil {
+			if _, err := f.pool.Exec(authzSystem(), `UPDATE session_routes SET created_at = now() - interval '25 hours', timeout_at = now() - interval '1 second' WHERE route_id = $1`, id); err != nil {
 				t.Fatal(err)
 			}
 			octx := f.srv.routePrincipal(context.Background(), f.owner)

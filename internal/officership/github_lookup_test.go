@@ -123,7 +123,7 @@ func TestOfficerPRsListsPullsAndFiltersByAuthor(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(out)
 	}))
 	defer srv.Close()
-	prs, err := restFor(srv).OfficerPRs(context.Background(), login, "all")
+	prs, err := restFor(srv).OfficerPRs(context.Background(), login, "all", time.Time{})
 	if err != nil {
 		t.Fatalf("OfficerPRs: %v (want the pulls list read, never the issues list)", err)
 	}
@@ -145,7 +145,7 @@ func TestOfficerPRsListsPullsAndFiltersByAuthor(t *testing.T) {
 	}
 	pages.Store(0)
 	full.Store(maxPages + 1)
-	if _, err := restFor(srv).OfficerPRs(context.Background(), login, "all"); err == nil || !strings.Contains(err.Error(), "too many") {
+	if _, err := restFor(srv).OfficerPRs(context.Background(), login, "all", time.Time{}); err == nil || !strings.Contains(err.Error(), "too many") {
 		t.Fatalf("past %d full pages: err = %v, want a refusal to vouch", maxPages, err)
 	}
 }
@@ -203,7 +203,7 @@ func TestOfficerPRsStopsAtTheAppsCreation(t *testing.T) {
 		g.Created = func(context.Context) (time.Time, error) { return created, createdErr }
 		return g
 	}
-	prs, err := rest(nil).OfficerPRs(context.Background(), login, "all")
+	prs, err := rest(nil).OfficerPRs(context.Background(), login, "all", time.Time{})
 	if err != nil {
 		t.Fatalf("%d pull requests, all but three another user's: err = %v; want the App's three, not a refusal", total, err)
 	}
@@ -216,27 +216,27 @@ func TestOfficerPRsStopsAtTheAppsCreation(t *testing.T) {
 	}
 	// Control: the bound is the App's own; any other login reads it all.
 	pages.Store(0)
-	if _, err := rest(nil).OfficerPRs(context.Background(), "unrelated-person", "all"); err == nil || !strings.Contains(err.Error(), "too many") {
+	if _, err := rest(nil).OfficerPRs(context.Background(), "unrelated-person", "all", time.Time{}); err == nil || !strings.Contains(err.Error(), "too many") {
 		t.Fatalf("another login: err = %v, want the whole list read and refused past %d pages", err, maxPages)
 	}
 	if pages.Load() != maxPages {
 		t.Fatalf("another login read %d pages, want %d", pages.Load(), maxPages)
 	}
 	// The App's creation unreadable: an error, not an unbounded or guessed read.
-	if _, err := rest(errors.New("fixture: GET /app failed")).OfficerPRs(context.Background(), login, "all"); err == nil ||
+	if _, err := rest(errors.New("fixture: GET /app failed")).OfficerPRs(context.Background(), login, "all", time.Time{}); err == nil ||
 		!strings.Contains(err.Error(), "fixture: GET /app failed") {
 		t.Fatalf("creation unreadable: err = %v, want that error", err)
 	}
 	// A listed pull request without a created_at: an error, never a stop
 	// (a zero time reads as older than the App, and page 1 would be the last).
 	undated.Store(true)
-	if _, err := rest(nil).OfficerPRs(context.Background(), login, "all"); err == nil || !strings.Contains(err.Error(), "without a created_at") {
+	if _, err := rest(nil).OfficerPRs(context.Background(), login, "all", time.Time{}); err == nil || !strings.Contains(err.Error(), "without a created_at") {
 		t.Fatalf("undated entry: err = %v, want a refusal naming it", err)
 	}
 	undated.Store(false)
 	// Not newest-created first: an error, never a stop on a guess.
 	ascending.Store(true)
-	if _, err := rest(nil).OfficerPRs(context.Background(), login, "all"); err == nil || !strings.Contains(err.Error(), "newest") {
+	if _, err := rest(nil).OfficerPRs(context.Background(), login, "all", time.Time{}); err == nil || !strings.Contains(err.Error(), "newest") {
 		t.Fatalf("out of order: err = %v, want a refusal naming the order", err)
 	}
 }

@@ -30,18 +30,12 @@ type sessionTurnCount struct {
 	running map[string]int
 }
 
-// begin counts one turn for key and returns its end, which is safe to call more
-// than once. An empty key counts nothing.
-func (c *sessionTurnCount) begin(key string) (end func()) {
-	_, end2 := c.beginEdge(key)
-	return func() { end2() }
-}
-
-// beginEdge is begin, also saying whether this turn is the FIRST running for
-// key (first) and, from its end, whether it was the LAST (last): the two moments
-// a conversation starts and stops working, which open pages are told
-// (Server.countSessionTurn). end reports last true at most once, from the call
-// that actually ended the turn.
+// beginEdge counts one turn for key and returns its end, which is safe to call
+// more than once; an empty key counts nothing. It also says whether this turn
+// is the FIRST running for key (first) and, from its end, whether it was the
+// LAST (last): the two moments a conversation starts and stops working, which
+// open pages are told (Server.countSessionTurn). end reports last true at most
+// once, from the call that actually ended the turn.
 func (c *sessionTurnCount) beginEdge(key string) (first bool, end func() (last bool)) {
 	if key == "" {
 		return false, func() bool { return false }

@@ -139,6 +139,16 @@ func (s *Server) registerNotesRoutes(mux Mux) {
 	// only GET or POST): completes the task and answers 303 → home (ui.HomePath).
 	mux.HandleFunc("POST /tasks/{id}/complete", s.requireSession(s.requireSameOrigin(s.requireTaskOperator(s.handleNoteComplete))))
 	mux.HandleFunc("POST /tasks/{id}/comments", s.requireSession(s.requireTaskOperator(s.handleNoteComment)))
+	// Start agent on the task's page (task_start_agent.go): a fresh sign-in,
+	// spelled literally (it must equal taskStartAgentGate.route).
+	mux.HandleFunc("POST /tasks/{id}/start-agent", s.requireSession(s.requireSameOrigin(s.requireFreshSignIn(s.requireTaskOperator(s.handleTaskStartAgent), taskStartAgentGate))))
+	// The owner's "Add file" on a task's page (task_attach.go): same-origin,
+	// as complete is.
+	mux.HandleFunc("POST /tasks/{id}/attachments", s.requireSession(s.requireSameOrigin(s.requireTaskOperator(s.handleTaskAttachmentAdd))))
+	// The same Add file for the owner's own PERSONAL token (task_attach.go):
+	// `muster task attach`, so a session delivering an officer's task's files
+	// needs no browser. Every other credential is refused.
+	mux.HandleFunc("POST /api/tasks/{id}/attachments", s.requirePersonalTokenToAttach(s.requireTaskOperator(s.handleAPITaskAttachmentAdd)))
 	// The UI's per-comment trash control. 🔴 On the SESSION tier, like every other
 	// UI route — the browser carries no bearer token, so the alternative was
 	// rendering the hook token into the page. Flagged in full at

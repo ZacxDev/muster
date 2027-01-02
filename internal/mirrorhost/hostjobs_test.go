@@ -65,6 +65,13 @@ var smokeJob = JobSpec{HostJob: mirror.HostJob{Name: "smoke", Cron: "0 6 * * *",
 // wait passes first).
 func jobMuster(t *testing.T, cfg Config, frames []string, want int, wait time.Duration) (jobs mirror.Msg, results []mirror.JobResult) {
 	t.Helper()
+	return jobMusterWith(t, cfg, frames, nil, want, wait)
+}
+
+// jobMusterWith is jobMuster whose muster also answers each job-result it
+// reads with reply's frames (nil: none), written after the result is read.
+func jobMusterWith(t *testing.T, cfg Config, frames []string, reply func(mirror.JobResult) []string, want int, wait time.Duration) (jobs mirror.Msg, results []mirror.JobResult) {
+	t.Helper()
 	done := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer close(done)
@@ -108,6 +115,11 @@ func jobMuster(t *testing.T, cfg Config, frames []string, want int, wait time.Du
 			case mirror.TypeJobResult:
 				if m.JobResult != nil {
 					results = append(results, *m.JobResult)
+					if reply != nil {
+						for _, f := range reply(*m.JobResult) {
+							_ = ws.Write(ctx, websocket.MessageText, []byte(f))
+						}
+					}
 				}
 			}
 			if sent && len(results) >= want {
@@ -424,5 +436,81 @@ func TestLoadJobsValidatesTheWholeFile(t *testing.T) {
 	}
 	if _, err := LoadJobs(write(many + `]}`)); err == nil || !strings.Contains(err.Error(), "at most") {
 		t.Errorf("%d jobs: %v; want refused", mirror.MaxJobs+1, err)
+	}
+}
+
+// TestLoadJobsReadsExpectFailureAndReportsIt: "expectFailure" is a declared
+// field of a job (a test job that fails on purpose), read from the file and
+// carried in the jobs message as muster reads it. A muster-mirror without the
+// field refuses a file naming it (DisallowUnknownFields, the "shell" case
+// above): a host declares it only with a muster-mirror that knows it.
+func TestLoadJobsReadsExpectFailureAndReportsIt(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "jobs.json")
+	if err := os.WriteFile(p, []byte(`{"jobs":[{"name":"canary","command":["/bin/false"],"cron":"0 1 * * *","expectFailure":true},{"name":"plain","command":["/bin/true"],"cron":"0 1 * * *"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := LoadJobs(p)
+	if err != nil || len(jobs) != 2 || !jobs[0].ExpectFailure || jobs[1].ExpectFailure {
+		t.Fatalf("got %+v, %v; want canary expecting failure and plain not", jobs, err)
+	}
+	b, _ := json.Marshal(jobs[0].HostJob)
+	c, _ := json.Marshal(jobs[1].HostJob)
+	if !strings.Contains(string(b), `"expectFailure":true`) || strings.Contains(string(c), "expectFailure") {
+		t.Fatalf("as reported: %s / %s", b, c)
+	}
+}
+
+// TestAJobIsNoLongerRunningWhenItsResultIsSent (Y3): the job's "running"
+// mark is cleared BEFORE its result is sent, so a job-run muster sends the
+// moment that result arrives is never refused as "its previous run is still
+// going". Deterministic: the send hook reads the mark at the instant the
+// result is handed to the connection — the only point that matters, as
+// nothing can reach muster before it — rather than racing a second trigger.
+// Then the second trigger, sent only after the first result arrived, runs.
+func TestAJobIsNoLongerRunningWhenItsResultIsSent(t *testing.T) {
+	var mu sync.Mutex
+	var stillRunning []bool
+	cfg := Config{Jobs: []JobSpec{smokeJob}, JobExec: (&jobRecorder{out: JobOutcome{Stdout: []byte("ok")}}).exec}
+	cfg.jobResultSending = func(c *Client, r mirror.JobResult) {
+		c.jobs.mu.Lock()
+		running := c.jobs.running[r.Job]
+		c.jobs.mu.Unlock()
+		mu.Lock()
+		stillRunning = append(stillRunning, running)
+		mu.Unlock()
+	}
+	_, results := jobMuster(t, cfg, []string{`{"type":"job-run","jobRun":{"run":1,"job":"smoke"}}`}, 1, 3*time.Second)
+	if r := refusalOf(t, results); r.Refusal != "" || string(r.Stdout) != "ok" {
+		t.Fatalf("the run: %+v; want it run", r)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(stillRunning) != 1 || stillRunning[0] {
+		t.Fatalf("the job was marked running when its result was sent (%v); want the mark cleared first", stillRunning)
+	}
+}
+
+// TestARunTriggeredAsTheLastResultArrivesRuns (Y3, end to end): muster
+// sends a second job-run for the same job only once the first one's result
+// has arrived; it runs, never refused as still going.
+func TestARunTriggeredAsTheLastResultArrivesRuns(t *testing.T) {
+	rec := &jobRecorder{out: JobOutcome{Stdout: []byte("ok")}}
+	reply := func(r mirror.JobResult) []string {
+		if r.Run == 1 {
+			return []string{`{"type":"job-run","jobRun":{"run":2,"job":"smoke"}}`}
+		}
+		return nil
+	}
+	_, results := jobMusterWith(t, Config{Jobs: []JobSpec{smokeJob}, JobExec: rec.exec}, []string{`{"type":"job-run","jobRun":{"run":1,"job":"smoke"}}`}, reply, 2, 5*time.Second)
+	if len(results) != 2 {
+		t.Fatalf("%d job-results; want 2: %+v", len(results), results)
+	}
+	for _, r := range results {
+		if r.Refusal != "" || string(r.Stdout) != "ok" {
+			t.Fatalf("run %d: %+v; want it run (a run triggered after the last result arrived is not still going)", r.Run, r)
+		}
+	}
+	if n := len(rec.ran()); n != 2 {
+		t.Fatalf("ran %d time(s); want 2", n)
 	}
 }

@@ -274,7 +274,8 @@ func TestAPersonsOwnTaskStartNamesThem(t *testing.T) {
 
 // TestATypedLineDoesNotSettleATeamsDispatchCard: B, with a STALE sign-in,
 // types into the team chief's room while the team's approval card is open: the
-// message settles nothing (askerAddressed, as the chat's send runs it) — the
+// message — even one naming the card, as a card's own answer does — settles
+// nothing (askerAddressedCard, as the chat's send runs it) — the
 // card stays open, and B can still approve it in a browser with a fresh
 // sign-in. CONTROL: the same message to the same chief settles a team's
 // ordinary owner card (an ask_owner question with no hold), so the instrument
@@ -291,7 +292,7 @@ func TestATypedLineDoesNotSettleATeamsDispatchCard(t *testing.T) {
 		t.Fatal("fixture: no card")
 	}
 	stale := td.personCtx(td.w.b.uid, authz.ViaSession, false)
-	td.w.srv.askerAddressed(stale, attention.Asker{AgentID: td.chief.ID}, "yes, go ahead")
+	td.w.srv.askerAddressedCard(stale, attention.Asker{AgentID: td.chief.ID}, "yes, go ahead", ask)
 	a, err := td.w.srv.ext.Attention.Get(td.teamCtx, ask)
 	if err != nil || a.Status != attention.Open {
 		t.Fatalf("the team's dispatch card after a typed line: %q (%v); want still open", a.Status, err)
@@ -308,7 +309,7 @@ func TestATypedLineDoesNotSettleATeamsDispatchCard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	td.w.srv.askerAddressed(stale, attention.Asker{AgentID: td.chief.ID}, "Red")
+	td.w.srv.askerAddressedCard(stale, attention.Asker{AgentID: td.chief.ID}, "Red", other.ID)
 	if o, err := td.w.srv.ext.Attention.Get(td.teamCtx, other.ID); err != nil || o.Status != attention.AnsweredInSession {
 		t.Errorf("control: the team's ordinary owner card after a typed line: %q (%v); want %q", o.Status, err, attention.AnsweredInSession)
 	}

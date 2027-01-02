@@ -29,7 +29,7 @@ The whole loop:
    session, which writes the reply, and only with routing on
    ([chief.md](chief.md#on-the-docker-compose-install)).
 4. You approve or reject each draft on the **Asks** page's **Drafts** tab
-   (`/attention?tab=drafts`; see [attention.md](attention.md#the-reply-drafts-tab)).
+   (`/asks`, its feed; see [attention.md](attention.md#reply-drafts)).
 5. The plugin claims an approved draft (`POST /plugin/v1/drafts/claim`), sends
    it, and reports the result (`POST /plugin/v1/drafts/{id}/result`). A plugin
    minted with [`draft_checks`](#check-a-reply-before-it-can-be-approved) also
@@ -40,7 +40,7 @@ The whole loop:
 
 | door | who | routes |
 |---|---|---|
-| The **pages** | you, signed in | `/plugins`: create and revoke plugin tokens. `/attention?tab=drafts` (the Asks page's Drafts tab): approve or reject reply drafts, and see what became of each under Archived |
+| The **pages** | you, signed in | `/plugins`: create and revoke plugin tokens. `/asks` (the Asks page's feed): approve or reject reply drafts; `/asks/history?tab=archived` (its History's Drafts tab): see what became of each |
 | The **plugin** | an `mpl_` plugin token | `POST /plugin/v1/messages`, `POST /plugin/v1/drafts/claim`, `POST /plugin/v1/drafts/{id}/result`, `POST /plugin/v1/drafts/{id}/renew`, `GET /plugin/v1/drafts/checks`, `POST /plugin/v1/drafts/{id}/check` and `POST /plugin/v1/drafts/{id}/media` (with `draft_checks`), `POST /plugin/v1/tasks` (with `messages` or `tasks`), `GET /plugin/v1/self` |
 | A plugin **pairing** | none (then a poll secret) | `POST /plugin/v1/pair`, `GET /plugin/v1/pair/{request_id}`: [pairing a plugin](#pairing-a-plugin-without-handling-its-token) |
 
@@ -70,13 +70,14 @@ A plugin token opens only the routes its **capabilities** allow:
 | `app` | an [app tab](#app-tab): a tab in your sidebar for the plugin's own page, `/apps/{id}`, which frames the entry URL, the [hand-off](#viewer-hand-off) redeem for its codes (`POST /plugin/v1/handoffs/redeem`, which takes `viewer` or `app`), and the [knock notification](#post-pluginv1notify-a-knock-notification) (`POST`/`DELETE /plugin/v1/notify`). Never paired (migration `0168`) |
 | `draft_checks` | the [pre-approval check](#check-a-reply-before-it-can-be-approved): `GET /plugin/v1/drafts/checks`, `POST /plugin/v1/drafts/{id}/check` and an outbound draft's [media upload](#post-pluginv1draftsidmedia-upload-one-refs-bytes). Only beside `messages`. It also changes what muster does: a pending draft of this plugin's messages cannot be approved until the plugin says it can send it (migration `0112`) |
 | `threads` | no route. It changes what muster does with the plugin's messages, which carry **conversation threads** (agent-to-agent mail): a reply on a thread one of your sessions started is [routed straight to that session](#a-reply-on-a-thread-a-session-started), such a session that has ended may be [resumed](#resuming-an-ended-session) for it, and a repliable message the chief leaves undispositioned becomes an [unrouted ask](#a-message-the-chief-does-not-act-on) after 15 minutes. Only beside `messages`. Pairable (migration `0196`) |
+| `post_metrics` | [post metrics](#post-metrics-engagement-snapshots-of-sent-posts): `POST /plugin/v1/post-metrics/claim` and `POST /plugin/v1/post-metrics/{id}/answer`. It also changes what muster does: muster schedules an engagement read of each post the plugin sends, at fixed offsets after the send. Only beside `messages`. Never paired; you turn it on on the plugin's card (migration `0247`) |
 | `trusted_senders` | no route. A property of `threads` (only beside it): the plugin's **verified** senders are identities the deployment's sender lists may name. `MUSTER_PR_MAIL_SENDERS` ([pull-request review mail](#a-pull-request-review-mail)) and `MUSTER_FLEET_REPORT_SENDERS` ([fleet-report requests](#a-fleet-report-request)) match only a verified sender delivered by a plugin holding it. 🔴 A threads plugin whose handles anyone can claim (an open hub) must **not** have it. Never paired (migration `0196`) |
 
 Every token minted before capabilities existed has `messages` (migration
 `0102`). `GET /plugin/v1/self` takes any live token. The set is fixed when the
-token is minted, with five exceptions: `draft_checks`, `chief_extension`,
-`tasks`, `threads` and `trusted_senders`, which you can turn on or off for an
-existing plugin (below).
+token is minted, with six exceptions: `draft_checks`, `chief_extension`,
+`tasks`, `threads`, `trusted_senders` and `post_metrics`, which you can turn on
+or off for an existing plugin (below).
 
 **What a plugin is called changes nothing.** muster reads no plugin's name to
 decide what its messages do: a plugin without `threads` is never routed by
@@ -128,6 +129,14 @@ filed stay.
 owner and `plugin.capability.changed` audit row: **Turn on Threads** (or
 **Turn off**), `POST /plugins/{id}/threads`, and **Turn on Trusted senders**
 (or **Turn off**), `POST /plugins/{id}/trusted-senders`, each `on=1` or `0`.
+
+`post_metrics` is changed the same way, on a live plugin with `messages`:
+**Turn on Post metrics** (or **Turn off**), `POST /plugins/{id}/post-metrics`,
+`on=1` or `0`, with the same gate, owner and `plugin.capability.changed` audit
+row. It is not on the create form and is never paired. Turning it **off** stops
+new reads being scheduled and closes the two routes; reads already scheduled
+stay, and are settled `missing` once past due, so they still count against
+[coverage](#acceptance-coverage-of-the-7-day-read).
 Both are drawn only on a live plugin with `messages`; **Trusted senders** only
 once it has `threads` (and always as a Turn off while the plugin has it, so it
 can be withdrawn). The mint's rule holds: `threads` needs `messages`, and
@@ -598,7 +607,7 @@ Where a [hand-off](#viewer-hand-off) starts. (The heading keeps its old name
 so links to it hold; the chip row it named is gone.) On a mirrored window's
 two session views, `/mirror/view` and `/mirror/terminal`, the header carries an
 **Open** button beside the header's ⋯ (the Terminal view's: beside the
-Rendered | Terminal switch), and its panel's
+Chat | Terminal switch), and its panel's
 **Previews** tab opens the owner's live `viewer` plugin. (The same button and
 panel carry the session's [pages](pages.md#a-sessions-pages), in a Pages tab
 that is the Pages screen's own list scoped to the session,
@@ -658,8 +667,10 @@ previews.
 - **Both mint at click time.** The page posts `POST /plugin-handoffs` for that
   plugin and the window on screen, then goes to the URL it answers. A refused
   mint (the token revoked since the page loaded, the window gone, the rate
-  cap) says why in the panel and goes nowhere. One mint at a time: a tap while
-  one is in flight is ignored.
+  cap) says why in the panel and goes nowhere. One mint at a time: a second
+  tap on New tab while its first is still minting is ignored, and a tap on New
+  tab while the panel's frame is still minting its own hand-off is not lost:
+  the tab opens at once and is minted right after the frame's.
 - **New tab** opens a blank tab within the tap itself, before minting. The
   tab's `opener` is cleared while it is still blank, and only then is it sent
   to the minted URL. So the plugin's page gets no `window.opener` handle on
@@ -708,7 +719,7 @@ previews.
   plugin's origin once, on those two views only — whenever the owner has one,
   **not only while the button shows**: the button can appear after the page
   loaded, and its panel must then be allowed to frame the plugin. `'self'`
-  stays: the Rendered | Terminal switch frames the other view of muster's own
+  stays: the Chat | Terminal switch frames the other view of muster's own
   origin. Every other page's CSP is unchanged, and so are the two views' when
   there is no live viewer plugin.
 - **Nothing moves on load.** The button's first state is drawn with the page,
@@ -777,11 +788,14 @@ this route is how a plugin learns of either.
 | `external_id` | yes | 1 to 200 bytes, no spaces or control characters. The idempotency key, unique per plugin. |
 | `body` | yes | 1 byte to 16 KiB |
 | `sender`, `subject` | no | 200 characters each |
+| `sender_name` | no | Your display name for `sender`, one line, 200 characters: a channel's name (`#build-chat`), a person's name. An ask about the message leads with it instead of `sender`, which its **From** line keeps (with any ids your `sender` carries) ([below](#routing-a-message-to-a-session)). Default: none, and the ask leads with `sender`. |
 | `received_at` | no | RFC 3339 |
 | `no_reply` | no | `true` marks a message nobody may answer (see below). Default `false`. |
 | `sender_verified` | no | `true` asserts that YOU authenticated `sender` (see below). Default `false`. |
 | `thread` | no | The upstream's thread id: 1 to 200 bytes, no spaces or control characters, matched exactly. A reply on a thread one of your mirrored sessions started goes to that session ([below](#a-reply-on-a-thread-a-session-started)). |
 | `human_conversation` | no | `true` marks the sender as a person writing in a direct conversation (a chat DM): a route of the message waits 4 hours instead of 30 minutes ([below](#routing-a-message-to-a-session)). Default `false`. |
+| `class` | no | `"status"` marks a status message: it reports something and asks nothing of your owner (see below). Any other value is refused. Default: none. |
+| `messages` | no | What each upstream message in `body` replies to and which agent wrote it, so muster can tell the channel's conversations apart ([below](#which-conversation-a-message-belongs-to)). Default: none. |
 
 | answer | meaning |
 |---|---|
@@ -808,6 +822,28 @@ from an address that does not take replies. Then:
   the session's answer goes to the chief, never to the sender;
 - the database refuses any reply draft for it, whatever writes it;
 - the mark cannot be changed once the message is stored.
+
+`no_reply` does **not** mean the message needs nothing: a message nobody may
+reply to can still need your owner (a release approval, a review request), and
+muster puts it in front of them like any other — on the Asks page and its
+badge, as muster's own ask, which is **not pushed** (no ask muster raises about
+a message nothing routed is: [push.md](push.md#what-is-not-pushed)). To say a
+message needs nothing, send [`class: "status"`](#class-status).
+
+#### `class: "status"`
+
+Set `class: "status"` on a message that reports something and asks nothing of
+your owner: a status update, a soak or build report, channel chatter you relay
+for the record. When your chief routes it to no session, or (from a
+[`threads`](#capabilities) plugin) does not act on it, muster records it for
+your owner as a closed notice instead of an open ask
+([below](#routing-a-message-to-a-session)): no notification, nothing to
+dismiss, its state *No action needed*. It changes nothing else: it may be
+`no_reply` or not, and is routed, drafted and settled as any other message.
+Like every field, it cannot be changed once the message is stored.
+
+🔴 **Until your plugin sends the mark, its messages keep raising asks**, status
+or not: muster never guesses it from the text, the sender or `no_reply`.
 
 #### `sender_verified`
 
@@ -868,6 +904,12 @@ approved.
 
 `message_external_id` is the `external_id` you posted the message with: the
 reply answers that message. `body` is exactly the text your owner approved.
+`reply_to` is there when you sent [`messages`](#which-conversation-a-message-belongs-to)
+with it: the upstream id of the last message in it that is not your owner's own, for a
+channel that can reply to one message. Send the reply plainly if that message is gone.
+`agent_code` is the [mark](#which-conversation-a-message-belongs-to) of the session or agent
+whose words the reply is, for you to send with it. The
+[check listing](#get-pluginv1draftschecks) carries both too.
 
 **Each claim also retries delivery.** At the start of every claim, muster tries
 again to hand your owner's queued messages to the chief, oldest first, stopping
@@ -885,7 +927,7 @@ waiting for it, and a message already being delivered is not handed over twice.
 | field | required | rule |
 |---|---|---|
 | `ok` | yes | `true`: sent. `false`: it was not sent. |
-| `external_ref` | no | up to 200 characters: the upstream's id for what you sent |
+| `external_ref` | no | up to 200 characters: the upstream's id for what you sent. When it is the id your [`messages`](#which-conversation-a-message-belongs-to) use, a reply to it finds the session that wrote it. |
 | `detail` | no | up to 4 KiB: anything your owner should read, such as the upstream's error |
 | `retry_at` | no | with `false`: when it **could** be sent, if you know (a [cadence refusal](#retry_at-when-a-refused-draft-could-go)) |
 | `nothing_sent` | no | with `false` only: `true` asserts that **nothing** reached the venue for this draft — you refused before any submit, or the post is provably absent. Never set it when the outcome is unknown. |
@@ -1202,7 +1244,8 @@ transaction, records the person and the event and puts them on the officer's
 
 A builtin officer whose **type** grants the `outbound_drafts` capability
 (`"capabilities": ["outbound_drafts"]` in the type's policy:
-`muster officer type put <key> --policy '{"capabilities":["outbound_drafts"]}'`)
+`muster officer type put <key> --policy '{"capabilities":["outbound_drafts"]}'`, with its
+[starter prompts](officers-builtin.md#types-and-charters-muster-officer-type-def) as `--starter`)
 is offered one more tool, `officer_post_draft`; see
 [officers.md](officers.md#outbound-drafts-officer_post_draft). An HQ officer is
 never offered it, and neither is a builtin officer whose type does not grant
@@ -1298,8 +1341,21 @@ The rules live in one place, `internal/plugins/venue_rules.go`.
 | `x` | `post` | A post becomes a **thread** at each line that is exactly `---8<---` (trailing whitespace ignored); without one it is a single post. Each part is at most **280** characters as X counts them (below), none is empty, at most **25** parts. In a thread `media[i]` goes on part i+1, so there are never more media than parts; a single post carries all its media (at most 4). |
 | `x` | `reply` | **One part**: `---8<---` in a reply is not a split, it is posted as text. At most 280 characters as X counts them; up to 4 media. |
 | `reddit` | `reply` | No media. |
-| `instagram` | `post` | A caption of at most **2,200** characters and at most **30** hashtags, with **1 to 10** media (a carousel above one). Each medium is a **JPEG** whose width:height is between **4:5** and **1.91:1**. |
-| `facebook` | `post` | Up to **10** media, each a **JPEG or a PNG**. |
+| `instagram` | `post` | A caption of at most **2,200** characters and at most **30** hashtags, with **1 to 10** media (a carousel above one). Each medium is a **JPEG** whose width:height is between **4:5** and **1.91:1** — or the post is a **reel**: one **MP4** alone (below). |
+| `facebook` | `post` | Up to **10** media, each a **JPEG or a PNG** — or the post is a **reel**: one **MP4** alone (below). |
+| `whatsapp` | `dm` | **DMs only**: a `post`, `reply`, `follow` or `like` on `whatsapp` is refused. A DM is at most **300** characters (Unicode code points: the WhatsApp sender's own cap on a draft), with no media. Do-not-contact, cooldown and every other outreach guard apply as on any venue. |
+
+**Reels.** On `instagram` and `facebook` a post whose one medium is an MP4
+is a reel (the plugin posts it as an Instagram Reel or a Facebook Page Reel).
+A video is refused on a post with more than one medium (two videos, or a video
+with an image). Its video is held to the narrower of Meta's two Reels
+specifications, so one file posts on both: at most **100 MiB**, **3 to 90
+seconds** long, **9:16** (width:height, within 1%), at least **540x960**.
+muster reads the width, height and length from the MP4's own headers (`moov`:
+`mvhd`, the video track's `tkhd`, a quarter-turned track as shown); a video
+whose headers do not say is refused. These are checked when the plugin
+uploads the video and, for a content set's entry, already when the owner
+binds it. A video on any other venue is at most **16 MiB**, as before.
 
 An instagram or facebook **reply** (a comment) has no rule here yet: muster
 files none for them today. The text of a facebook post needs none: an
@@ -1333,6 +1389,20 @@ trailing blank lines dropped. The count errs **long**, never short: X counts a
 whole emoji sequence (a flag, a ZWJ family) as 2 where muster counts each code
 point, and muster takes a word like `file.go` for a link. So a part muster
 passes, X takes; the plugin's check is still the final word.
+
+**WhatsApp handles are JIDs.** On `whatsapp` a person's handle — on an
+engagement the plugin reports, on a DM's `target.handle`, and in the owner's
+contact routes — is their JID, and muster stores ONE canonical form,
+`<digits>@s.whatsapp.net`, so a DM and the answer to it meet on one contact
+whichever way each was spelled: a leading `+` is dropped, a device suffix
+(`15551234567:7@s.whatsapp.net`) is dropped, the legacy server `c.us`
+becomes `s.whatsapp.net`, and a bare number (`15551234567`, `+15551234567`)
+gets the server. The number must be E.164 digits (5-15, no leading 0, no
+spaces). A group (`@g.us`), a linked id (`@lid`), a broadcast or anything
+else that is not one person is refused, and its engagement is not recorded.
+A WhatsApp plugin should report the person's phone-number JID, not a linked
+id (`@lid`): an engagement it cannot name by number is refused, never filed
+under a second contact. The draft the plugin claims names the canonical JID.
 
 Any other venue, or another target kind, has no rule here: muster does not
 guess limits for a venue it does not know.
@@ -1452,8 +1522,14 @@ check the draft on the fields you will act on:
 {"draft_id": 19, "kind": "outbound", "message_external_id": "", "body": "",
  "created_at": "2000-01-02T03:04:05Z", "venue": "example.social",
  "target": {"kind": "follow", "ref": "", "handle": "someone"},
- "because_ref": "c_123", "media": []}
+ "because_ref": "c_123", "media": [],
+ "origin": {"kind": "exact"}, "approval": "pending"}
 ```
+
+Every outbound entry, here and in [its claim](#post-pluginv1draftsclaim-for-an-outbound-draft),
+also says where its text came from (`origin`) and how it is approved
+(`approval`): see [What a plugin is told about a draft's
+origin](#what-a-plugin-is-told-about-a-drafts-origin).
 
 `media` is in the order the officer gave, at most 10 on `instagram` and
 `facebook` and 4 on any other venue ([venue rules](#venue-rules); a post or a
@@ -1473,7 +1549,7 @@ X-Content-SHA256: <64 lower-case hex digits: the SHA-256 of the body>
 
 | rule | |
 |---|---|
-| types | `image/png`, `image/jpeg`, `image/webp` up to 5 MiB; `video/mp4` up to 16 MiB |
+| types | `image/png`, `image/jpeg`, `image/webp` up to 5 MiB; `video/mp4` up to 100 MiB (a reel on `instagram` or `facebook`; 16 MiB on any other venue: [Venue rules](#venue-rules)) |
 | type check | muster sniffs the bytes and refuses a body whose type is not the `Content-Type` sent |
 | hash | muster hashes the body and refuses it unless it equals `X-Content-SHA256` |
 | when | only while the draft awaits its check |
@@ -1501,6 +1577,52 @@ Then `POST /plugin/v1/drafts/{id}/check` as for any draft. 🔴 **A
 [refs]`) until every ref has its bytes**, so you are never asked to approve a
 post whose media you cannot see. A `sendable: false` verdict needs no media.
 
+#### A task's images as media (`task-<task id>/<attachment id>`)
+
+A built-in officer can [file a task](officers-builtin.md#when-it-needs-a-person-or-a-shell-officer_task_create)
+asking a person for images (a screenshot, a terminal capture). The images
+attached to that task may then be the media of its outbound drafts. Such a
+medium is **not on the plugin's machine**: muster serves its bytes, and the
+plugin uploads them like any other medium.
+
+- **The ref.** `task-<task id>/<attachment id>`, both decimal with no
+  leading zeros (`task-812/3051`). muster has already checked it when the
+  draft was filed: the file is an image or video (sniffed: `image/png`,
+  `image/jpeg`, `image/webp`, `video/mp4`, within the caps above) attached
+  to a live task **that officer filed**. Any other ref is yours to resolve,
+  as before. A ref whose angle is `task-` and digits is always muster's.
+- **Where to read it.** In `GET /plugin/v1/drafts/checks`, that medium's
+  entry carries `"path"`, the route to read it from — only while the ref is a
+  file muster serves for that draft (an image or video on a live task the
+  draft's officer filed); a ref that merely looks like one (an older draft's
+  own `task-12/…`, or a file removed since) has no `path`, and you resolve it
+  as before. No other medium has one:
+
+  ```json
+  {"ref": "task-812/3051", "uploaded": false,
+   "path": "/plugin/v1/drafts/19/task-media/812/3051"}
+  ```
+
+- **`GET /plugin/v1/drafts/{id}/task-media/{task}/{attachment}`**, with the
+  draft's own plugin token (`Authorization: Bearer mpl_…`, `draft_checks`).
+  Read-only.
+
+  | answer | meaning |
+  |---|---|
+  | `200` the raw bytes | `Content-Type` is the sniffed type, `X-Content-SHA256` the SHA-256 of the body (64 lower-case hex digits), with `X-Content-Type-Options: nosniff` and `Cache-Control: no-store` |
+  | `404 {"error"}` | not an outbound draft of this plugin's, the draft does not name that ref, or the file no longer qualifies (its task was dismissed, the attachment removed, or it is not an image or video on that officer's task) |
+  | `409 {"error"}` | the draft is neither pending nor approved |
+  | `401` / `403` | a bad token / a token without `draft_checks`, or a team's token |
+  | `503 {"error"}` | this server keeps no tasks |
+
+- **Then upload it** at the draft's check with
+  [`POST /plugin/v1/drafts/{id}/media?ref=task-812%2F3051`](#post-pluginv1draftsidmedia-upload-one-refs-bytes),
+  sending the same bytes with the same `Content-Type` and
+  `X-Content-SHA256`. muster hashes, sniffs and checks them against the venue
+  as for any medium, and for a task ref refuses (`409`) any bytes whose
+  SHA-256 is not the task file's own. The owner approves the draft, body and every medium,
+  exactly as before.
+
 #### What you approve
 
 The outbound draft's card on the Drafts tab shows the post as its venue shows
@@ -1524,6 +1646,9 @@ what is stored, records them on the draft, and refuses it outright while any
 ref has no bytes. The 12-hour sign-in rule and the push are as for every draft.
 
 #### `POST /plugin/v1/drafts/claim` for an outbound draft
+
+An outbound claim carries `origin` and `approval` (`auto` or `owner`), as
+[described with templates](#what-a-plugin-is-told-about-a-drafts-origin).
 
 ```json
 {"draft_id": 18, "kind": "outbound", "message_external_id": "",
@@ -1550,7 +1675,9 @@ SHA-256 is not the claim's: post nothing and report
 #### The result
 
 `POST /plugin/v1/drafts/{id}/result` as for any draft, at most once. Report
-`external_ref` as the post's id or URL. Read the post back before you report
+`external_ref` as the post's id or URL, and, with `ok: true`, the venue's own
+id of the post as `post_id` when you have it (optional; it is what
+[post metrics](#post-metrics-engagement-snapshots-of-sent-posts) read by). Read the post back before you report
 `ok: true`, and never retry a post without first confirming it is absent.
 
 After the result, for an outbound draft filed with an `item_id`:
@@ -1719,6 +1846,245 @@ because an earlier attempt of the same post failed with nothing sent.
   by a draft filed before items waited on their drafts (muster 0.218.0) is
   settled the same way once its lease has lapsed.
 
+#### Read-backs: is a post live?
+
+An officer offered `officer_post_draft` is also offered
+**`officer_post_readback`**: it asks the plugin bound to it whether a post is
+live upstream, and which account the plugin's venue session is signed in to,
+so the officer can settle "did draft 42 go out, and on which account?" without
+asking you. **A read-back sends nothing**: it files no draft, approves,
+retries or re-files nothing, and the plugin must only read.
+
+The officer names what to look for — `draft_id` (one of ITS drafts on that
+plugin: muster hands the plugin the draft's exact body, target kind and ref,
+the parent a reply answers, any reference it was posted as, and when the draft
+was written — the post cannot be older, so search no further back and never
+take an older post with the same text for it), `post_ref`, or the exact
+`text` — plus `venue`, and optionally `parent_ref` (a reply's thread),
+`account` (the handle it expects; a leading `@` is dropped) and `project`.
+At most 20 a day and 5 unanswered per officer. The plugin must be a live
+plugin of the officer's owner bound to that officer; another owner's plugin,
+or one of the owner's that is not bound to it, is refused.
+
+##### `POST /plugin/v1/readbacks/claim`
+
+`{"limit": 1-5}` (out-of-range values are clamped) answers at once,
+`200 {"readbacks": [...]}`, empty when none is waiting. Each is leased to your
+plugin for 15 minutes; one you do not answer in time is handed out again, with
+`attempts` one higher:
+
+```json
+{"readback_id": 7, "venue": "example.social", "account": "example", "project": null,
+ "post_ref": null, "text": null, "parent_ref": null,
+ "draft": {"draft_id": 42, "body": "…", "target_kind": "reply", "target_ref": "123",
+           "parent_ref": "123", "external_ref": null, "created_at": "…"},
+ "attempts": 1, "lease_until": "…"}
+```
+
+Only your plugin's read-backs are handed to you. A plugin that does not know
+the route keeps working: nothing else waits on it.
+
+##### `POST /plugin/v1/readbacks/{id}/answer`
+
+`{"status": "found"|"absent"|"unknown", "post_ref", "url", "account_seen", "detail"}`:
+
+| field | rule |
+|---|---|
+| `status` | `found`: the post is live; `absent`: you read every place you check (for a post, at least two: absence in one read proves nothing) and it is not there; `unknown`: you could not tell |
+| `post_ref`, `url` | only with `found`: the post's id (1-200 bytes, no spaces) and its absolute `http(s)` URL |
+| `account_seen` | the handle your venue session is signed in to, when you could read it |
+| `detail` | what you read, at most 1000 bytes; the officer reads it as data |
+
+`200 {"readback_id", "status", "item_id"}`: the answer is now ONE item of kind
+`plugin.readback` in the officer's queue (subject `readback:<id>`), carrying
+the request as filed, the answer, and `account_matches` when both an expected
+and a seen account are known. The first answer wins: a repeat answers the
+stored one. `404` a read-back that is not your plugin's; `400` a bad field;
+`409` one you have not claimed, or the officer is no longer defined for its
+owner (nothing recorded).
+
+Muster answers a read-back `unknown` itself (`answered_by: "muster"`), on a
+timer, so the officer always hears back: once it was handed out 3 times with
+no answer, or once 6 hours passed with no claim from your plugin — counted from
+the later of its filing and your plugin's last claim. A claim never gives one
+up for time: your plugin is handed every open read-back the timer has not
+already answered. Never while your lease on it is live.
+
+#### Post metrics: engagement snapshots of sent posts
+
+A plugin with the [`post_metrics`](#capabilities) capability reads the
+**engagement counters** of the posts it sent, at times muster chooses. Muster
+owns the schedule and the coverage; the plugin only reads. Nothing here posts.
+
+**The post id.** A plugin reports the venue's own id of a post it sent in
+its [result](#the-result) as `post_id`, beside `external_ref` (unchanged, often
+a URL for a person): `{"ok": true, "external_ref": "…", "post_id": "…"}`.
+It is optional, comes with `ok: true` only, and is an id (1-200 letters,
+digits, `_`, `.`, `:` and `-`; no URL). It is what the plugin later reads the
+post's counters by.
+
+**The schedule.** For every outbound draft of the plugin with target kind
+`post` that the plugin reported `sent` **with a `post_id`**, muster files three
+reads, due at the draft's send time (`finished_at`) plus `24h`, `72h` and
+`7d`. A post sent **without** a `post_id` is never read: every post sent
+before the plugin started reporting one, and any post it reports none for
+(a story, whose metrics a venue serves only while it is up, is not read).
+
+Reads are filed on the attention timer and on every claim. Only a read whose
+due time is still ahead is filed: a post read from its send gets all three,
+while a post that became readable later (the capability turned on after it
+went out) gets only the offsets still to come. A read already past due is
+never filed, so it can never count as late or missing for that reason. Replies, DMs, follows and likes
+are never read. Each read is one row of `plugin_post_metrics` (migration
+`0248`), unique per draft and offset, in one of five states:
+
+| state | meaning |
+|---|---|
+| `pending` | filed; not yet due, or due and not yet claimed |
+| `claimed` | handed to the plugin, under a 15-minute lease |
+| `answered` | the plugin read it: `counters`, `observed_at` (when it read them) and `source` |
+| `unavailable` | the plugin could not read it: no such post on the venue, no metrics for it, or a venue it cannot measure. `detail` says why. **No counters** |
+| `missing` | nobody answered within 24 hours of its due time (muster settles it on the timer, never while a lease is live). **No counters** |
+
+**Null is not zero.** `counters` is a closed set, stored whole: `likes`,
+`comments`, `shares`, `saves`, `reach`, `views`, `interactions`, `replies`.
+Each is a non-negative integer, or `null` when the venue did not report it.
+A plugin sends `0` only when the venue said `0`. Only an `answered` row has
+counters, and the database refuses counters on any other state, so an
+unavailable or missing read can never be summed as a zero.
+
+##### `POST /plugin/v1/post-metrics/claim`
+
+`{"limit": 1-20}` (clamped) answers at once, `200 {"reads": [...]}`, earliest
+due first, empty when none is due. A read is handed out from its due time
+until 24 hours after it; each is leased to your plugin for 15 minutes, and one
+you do not answer in time is handed out again with `attempts` one higher:
+
+```json
+{"read_id": 31, "draft_id": 42, "venue": "instagram", "post_id": "17900000000000001",
+ "post_ref": "https://social.example/p/ABCdef123/", "offset": "24h",
+ "sent_at": "…", "due_at": "…", "attempts": 1, "lease_until": "…"}
+```
+
+`post_id` is the id your plugin reported on send: read by it. `post_ref` is
+the draft's `external_ref`, as reported, for a person.
+A token without `post_metrics` is `403` on both routes.
+
+##### `POST /plugin/v1/post-metrics/{id}/answer`
+
+`{"status": "measured"|"unavailable", "observed_at"?, "counters"?, "source"?, "detail"?}`:
+
+| field | rule |
+|---|---|
+| `status` | `measured`: you read the counters; `unavailable`: you could not (say why in `detail`). For a transient failure (a rate limit, a timeout) do not answer: let the lease lapse and the read is handed out again |
+| `counters` | with `measured` only, and at least one number: any of the keys above, each a non-negative integer or `null`. An unknown key, a negative, a fraction or a string is `400`. With `unavailable`, any counter (a `0` included) is `400` |
+| `observed_at` | with `measured`: when you read the counters (RFC 3339), within the last 20 minutes; default the time of the answer |
+| `source` | how you read them, a short lower-case word (`graph_insights`) |
+| `detail` | at most 1000 bytes; the officer reads it as data |
+
+`200 {"read_id", "state"}`. The first answer wins: a repeat answers the stored
+state. `404` a read that is not your plugin's; `400` a bad field; `409` one you
+have not claimed, or one muster already settled `missing`.
+
+##### The officer's read: `officer_post_metrics`
+
+An officer offered `officer_post_draft` is also offered
+**`officer_post_metrics`** `{since?, venue?, draft_id?}`: the reads of its own
+drafts, newest post first (at most 200; `since` defaults to 30 days back),
+each with its state, offset, due and observed times, counters and source, and
+`content_entry_id` when the draft came from a [content set](#approved-content-sets).
+It is read-only and sends nothing. Counters are cumulative at `observed_at`,
+so compare posts at the same offset.
+
+##### The owner's read: `GET /api/post-metrics`
+
+You read the same rows for **every** officer of yours with `GET
+/api/post-metrics`, on [`GET /api/content-sets`](#approved-content-sets)' door:
+your own personal API token (`mst_…`, full access or scope `content-sets`), or
+the shared hook token on the machine port (which acts as user 1). It answers
+only **your own** reads; no parameter names another owner. A server whose
+plugin store has no post metrics answers `503`. Every query parameter is
+optional and they combine:
+
+| parameter | meaning |
+|---|---|
+| `since` | only posts sent at or after it: RFC 3339 (`2026-01-01T00:00:00Z`) or a date (`2026-01-01`, midnight UTC). Default 30 days back |
+| `until` | only posts sent **before** it (exclusive), in `since`'s formats. Default none |
+| `venue` | only posts on this venue (`instagram`) |
+| `draft_id` | only this draft's reads |
+| `officer` | only this officer's drafts (`marketing:example`) |
+
+`200 {"rows": [...], "truncated": false}`, newest post first and each post's
+reads in due order, at most 200. **`truncated` is `true` when the cap cut
+reads**: the page then holds only whole posts (it may be a little under 200),
+and the next page is the same query with `until` set to the last row's
+`sent_at`; repeat until `truncated` is `false`. A row is the officer's row plus
+`officer`; `detail` is there only when the read has one:
+
+```json
+{"read_id": 31, "plugin": "example-social", "draft_id": 42, "content_entry_id": null,
+ "officer": "marketing:example", "venue": "instagram", "post_id": "17900000000000001",
+ "post_ref": "https://social.example/p/ABCdef123/", "offset": "24h",
+ "sent_at": "…", "due_at": "…", "state": "answered", "attempts": 1, "observed_at": "…",
+ "counters": {"likes": 3, "comments": null, "shares": null, "saves": null,
+              "reach": 167, "views": null, "interactions": null, "replies": null},
+ "source": "graph_insights"}
+```
+
+As everywhere here, `counters` is `null` on a `pending`, `claimed`,
+`unavailable` or `missing` read, and a `null` counter is "not reported" — never
+`0`. A bad `since`, `until`, `draft_id` or `venue` is `400`; no credential is `401`.
+
+##### Acceptance: coverage of the 7-day read
+
+The measurement is good enough to experiment on when, over 14 consecutive
+days of due dates, **at least 90% of the plugin's sent feed posts have a `7d`
+read answered within 12 hours of its due time, and some reads report a
+non-zero `likes` or `reach`** (the positive control: a reader that returns
+nothing but zeros is not measuring). The denominator is the **sent drafts**,
+not the reads, so a post that was never scheduled or never read counts
+against coverage — including a post sent without a `post_id`, which is
+never read. Start the window no earlier than 7 days after both the capability
+was turned on and the plugin started reporting `post_id`.
+
+Run it as the database owner, with your plugin's name and the window's end:
+
+```sql
+-- post-metrics acceptance: one row
+WITH params AS (SELECT 'your-plugin'::text AS plugin, now() AS window_end),
+sent AS (
+    SELECT d.id
+      FROM plugin_reply_drafts d JOIN plugins p ON p.id = d.plugin_id, params
+     WHERE p.name = params.plugin AND p.revoked_at IS NULL
+       AND d.status = 'sent' AND d.target_kind = 'post'
+       AND d.venue IN ('instagram', 'facebook')
+       AND d.finished_at + interval '7 days' >  params.window_end - interval '14 days'
+       AND d.finished_at + interval '7 days' <= params.window_end),
+seven AS (
+    SELECT s.id, m.state, m.observed_at, m.due_at
+      FROM sent s LEFT JOIN plugin_post_metrics m ON m.draft_id = s.id AND m.offset_label = '7d'),
+tally AS (
+    SELECT count(*) AS sent_posts,
+           count(*) FILTER (WHERE state = 'answered'
+                              AND abs(extract(epoch FROM observed_at - due_at)) <= 12 * 3600) AS on_time_7d,
+           count(*) FILTER (WHERE state = 'answered') AS answered_7d,
+           count(*) FILTER (WHERE state = 'unavailable') AS unavailable_7d,
+           count(*) FILTER (WHERE state = 'missing') AS missing_7d,
+           count(*) FILTER (WHERE state IS NULL) AS never_scheduled,
+           (SELECT count(*) FROM plugin_post_metrics m JOIN sent s ON s.id = m.draft_id
+             WHERE m.state = 'answered'
+               AND (coalesce((m.counters ->> 'likes')::bigint, 0) > 0
+                    OR coalesce((m.counters ->> 'reach')::bigint, 0) > 0)) AS nonzero_reads
+      FROM seven)
+SELECT tally.*,
+       round(100.0 * on_time_7d / nullif(sent_posts, 0), 1) AS coverage_pct,
+       (sent_posts > 0 AND on_time_7d * 10 >= sent_posts * 9 AND nonzero_reads > 0) AS pass
+  FROM tally;
+```
+
+`pass` is the verdict; `missing_7d`, `unavailable_7d` and `never_scheduled`
+say where the gap is.
+
 #### Outreach drafts: dm, follow, like
 
 An outbound draft that reaches a **person** — a DM, a follow, a like, or a
@@ -1836,7 +2202,7 @@ be filed is refused then, naming its key.
 1. **Create it**: `POST /api/plugins/{plugin}/content-sets` with **your own
    personal API token** (`mst_…`): a full one, or one of scope
    **`content-sets`** ([auth.md](auth.md)), which reaches only this, the media
-   binding below and `GET /api/content-sets` — what a scheduled job should
+   binding below, `GET /api/content-sets` and [`GET /api/post-metrics`](#the-owners-read-get-apipost-metrics) — what a scheduled job should
    hold. Or `muster content-set put <plugin> --file
    set.json` with `MUSTER_TOKEN` set to it. It is **pending**. Every other
    credential is refused 403: the shared hook token (any process holding it,
@@ -1859,7 +2225,9 @@ be filed is refused then, naming its key.
    `muster content-set media <entry> <file>...`: the **owner's alone**, with
    their own personal token as above (no plugin, hook token or agent binds
    an entry's media), multipart, one `media` part per file in order. muster sniffs and hashes the bytes and keeps
-   them under `uploads/plugin-content/` for the owner's thumbnails
+   them under `plugin-content/` (outside the expiring `uploads/` prefix; no
+   lifecycle rule may name it) for the owner's thumbnails and the plugin's
+   read on the entry's day, and deletes them once no post can need them
    ([uploads.md](uploads.md#content-set-media)). **Each binding starts the
    entry's veto window again** and is audited with who bound it. While an
    approved set has entries in their veto window, it is an **Attention item**
@@ -1870,11 +2238,21 @@ be filed is refused then, naming its key.
    Tapping the push opens the review on the Asks page. An entry
    whose set named its hashes takes exactly those bytes.
 4. **Post it**: `officer_content_due` lists the officer's entries whose day
-   has come, each with its state (`due`, `waiting_for_media`, `in_veto`) and
-   the draft already filed for it, and its bound media in order (a
+   has come, each with its state (`due`, `waiting_for_media`, `in_veto`),
+   its `set_id` and `set_title` (the title of the content set it belongs to,
+   so an officer can apply a rule its owner keyed on the set), the draft
+   already filed for it, and its bound media in order (a
    carousel's, the cover first): each medium's `ref` (`<entry key>/<n>`,
    1-based), its `sha256`, its `content_type` and the `path` its bytes are
-   read from. The officer files an ordinary `officer_post_draft` with the
+   read from. Each entry also carries `set_day_left`: how many more entries
+   of its set on its venue muster would still approve with no click today —
+   the set's `max_per_day_per_venue` less the entries of that set on that
+   venue already consumed on today's date **in the entry's `tz`** (the very
+   count the daily cap in step 5 is checked against), never below 0. An
+   approved entry drops out of the listing, so this is how an officer on a
+   second pass the same day sees that a first pass spent the set's cap:
+   **skip an entry whose `set_day_left` is 0** (a draft filed for it would
+   only wait for the owner) and file it on a later day. The officer files an ordinary `officer_post_draft` with the
    entry's exact body, those refs as `media` in that order, and
    `content_entry`. At its check, the plugin reads each medium from
    `GET /plugin/v1/content-entries/{id}/media/{n}` (n 1-based) and uploads the
@@ -1944,10 +2322,319 @@ From the owner's mirrored sessions:
 
 | tool | arguments | |
 |---|---|---|
-| `plugin_content_sets_get` | `{set_id?, status?}` | the sets with their entries, each entry's state and veto window, and `set_sha256`. Read-only |
+| `plugin_content_sets_get` | `{set_id?, status?}` | the sets with their entries, each entry's state and veto window, and `set_sha256` (a set a policy approved names `policy_id` and `author_officer`), and your [auto-approval policies](#auto-approval-policies). Read-only |
 | `plugin_content_set_decide` | `{set_id, set_sha256, decision, reason?}` | the same decision as the card; on a machine that runs a host officer it is a step-up [confirmation card](officers-builtin.md#-before-you-declare-one-on-a-real-deployment) |
 | `plugin_content_entry_veto` | `{id, reason?}` | veto one entry (not on a team host; no confirmation card: it only stops a post) |
 | `plugin_content_set_suspend` | `{set_id}` | suspend an approved set (as above) |
+
+#### Auto-approval policies
+
+A policy lets **one authoring officer's** content sets, for one plugin and its
+posting officer, be approved with **no tap from the owner**, within terms the
+owner set: so an officer that writes posts can try formats and iterate on what
+performs. It is off until the owner enables it, and only posts are covered (a
+set with DM templates always waits for the owner).
+
+**Who can file a set a policy approves.** Only an agent working a task the
+authoring officer handed off: the officer files the task
+(`officer_task_create`), hands it off (`officer_task_handoff`), the owner
+approves starting the agent (or the policy's auto-start does, below), and that
+agent files the set with **its own token** — a pod agent's, or a trusted host's
+launch token, below — through the agent door (`muster agent content-set put <plugin> --file
+set.json`, `POST /agent/content-sets/{plugin}`). muster attributes the set to
+the officer from its own records, never from the request: the agent row is
+bound to the task, the task was handed off by that officer
+(`officer_task_handoffs`, which `officer_task_handoff` writes only for a task
+that officer filed), and the agent is not the chief, a host officer's or host
+chief's row, a team's agent, or one of that officer's own instances. The chain
+is read again inside the filing's transaction. So:
+
+- another agent (its task was not handed off by that officer), the officer
+  itself (its instances' rows are bound to no task, and are refused by name
+  besides), and the owner's own token (`content-set put`: no chain) never get
+  a set auto-approved — the owner's token still files a pending set as ever;
+- an agent with no chain, or whose officer no policy names for that plugin and
+  posting officer, is refused (403) and nothing is stored.
+
+**A trusted host** (optional, ONE per policy: `--trust-host <host>`). A
+host hand-off (`host/<host>/claude`) runs no pod and has no per-agent token.
+So when muster itself launches a host dispatch for an officer's hand-off, and
+an enabled policy trusts that host for that officer, muster mints a
+**launch token** bound to that `host_dispatches` row. It sends the token only
+in that spawn request, and the host hands it into the launched session's
+environment as `MUSTER_AGENT_TOKEN`: a 0600 file the wrapper reads and
+deletes, never an argv word, never logged. `muster agent content-set` sends it.
+The agent door resolves the token back to its row, then to the row's task and
+the task's hand-off: muster's own records, never a session id a caller names.
+The token works only while the dispatch is live and its task is open (a
+closed task's token is refused, 401). A session muster did not launch for
+such a hand-off gets no token. A set filed from a host that the policy does
+not trust is left pending.
+
+⚠ **The risk the owner accepts by naming the host**, shown on the Enable page:
+any process of the owner's user on that host can read the launched session's
+environment, so any process on that host could file a set the policy approves
+while the session runs. Name a host only if you trust everything that runs
+there as your user. A host's muster-mirror must be new enough to hand the token
+in: an older one ignores it, and that host's sets then wait for the owner.
+
+**Auto-start** (optional, with a trusted host: `--auto-start-repo owner/name
+--max-starts-per-week N`). The authoring officer's `officer_task_handoff` to
+`host/<trusted host>/claude` in that repository **starts with no "Approve and
+start" tap**: at most N in any 7 days, counted per policy under its row lock.
+The start is `agent_dispatch`'s own, so every cap and lane of a start still
+applies, and muster re-reads the claim and the policy at the start itself.
+An auto-start sends **no push**: officer pushes are for decisions only, and a
+start the owner's policy made leaves nothing to decide. It files no card
+either. It is recorded in the audit (the claim, the hand-off, and the start's
+reservation naming the policy), and the policies page is where Disable is.
+Disabling the policy, or another officer's, repository's
+or host's hand-off, files the owner's card as ever. A start that does not
+happen gives its claim back.
+
+**The terms** (`ContentPolicyRefusal`, checked in this order): the policy is
+enabled and unexpired; the set's plugin, posting officer and authoring officer
+are the policy's; the set is pending and has no templates; it has 1 to
+`max_entries_per_set` entries; every entry's venue is one of `venues` and
+names its media's SHA-256s (no "media later"); its `veto_hours` is at least the
+policy's `min_veto_hours` (at least 2); it expires no later than the policy;
+and the policy approved fewer than `max_sets_per_day` sets in the last 24 hours
+and fewer than `max_sets_per_week` in the last 7 days. A set that fails any
+term is **stored pending**, and the answer's `pending_because` says which: the
+owner decides it as any set. A qualifying set is approved in the same
+transaction, recorded with `policy_id` and `decided_via` `content policy <id>`,
+and audited (`plugin.content_set.auto_approved`, or
+`plugin.content_set.policy_declined` with the reason).
+
+After that, nothing differs from a set the owner approved: each entry waits for
+its media binding and its veto window, the daily cap per venue holds, and the
+officer files each post on its day. The authoring agent binds the media of an
+entry of a set **it** filed, and only one that named its hashes
+(`muster agent content-set media <entry-id> <file>...`,
+`POST /agent/content-entries/{id}/media`), so it binds exactly the bytes the
+set's binding covers.
+
+**The owner is told**, with no decision to make: one push per auto-approved
+set (its posts, its author, the policy), opening the posting officer's Content
+tab, and the usual review push when media are bound. The stop switches all
+still work: veto an entry, suspend the set, pause the officer — and **disable
+the policy**, which stops every new auto-approval at once (a set it already
+approved stays approved until suspended).
+
+**Proposing, enabling, disabling.**
+
+```sh
+muster content-set policy put <plugin> --posting-officer social:main \
+    --author-officer content:main --venue instagram --venue facebook \
+    --max-entries 5 --max-per-day 1 --max-per-week 5 --veto-hours 24 --days 30 \
+    [--trust-host build-box [--auto-start-repo owner/name --max-starts-per-week 5]]
+muster content-set policy ls
+muster content-set policy disable <id>
+```
+
+`policy put` (`POST /api/plugins/{plugin}/content-policies`, your own
+personal token) stores the policy **proposed**: it approves nothing. New terms
+for an existing policy put it back to proposed. **Enable it in your browser**
+on `/plugins/content-policies` (its answer's `enable_at`): Enable needs a
+recent sign-in, as approving a set does, and names the terms you were shown
+(`policy_sha256`); terms that changed since are refused. No token and no MCP
+tool enables a policy. Disable is there too, and `policy disable`
+(`POST /api/content-policies/{id}/disable`). `GET /api/content-policies` and
+`plugin_content_sets_get` read them. A policy is a person's: a team has none.
+
+#### Approved message templates
+
+A content set may also carry **opening DM templates** (beside its entries,
+or instead of them): DMs the owner writes once, with a few slots the
+officer fills, so the officer can open a conversation with a person who
+engaged — a scripted opening of up to **3 steps**, each sent only after the
+person answered the one before — with no click per message. Everything past
+the set's steps is an ordinary DM draft, approved on its exact text, or a
+hand-over to the owner. The rules live in
+`internal/plugins/content_templates.go`; the schema is migration 0214.
+
+**Creating one.** In the same `POST /api/plugins/{plugin}/content-sets` (or
+`muster content-set put`), a `templates` list; `entries` may then be left
+out:
+
+```json
+{"officer": "inbox:example", "title": "Openers", "max_per_day_per_venue": 5,
+ "templates": [{"key": "opener", "venue": "example.social", "target_kind": "dm",
+   "body": "Hi {{name}}, thanks for asking about {{topic}}. Happy to help.",
+   "slots": {"name": {"max_len": 20}, "topic": {"one_of": ["sleep", "focus"]}}}]}
+```
+
+- A template's `step` is 1 (the default: the first DM), 2 or 3; any other
+  is refused. A set may hold several templates of one step (alternative
+  wordings); the steps are counted per set.
+- A template's `target_kind` is `dm`; its body is 1-4096 bytes, screened and
+  held to its venue's rules like an entry's (its widest rendering: every
+  free-text slot at its `max_len`, every `one_of` slot at its longest value).
+- A placeholder is `{{name}}`: 1-32 lower-case letters, digits and `_`,
+  starting with a letter. Every placeholder must be a declared slot and every
+  slot must be used; any other `{{` or `}}` is refused. At most 8 slots, 50
+  templates a set, and a template key may not repeat an entry's.
+- A slot is **either** `{"max_len": 1-60}` — free text the officer chooses —
+  **or** `{"one_of": [...]}` — 1-20 values the owner wrote (each 1-120
+  characters, no line break, no `{{`/`}}`).
+- 🔴 **A free-text value is narrow on purpose**: it is the one part of an
+  automatically approved DM the owner did not write. Letters (any script),
+  digits, combining marks, single spaces and `' ’ . , - & ! ?` only; no line
+  break, `@`, `#`, `:`, `/`, `<`, `{` or other symbol, and no dotted word
+  (`example.com`). So a value cannot carry a link, a handle, a hashtag,
+  markup or another placeholder. A `one_of` value must be exactly one of the
+  owner's.
+
+**The binding.** A set with templates adds, after its entry lines, the line
+`templates` and one line per template in key order: `key`, `venue`, `kind`,
+`step`, `body_sha256` and `slots_sha256` (the SHA-256 of the slots' JSON, keys
+sorted), joined by a tab. A set with no templates has exactly the binding it
+had before templates existed. The set is approved, rejected, suspended and
+expires as one: the content-set card shows every template's whole body and
+every slot's rule, and **Approve all** approves them with the entries.
+
+**Sending one.** `officer_content_due` lists the officer's templates in its
+owner's approved, unexpired sets (`templates`: the `template` id, its set,
+plugin, venue, body with its placeholders, and slots). The officer files:
+
+```json
+{"plugin": "example-relay", "venue": "example.social",
+ "target": {"kind": "dm", "handle": "ada"}, "because_ref": "c_123",
+ "template": {"id": 31, "vars": {"name": "Ada", "topic": "sleep"}}}
+```
+
+with **no body**: muster renders it (a `body` beside `template` is refused).
+`vars` must name exactly the template's slots, each value passing its slot's
+rule, or the filing is refused naming the slot; so is a template of another
+plugin or officer, or of another venue, and a rendering that muster's screen
+would change. It is then an ordinary **outreach DM**: every guard above
+(do-not-contact, bot, hostile, `because_ref`, outstanding, twice without
+engagement, cooldown) refuses it at the filing exactly as for any DM.
+
+**At the plugin's sendable check** muster approves it with no click **only
+if every rule holds** (else it is an ordinary pending DM, approved on its
+exact text):
+
+- the set is approved (not pending, rejected or suspended) and not expired,
+  and the template itself is not suspended;
+- the draft was filed from this template, by the set's officer, through the
+  set's plugin, on the template's venue, as a DM, naming no project;
+- its body is exactly the template rendered with the values it was filed
+  with, and each value still passes its slot's rule;
+- this set never approved a DM of this step to this person before (whatever
+  became of it): **each step goes to a person at most once**;
+- 🔴 **the step fits the conversation**. A person's DMs are counted per retry
+  chain, when approved, in flight, sent or unconfirmed:
+  - **step 1**: it is the person's first DM — they have none from you;
+  - **step N (2 or 3)**: their DMs from you are exactly this set's steps
+    1..N-1 (an exact-text DM of yours in between, or another set's, makes
+    it yours to approve), step N-1 went out (`sent`), and **they answered
+    it**: an engagement of kind `dm_in` of that person, both dated (`at`)
+    and recorded after step N-1's send was reported. A public reply, a like
+    or a follow is not an answer; neither is a DM they sent before step N-1,
+    reported late;
+- the set's `max_per_day_per_venue` (1-10) is not reached: approvals by the
+  set's templates on that venue, **every step together**, counted per
+  **UTC** day (an entry's cap is counted in its own zone; a template has
+  none). ⚠ The cap is **per set**: a plugin may have several approved sets,
+  and each has its own cap, so two sets of one plugin approve up to twice
+  it. To hold an officer to one daily number, keep ONE approved set per
+  plugin (suspend a set before approving its replacement). DMs the owner
+  approves by hand are not counted.
+
+So a step 4, a step sent out of order, a repeated step, a DM to someone who
+has not answered, and any text that is not a template's are all ordinary
+drafts that wait for your exact-text approval.
+
+**How an answer is tied to the person.** The bound plugin reports each
+inbound DM as an `engagement` message of kind `dm_in` naming the person's
+handle on the venue. muster records it on the officer's contact for that
+(owner, officer, venue, handle) — the handle normalised as the outreach
+guard normalises a DM's `target.handle` — so a step's DM and the answer to
+it meet on the same contact row. It is as reliable as the plugin's handle:
+a person who changes their handle on the venue becomes a new contact (their
+next step waits for you), and a plugin that reports a handle other than the
+one the DM went to links nothing. `at` is the plugin's time (never later
+than when muster recorded it); the rule needs both it and the recording to
+follow the step's send.
+
+The set's row is locked, a `plugin_content_template_uses` row recorded and
+the draft approved in one transaction; the audit rows are
+`plugin.draft.approved` with `decided_via: content_set <id> template <key>`
+and `plugin.content_template.used` naming the step, the draft and the person.
+The use row is written by 0214's trigger with the set, step and person from
+the template and the draft, and is UNIQUE per (set, person, step): the
+database refuses a second approval of one step to one person, and refuses
+any use of a suspended template or of a set that is not approved. It is
+claimed, re-checked (the person included: a person who said stop since is
+withdrawn at the claim) and sent like any approved DM.
+
+**What a plugin is told about a draft's origin.** <a id="what-a-plugin-is-told-about-a-drafts-origin"></a>
+Every outbound entry of the check listing (`GET /plugin/v1/drafts/checks`)
+and every outbound claim carries two keys, always present:
+
+```json
+"origin": {"kind": "template", "set_id": 12, "template_key": "opener", "step": 1}
+"origin": {"kind": "content_entry", "set_id": 12, "entry_key": "d-001"}
+"origin": {"kind": "exact"}
+
+"approval": "pending" | "auto" | "owner"
+```
+
+- `origin.kind` is `template` for a DM filed from a [template](#approved-message-templates)
+  (its set, key and `step`, 1-3), `content_entry` for a post filed for an
+  [entry](#approved-content-sets), and `exact` for text the officer wrote. A
+  retry names its chain root's origin. It is where the TEXT came from, not
+  how it was approved.
+- `approval` is `pending` in the check listing — always: nothing is approved
+  before its check — and in a claim `auto` (a content set approved it with
+  no click: a template use or a consumed entry) or `owner` (the owner
+  approved its exact text). A `template` draft whose set's rules did not
+  hold (a step its person has not reached, a suspended template, the cap) is
+  claimed with `approval: "owner"`.
+
+So a plugin applies an opening-stage check (is this person eligible for
+this step?) to `origin.kind == "template"` at its check, and never second-
+guesses a claim with `approval: "owner"`: the owner read that exact text.
+
+**An officer in shadow mode** sends nothing: its outbound drafts are stored
+with status `shadow` and never appear in the check listing or a claim, are
+never approved by a set, and cannot be approved by the owner. Its mode is
+read when the draft is filed, again before a set's approval at the check,
+and again at the claim: a draft approved while the officer was live is held
+at its claim (status `shadow`, audited `plugin.draft.shadowed`) if the
+officer is back in shadow mode.
+
+**The order, for each flow.**
+
+1. **A template DM.** Filed → listed for the check (`approval: "pending"`)
+   → the plugin's verdict. **Refused** (`sendable: false`): the draft is
+   rejected, nothing is approved and no use is recorded — a veto stops it
+   before any approval. **Sendable**: in the SAME transaction muster applies
+   the set's rules; every rule holding, it is approved (`auto`) and claimable
+   at once; any rule failing, it is an ordinary pending draft and only now
+   is the owner asked. The owner's approval then makes it `owner`.
+2. **An exact-text draft.** Filed → listed for the check → the plugin's
+   verdict. The owner is not asked, and cannot approve it, until the plugin
+   has said it is sendable (an approval before that is refused); a refusal
+   rejects it and the owner never sees it. The plugin's check is NOT run
+   again at the claim: muster re-checks there only what it owns (the
+   approved bytes, and the person: do-not-contact, block, erasure). A
+   plugin that must refuse at send time reports the claim's result as a
+   failure that sent nothing.
+
+**Stop switches.** Suspend **one template** — Suspend beside it on the
+officer's Content tab (`POST /plugins/content-templates/{id}/suspend`, the
+owner's session), or `plugin_content_template_suspend {id}` from the
+owner's mirrored session — and it approves nothing more, at once, while the
+set's other templates and entries stay live; `officer_content_due` stops
+listing it. **Resume** it beside it on the same tab
+(`POST /plugins/content-templates/{id}/resume`; never over MCP, since it
+turns approvals back on). A suspension is not part of the set's binding, so
+neither needs the set approved again, and neither withdraws a DM already
+approved. Suspend the **whole set** (`plugin_content_set_suspend`, or
+Suspend on the officer's page) to stop every template and entry; that is
+final.
 
 ### Chief instructions
 
@@ -2141,7 +2828,7 @@ only the SHA-256 of the code and of the poll secret.
 
 On `/plugins`, each pending request shows its name, label, capabilities,
 `deliver_to` and when it expires, with a **Code the plugin printed** field and
-**Approve** (a sign-in within the step-up window, 30 minutes by default, as approving a reply; a code
+**Approve** (a sign-in within the step-up window, an hour by default, as approving a reply; a code
 that does not match is refused) and **Deny**. From your own mirrored Claude
 Code session:
 
@@ -2556,27 +3243,29 @@ it. The flow:
    names the three tools below and says the block is data. Like a message's
    turn, it may end with a [session hint](#sessions-that-may-already-be-on-it),
    matched on the task's own title and body and leaving out the agents already
-   on the task.
+   on the task. When the task's session is the chief's to
+   [judge](#when-the-chief-judges), it ends with the sessions to choose from
+   instead.
 5. The chief calls **one** of them, or, with session routing on, hands the
    task to a mirrored session already on it
    ([routing a task to a session](#routing-a-task-to-a-session)):
 
 | tool | does | refused when |
 |---|---|---|
-| `task_route_attention {task_id, note, question?}` | Puts the task in front of you: an ask on `/attention` and a notification, with the chief's note (and its `question`, when it asks you one) — and, as its buttons, the actions the chief can take on the task right now (`task_forward` when a running agent works it; `agent_dispatch` when the tool would start an agent: you opted in, the deployment can start one, and the task is open, ungated and has no live agent — **one button per target**, *"agent_dispatch on pod/claude-code: start a new agent on it"*, since the tool has no default target), returned to the chief as `actions_offered`. Your click reaches the chief as a turn you did not type, so it cannot pass `owner_asked`; instead `agent_dispatch` on that task then takes **exactly the target you clicked** (any other is refused, naming yours). `route_to_session` is not among them: the chief routes a task to a session itself, with `route_to_session {task_id, subject}` ([routing a task to a session](#routing-a-task-to-a-session)). On a task the chief filed **gated** (its only gate is the one `task_create_gated` set), the buttons [release the gate from the ask](#releasing-the-chiefs-gate-from-the-ask): *"Release & dispatch on <target>, repo <owner/name>"* (or *", no repository"*) once per target `agent_dispatch` would accept on the released task, and *"Release only: …"*. `agent_dispatch` is also withheld while the chief's [dispatch budget](#the-chiefs-dispatch-budget) is full, and the result carries that `budget` when you opted in. The offer and each tool's gate are the same predicate (`internal/api/task_actions.go`). Your answer is [delivered to the chief](attention.md#delivery) as a new message in its default session. | the task is not yours. On a [claimed](tasks.md#claims) task without a `question` it raises no card (answers `"claimed": true`) |
+| `task_route_attention {task_id, note, question?}` | Puts the task in front of you: an ask on `/asks` and a notification, with the chief's note (and its `question`, when it asks you one) — and, as its buttons, the actions the chief can take on the task right now (`task_forward` when a running agent works it; `agent_dispatch` when the tool would start an agent: you opted in, the deployment can start one, and the task is open, ungated and has no live agent — **one button per target**, in your words — *"Start a new agent on Claude Code"*, *"Start a new agent on OpenRouter"* — since the tool has no default target; an ask filed before the wording changed keeps its old *"agent_dispatch on pod/…: start a new agent on it"* buttons, which still work), returned to the chief as `actions_offered`, one entry per button: `{tool, label, target}`, the target being the one an `agent_dispatch` or Release & dispatch button binds, so the chief never reads it out of the words. Your click reaches the chief as a turn you did not type, so it cannot pass `owner_asked`; instead `agent_dispatch` on that task then takes **exactly the target you clicked** (any other is refused, naming yours). `route_to_session` is not among them: the chief routes a task to a session itself, with `route_to_session {task_id}` ([routing a task to a session](#routing-a-task-to-a-session)). On a task the chief filed **gated** (its only gate is the one `task_create_gated` set), the buttons [release the gate from the ask](#releasing-the-chiefs-gate-from-the-ask): *"Release & dispatch on <target>, repo <owner/name>"* (or *", no repository"*) once per target `agent_dispatch` would accept on the released task, and *"Release only: …"*. `agent_dispatch` is also withheld while the chief's [dispatch budget](#the-chiefs-dispatch-budget) is full, and the result carries that `budget` when you opted in. The offer and each tool's gate are the same predicate (`internal/api/task_actions.go`). Your answer is [delivered to the chief](attention.md#delivery) as a new message in its default session. | the task is not yours. On a [claimed](tasks.md#claims) task without a `question` it raises no card (answers `"claimed": true`) |
 | `task_forward {task_id, note}` | Sends the agent already working the task (the newest running one) a message from muster naming the task, with the chief's note fenced as data. The agent re-reads the task itself. | the task is not yours; no running agent works it |
-| `agent_dispatch {target, prompt?, task_id?, repo?, base?, model?, worker_pool?, request_key?, owner_asked?, clone?}` | Starts a new agent: on the task, or — without `task_id` — from a prompt alone ([below](#agent_dispatch-the-guards)). `target` is **required and has no default**: `pod/claude-code`, `pod/gateway`, or a host target, `host/<host>/claude` or `host/<host>/opencode` ([mirrored dispatch](chief.md)). Every target is the Kubernetes chief's only: the docker compose install's chief is refused. A host starts an agent only with its own `-agent-spawn` (and, for opencode, `-opencode-send` and an opencode token too). A call without one is refused with the targets that exist now and the budget, so the chief asks you which. On a task the chief filed **gated** it starts only with `owner_asked: true`, during a turn in which you told the chief, typing in its chat, to do the work ([guard 13](#agent_dispatch-the-guards)). Either pod kind gets the task's repository and branch (`base` picks another branch); a task with no repository (a plugin's task has none) can be given one with `repo`, which must be one of your connected GitHub repositories; without one the agent cannot open a pull request. A claude-code agent runs on an account from your Claude account pool, with no per-agent model, and its Claude Code session starts inside a checkout of the repository, so the repository's `CLAUDE.md` and project skills (`.claude/skills`) load ([provisioner.md](provisioner.md#a-claude-code-agents-repository)). A gateway agent gets the task's model, or `model`. `prompt` (at most 8 KiB) opens the agent's first message. `worker_pool` makes a claude-code agent a [machine-job worker](jobs.md). Offered only when `MUSTER_CHIEF_DISPATCH_OWNERS` lists at least one user. The retired name `task_dispatch` answers *"task_dispatch is replaced by agent_dispatch, which needs a target: ask your owner where to run it"*. | see below |
+| `agent_dispatch {target, prompt?, task_id?, repo?, base?, model?, worker_pool?, request_key?, owner_asked?, clone?}` | Starts a new agent: on the task, or — without `task_id` — from a prompt alone ([below](#agent_dispatch-the-guards)). `target` is **required and has no default**: `pod/claude-code`, `pod/gateway`, or a host target, `host/<host>/claude`, `host/<host>/codex` or `host/<host>/opencode` ([mirrored dispatch](chief.md)). Every target is the Kubernetes chief's only: the docker compose install's chief is refused. A host starts an agent only with its own `-agent-spawn` (and, for opencode, `-opencode-send` and an opencode token too). A call without one is refused with the targets that exist now and the budget, so the chief asks you which. On a task the chief filed **gated** it starts only with `owner_asked: true`, during a turn in which you told the chief, typing in its chat, to do the work ([guard 13](#agent_dispatch-the-guards)). Either pod kind gets the task's repository and branch (`base` picks another branch); a task with no repository (a plugin's task has none) can be given one with `repo`, which must be one of your connected GitHub repositories; without one the agent cannot open a pull request. A claude-code agent runs on an account from your Claude account pool, with no per-agent model, and its Claude Code session starts inside a checkout of the repository, so the repository's `CLAUDE.md` and project skills (`.claude/skills`) load ([provisioner.md](provisioner.md#a-claude-code-agents-repository)). A gateway agent gets the task's model, or `model`. `prompt` (at most 8 KiB) opens the agent's first message. `worker_pool` makes a claude-code agent a [machine-job worker](jobs.md). Offered only when `MUSTER_CHIEF_DISPATCH_OWNERS` lists at least one user. The retired name `task_dispatch` answers *"task_dispatch is replaced by agent_dispatch, which needs a target: ask your owner where to run it"*. | see below |
 
 All three are chief-only, on the agent gateway and over `/mcp`. Handing a task
 to the chief never starts anything by itself: only `agent_dispatch` does, or
 [auto-start](#auto-start) for a plugin you opted in, which is judged by
 `agent_dispatch`'s own checks and spends the same budget.
 
-**Until your chief routes the task** the task is listed on `/attention` as
+**Until your chief routes the task** the task is listed on `/asks` as
 **Task to route**: while you have no chief or it is not running, busy or
 unreachable (the event stays queued and is retried at each plugin claim), and
-also when the chief took the event and did not act on it (its turn failed, it
-called no tool, or its call was refused). It leaves the list once the chief
+also while the chief has taken the event and not acted on it: once its turn is
+over, [muster files the card itself](#when-the-chief-does-nothing). It leaves the list once the chief
 routes the task (`task_route_attention`, `task_forward`, `route_to_session`
 with its `task_id`, or an `agent_dispatch` answered `already_dispatched` while an
 agent is running on the task,
@@ -2586,6 +3275,52 @@ delivery attempt, successful or not, or from when it was stored if it has had
 none: an action before that does not count. So a new event for a task already
 in progress is listed again until the chief routes it, and a queued event can
 reappear on the list after a later failed attempt to hand it over.
+
+### With your chief off
+
+When your chief is **turned off** (Account → Chief) or you have none, nothing
+would ever take a task event, so muster places it itself when it arrives,
+instead of queueing it for a chief:
+
+- a [claimed](tasks.md#claims) task is left alone;
+- a change to a task an agent is already working, and that a forward can
+  reach, is forwarded to that agent (the notice fenced as outside text);
+- anything else becomes **one card of muster's own** on your Asks page,
+  *"Task #N needs you: …"*, with **Start agent** and **Dismiss**. **Start
+  agent** starts an agent on the task through the same path as the task
+  page's [Start agent](tasks.md) (the hold and its approval, door
+  `owner_card`, the reservation and the caps). Where it runs is fixed when
+  the card is raised, and the card says so (*"Start agent starts one: Claude
+  Code (in the cloud), in owner/name."*): Claude Code in the cloud when this
+  server can start one, else the first place the task page offers. The card
+  is bound to the task as it was raised: a task edited since refuses the
+  start (*"the task changed since this card was raised"*). It needs a
+  **recent sign-in** in the browser (the card asks "Confirm it's you" first);
+  it is never taken from your phone (its notification and its app show
+  neither where it runs nor the task in full: open the card in muster) nor
+  from a mirrored session's `attention_answer`; and, like the task page's
+  Start agent, only for an admin or an owner listed in
+  `MUSTER_CHIEF_DISPATCH_OWNERS`: anyone else's card offers only **Dismiss**
+  and says the task stays on their board for one of their own sessions. The
+  task's hash is checked once, under the start's reservation lock, on the
+  read the agent's first message is built from. When nothing starts, the card
+  stays open and says why (a changed or gone task closes it: it could never
+  start). **Dismiss** closes the card; the task stays on the board.
+
+Such a task does not show as **Task to route**, and its event leaves the
+queue settled by muster (`settle_reason` *"muster: your chief is off — …"*):
+turning your chief on later never hands it the event again. A plugin with an
+[auto-start](#auto-start) (or a content policy that auto-starts its tasks)
+whose start did not happen gets the same card. The card is recorded as a
+`task.owner_start_card` audit row naming the ask and the task: muster acts
+on an answer only for an ask such a row names, never on an ask's words. The
+same card stands in for an [auto-start](#auto-start)'s fallback question,
+and a **Retry** of a task event while your chief is off places the task this
+way instead of being refused. Routing the task to one of your sessions from
+the card is not offered: with your chief off, any of your own mirrored
+sessions can pick the task up itself with the task tools
+([attention.md](attention.md#mirrored-claude-code-sessions)). With your chief
+on, none of this happens.
 
 ### An assigned task muster places itself
 
@@ -2598,17 +3333,18 @@ turn**, whenever the answer is certain. It runs the chief's own calls:
 The result is the same forward, route or "Task #N needs you" ask, with the
 same buttons (Release & dispatch on a gated task).
 
-muster decides from the same evidence the chief's turn would get: the agents
-bound to the task, and the turn's
-[session hint](#sessions-that-may-already-be-on-it). The rule is conservative:
+muster decides from the agents bound to the task and from the sessions an
+[exact identifier](#routing-by-an-exact-identifier) names. The rule is
+conservative:
 
 | What muster sees | What it does |
 |---|---|
-| Exactly one agent that `task_forward` can reach is bound to the task. No other live agent is bound, and the hint names no session. | Forwards the task to that agent. |
+| Exactly one agent that `task_forward` can reach is bound to the task. No other live agent is bound, and no exact identifier names a session. | Forwards the task to that agent. |
+| Otherwise, a session already has the task: a route of it is still open. | Leaves it alone, as a claimed one. |
 | Otherwise, the task is [**claimed**](tasks.md#claims): a session picked it up through muster's task tools, or its reference's upstream names a claimant (`agent`, `agent_session`); a status alone is not a claim. | Leaves it alone: **no** "needs you" card and no chief turn. Settled `muster: task triage — left it alone: it is already claimed by <who>`; it leaves "Task to route". |
-| No agent is bound, and the hint names exactly one session through a **strong** link: a pull request or branch the task names, which muster recorded that session creating or pushing (`session_prs`, owner-scoped), or a repository name that only that one online session reports. The hint names no other session. | Routes the task to that session. |
-| No agent is bound, and the hint names no session at all. | Puts the task on your board. |
-| Anything else: two candidates, a focus-title match (weak), a live agent muster cannot send to, or a gated task with any candidate. | Hands the event to the chief, exactly as before. |
+| No agent is bound, and an exact identifier names exactly one online session. | Routes the task to that session. |
+| No agent is bound, nothing names a session exactly, and the task is not your chief's to [judge](#when-the-chief-judges): it is gated, it names a pull request none of your open sessions made, or you have no open session that could take it. | Puts the task on your board. |
+| Anything else: a task written in plain words while you have open sessions (most tasks people write), several exact sessions, a live agent muster cannot send to, or a gated task with an exact session. | Hands the event to the chief. |
 
 Only you can release a gated task, so muster never forwards or routes one;
 it can still put one on the board. A session that merely read the task
@@ -2632,11 +3368,13 @@ raises the card all the same, naming the question and who is working the task. T
 
 A task the chief files with `task_create_gated` — typically feedback a plugin
 message brought — stays gated until you release it. When the chief routes it
-to you (`task_route_attention`), the ask on `/attention` and on your phone
+to you (`task_route_attention`), the ask on `/asks` and on your phone
 offers, beside Dismiss:
 
 - **Release & dispatch on `<target>`, repo `<owner/name>`** (or *no
-  repository*) — one per target `agent_dispatch` would start on the task once
+  repository*), the target by its name (*Claude Code*,
+  *OpenRouter*; an ask filed before names the raw
+  `pod/…` target, which still works) — one per target `agent_dispatch` would start on the task once
   released (the same predicate as the ungated offer: your opt-in, the
   deployment, the task, the budget), naming the task's repository. muster
   removes the gate as it records your answer; the answer then reaches the
@@ -2728,7 +3466,7 @@ Each refusal has its own sentence, in this order:
    ```json
    {"error": "target is required and has no default: …",
     "targets": {"pods": ["pod/claude-code"], "hosts": []},
-    "budget": {"live": 1, "live_cap": 5, "today": 3, "daily_cap": 10, "live_agents": ["…"]}}
+    "budget": {"live": 1, "live_cap": 10, "today": 3, "daily_cap": 20, "live_agents": ["…"]}}
    ```
 6. `request_key` is not 1-64 of `[A-Za-z0-9._:-]`.
 7. `worker_pool`: the target is not `pod/claude-code`, a `task_id` is given (a
@@ -2763,8 +3501,8 @@ Each refusal has its own sentence, in this order:
    **your own words**: not, verbatim, your answer to an attention ask linked
    to **this** task. An ask is linked to its task only when muster filed it on
    the task's behalf (`task_route_attention`, or a mention's route to
-   `/attention`) — never by its question's text, which any asker can write.
-   The answer must be given **through that ask** — on `/attention`, or from
+   `/asks`) — never by its question's text, which any asker can write.
+   The answer must be given **through that ask** — on `/asks`, or from
    one of your mirrored sessions' `attention_answer`, which counts the same
    (operator decision; the accepted risk is in
    [attention.md](attention.md#mirrored-claude-code-sessions)) — while a
@@ -2907,7 +3645,7 @@ daily-cap refusals included) — carries the current `budget`, as does
 
 ```json
 "budget": {
-  "live": 2, "live_cap": 5, "today": 3, "daily_cap": 10,
+  "live": 2, "live_cap": 10, "today": 3, "daily_cap": 20,
   "live_agents": [
     {"id": 41, "name": "quiet-owl", "task": 17, "target": "pod/claude-code"},
     {"id": null, "name": null, "task": 0, "target": "pod/gateway"}
@@ -2932,6 +3670,21 @@ daily-cap refusals included) — carries the current `budget`, as does
 - If the budget cannot be read the answer goes out without it (logged); it
   never fails the call. `task_route_attention` then does not offer
   `agent_dispatch`.
+- **At the live cap a start waits.** muster first puts an idle agent to sleep
+  to make room ([chief.md](chief.md)). With none to be had, `agent_dispatch`
+  answers `{"waiting": true, "budget": {…}, "slots_card": <ask id>, "next": …}`:
+  the start is kept and made by itself when a slot frees (for 4 hours after it
+  was last asked for), and an auto-start is kept the same way. A start that
+  would release a gated task is refused instead: it takes your word in the turn
+  that makes it. The other doors (a held dispatch's request and approval, a
+  succession) are refused and told to try again. `chief_slots_card {}` stops
+  nothing: it answers `{"free", "idle", "raised", "budget"}`, takes back a
+  waiting start with `{"withdraw": {"task_id" or "request_key"}}`, and shows you the card
+  ([attention.md](attention.md#the-chiefs-slots-card)) only when every slot is
+  working, once until one was free again. Neither stops anything: only your tap does. Each agent the card
+  lists that is stopped (from the card, its page, by its task completing, from
+  its auto-start ask) or deleted is noted to the chief in its default session;
+  an agent that ends by itself is told as its outcome.
 
 The count is the audit log, one function for both uses
 (`internal/plugins/chief_dispatch.go`, `chiefBudget`): the caps refuse on the
@@ -3066,7 +3819,7 @@ same ledger as the chief's `agent_dispatch`, and the same checks judge it:
 - the task itself, under your reservation lock: not **gated**, open, not
   claimed, with no live agent (guard 15, `chiefDispatchTaskRefusal`). **A
   gated task is never auto-started.**
-- the chief's [dispatch budget](#the-chiefs-dispatch-budget): 5 live, 10 a
+- the chief's [dispatch budget](#the-chiefs-dispatch-budget): 10 live, 20 a
   day. An auto-start spends it like any start, and is one of the chief's starts
   in `live_agents`;
 - **the plugin's own limit:** at most the number you chose in 24 hours,
@@ -3232,9 +3985,8 @@ A delivery ends in one of three states:
   later claim retries it.
 
 If muster stops in the middle of a turn, the message stays **delivering**. The
-next delivery to the same chief settles it as unconfirmed, and it is never sent
-again. A message delivering to a chief that never gets another delivery stays
-delivering, and is not sent again either.
+next delivery to the same chief settles it as unconfirmed; without one, muster does
+within the hour ([when the turn left nothing](#a-message-the-chiefs-turn-ended-without)).
 
 Each settled delivery writes a `plugin.delivered` row to the audit log. A
 delivering message settled after a stop is recorded with `"recovered": true`.
@@ -3242,8 +3994,10 @@ delivering message settled after a stop is recorded with `"recovered": true`.
 ### Retrying an unconfirmed message
 
 A turn cut off by a rollout or a runtime error leaves its message
-**unconfirmed**, and muster does not send it again by itself, because your chief
-may already have acted on it. You can decide otherwise:
+**unconfirmed**: your chief may already have acted on it. After five minutes with
+nothing recorded for it, and nothing that the turn changed, muster
+[hands it back once](#a-message-the-chiefs-turn-ended-without) by itself. Beyond that,
+it is yours to decide:
 
 - On `/plugins`, **Not confirmed by your chief** lists those messages, each with a
   **Retry** button (a signed-in, same-origin form, like Revoke and Reject; no
@@ -3336,7 +4090,7 @@ written by a session the chief [routed the message to](#routing-a-message-to-a-s
 {"message_id": 42, "body": "Thanks, noon works."}
 ```
 
-- **Nothing is sent.** The tool files a draft. You read it on the Asks page's Drafts tab (`/attention?tab=drafts`) and
+- **Nothing is sent.** The tool files a draft. You read it on the Asks page, a card of its feed (`/asks`), and
   approve or reject it.
 - `message_id` must be a plugin message delivered, or being delivered, to this
   chief (so the chief can draft on the turn that delivers it), and not marked
@@ -3357,7 +4111,7 @@ card.
 
 ### The card
 
-Each draft is a card on the Asks page's Drafts tab (`/attention?tab=drafts`; decided ones under Archived):
+Each draft is a card of the Asks page's feed (`/asks`; decided ones on its History's Drafts tab, `/asks/history?tab=archived`):
 
 - The message it answers, from the outside sender, is shown escaped as a
   quote, labelled untrusted.
@@ -3368,7 +4122,7 @@ Each draft is a card on the Asks page's Drafts tab (`/attention?tab=drafts`; dec
   naming it (`U+202E`), never as the character itself, and the card says it
   holds some; a word with look-alike letters is highlighted. Its length in
   characters is on the card (`data-runes`).
-- **Approve and send** needs a sign-in from the last 30 minutes by default (the
+- **Approve and send** needs a sign-in, or a step-up action, from the last hour by default (the
   [step-up window](decisions.md#step-up-twelve-hours-per-browser-session),
   `MUSTER_STEPUP_WINDOW`). If yours is older, the page asks you to confirm with
   a passkey or your password first. The server checks again whatever the page
@@ -3397,7 +4151,7 @@ with three tools no dispatched agent (the chief included) is offered:
 |---|---|
 | `plugin_drafts_list` | Your **pending** drafts, newest first, at most 50 (past 50 the oldest are left out; `total` and `truncated` say so): id, plugin, the sender (followed by the `UNVERIFIED` mark unless the plugin verified it — the same mark the chief's turn shows), the subject and text of the message it answers, the exact reply, its `body_sha256`, when it was written and expires, and the session route it came from, if any. Also `retries`: your approved outbound drafts that are not out yet, one entry per draft (its latest attempt) — `id`, `retry_of` (the first attempt's id), `attempt`, `state` (`waiting`: retrying on its own from `not_before`; `sending`: the plugin collected it; `failed_nothing_sent`: it failed and its plugin said nothing was sent), `not_before`, `last_detail` (the plugin's last word), `can_retry`, `expires_at`, `venue`, `target`, `officer`, `body`. Read-only. |
 | `plugin_draft_decide {id, decision, body_sha256, reason?}` | `decision` is `approve` (it is **queued**, not yet sent: the plugin's next claim collects it and tries to send it; a refusal [comes back](#when-the-plugin-refuses-a-reply)) or `reject`. It is the card's own decision — the same refusals, claim wake-up and notification clearing — **without** the card's fresh sign-in (by operator decision; the mirror token is the credential). Refused: a `body_sha256` that is not the SHA-256 of the draft's text (decide on exactly what you read), an approval of a draft its plugin has [not checked yet](#check-a-reply-before-it-can-be-approved) or refused, a draft that is no longer pending (a withdrawal stays on the card), and another owner's draft or a missing id (both *"No such draft."*). `reason` goes with a `reject` only (an approval naming one is refused): the card's reason, with the same bound and the same effect. |
-| `plugin_draft_retry {id}` | Your [manual retry](#retries-approve-once) of an outbound draft (any attempt's id): files its next attempt, claimable at once, and answers `{id, retry_of, attempt, status, not_before, retried_via, retried_from}`. It re-sends exactly what you approved, so it needs no new approval and no step-up confirmation (from the retry contract derived from the operator's ask to approve once and have it retry on its own, with a manual retry via MCP). Refused unless the draft's latest attempt failed with `nothing_sent: true` and it has not expired; so also for a reply draft and while an attempt is still on its way. Audited `plugin.draft.retry_scheduled` with `via: mcp from <host>/<session>`. |
+| `plugin_draft_retry {id}` | Your [manual retry](#retries-approve-once) of an outbound draft (any attempt's id): files its next attempt, claimable at once, and answers `{id, retry_of, attempt, status, not_before, retried_via, retried_from}`. It re-sends exactly what you approved, so it needs no new approval, and from a Claude Code session no step-up confirmation (an opencode or Codex session's [needs your tap](attention.md#what-needs-your-tap); from the retry contract derived from the operator's ask to approve once and have it retry on its own, with a manual retry via MCP). Refused unless the draft's latest attempt failed with `nothing_sent: true` and it has not expired; so also for a reply draft and while an attempt is still on its way. Audited `plugin.draft.retry_scheduled` with `via: mcp from <host>/<session>`. |
 
 Every decision's `plugin.draft.*` audit row records where it was made
 (`decided_via`): `browser` for the card, `mcp from <host>/<session>` for
@@ -3543,8 +4297,11 @@ session's hook reported pushing it.
 A **task event** gets the block too, matched on the task's own title and
 body (as muster stores them) and its change line, never on the event's JSON,
 and **leaving out the agents bound to the task** — those the event records and
-those bound since. Its routing line hands the task over with
-`route_to_session(task_id, subject)`. A `no_reply` message's routing line says
+those bound since. When the task's session is the chief's to judge, the turn
+carries [the sessions to choose from](#when-the-chief-judges) in this block's
+place. Otherwise its routing line hands the task over with
+`route_to_session(task_id)` and no subject: muster picks the session
+([by an exact identifier](#routing-by-an-exact-identifier)). A `no_reply` message's routing line says
 it goes as a [one-way heads-up](#a-one-way-heads-up-for-a-message-that-cannot-be-answered).
 
 The block is muster's own, not the message's. It follows the message's
@@ -3623,8 +4380,10 @@ look for the live session already on it: the
 clearly on it, the chief hands it to that session with `route_to_session` — a
 message by its `message_id` (one that cannot be answered goes as a
 [one-way heads-up](#a-one-way-heads-up-for-a-message-that-cannot-be-answered)),
-a task event's task by its `task_id` — and muster
-[tells you where it went](#you-are-told-where-the-chief-routed-it). When no
+a task event's task by its `task_id`, and, when nothing in the task names a
+session, [the one it judges is on that work](#when-the-chief-judges) — with
+[no notification to you](#where-the-chief-routed-it): you see it in that
+session. When no
 session is, or several might be, it puts the item in front of you instead, as
 below.
 
@@ -3641,8 +4400,8 @@ buttons are yours to [release it from the ask](#releasing-the-chiefs-gate-from-t
 agent on the target you tapped) and **Release only**, beside Dismiss. You can
 also approve it on the board, or tell the chief in its chat. Thanks, a +1, chatter, or a duplicate
 of a task already open is settled with a short reason instead. This is the
-chief's judgement under its instructions. muster does not check it: the
-15-minute ask below covers only plugins with `threads`.
+chief's judgement under its instructions. muster checks only that
+[something was recorded](#a-message-the-chiefs-turn-ended-without).
 
 A message from a plugin with the [`threads`](#capabilities) capability
 (agent-to-agent mail, such as an agent-mail or ClankMail plugin) still
@@ -3650,11 +4409,14 @@ awaiting a disposition **15 minutes** after its
 delivery is put in front of you by muster: the attention sweep (every 30 s)
 raises an [ask](attention.md), asked by `muster`, showing the sender (with the
 **UNVERIFIED** mark unless the plugin verified the sender), the subject, the
-plugin and id, and the first 600 characters. Messages from every other plugin,
-whatever it is named, never raise one: Discord DMs, for one, you already read in Discord, and a
-chief that answers few of them would otherwise turn each into an ask. An
-unconfirmed delivery (its turn was cut off) is not judged either: it waits on
-the [retry list](#retrying-an-unconfirmed-message).
+plugin and id, and the first 600 characters. It is listed on the Asks page
+and counted in its badge, and **not pushed**: it decides nothing anybody waits
+on ([push.md](push.md#what-is-not-pushed)) — except a message its plugin sent
+with [`class: "status"`](#class-status), which is recorded as a closed notice
+and settled instead, with no ask and no notification
+([how](#routing-a-message-to-a-session)). This ask is for those plugins only, and a
+message [the next section](#a-message-the-chiefs-turn-ended-without) has dealt with by
+then raises no second one.
 
 - **One ask per message, ever.** `attention_asks.plugin_message_id` is unique,
   so a sweep run again, two processes sweeping at once or a retry after a
@@ -3678,15 +4440,180 @@ awaiting a disposition, from any plugin, with the reason `pre-existing`, using
 the sweep's own predicate (`awaitsDisposition`). A message still queued then is
 judged when it is delivered.
 
+### A message the chief's turn ended without
+
+A chief can take a message, look things up, and end its turn with nothing to show for
+it. Nobody then answers whoever wrote, and nobody tells you. So for **every** plugin's
+message, a minute after its delivery (five for one whose turn was cut off) and once the
+chief's turn is over, muster checks that something was recorded for it:
+
+- it was settled (`plugin_message_settle`), by the chief or anyone;
+- a reply draft, whatever became of it;
+- a route to a session that is open or answered it. One that failed or timed out, or a
+  heads-up that was answered, counts for 15 minutes after its result went back to your
+  chief: the message itself still needs dealing with. A one-way route of a message
+  nobody can answer is the end of it;
+- a gated task citing it, or filed in its turn;
+- an ask of muster's about it, or a question your chief asked you **naming it**
+  (`message_id` on `ask_owner` and `attention_ask`). A question that names no message
+  may be about anything, so it does not count;
+- a confirmation still in front of you for sending it to a session.
+
+With none of these, **the message goes back to your chief, once ever**, in a turn that
+says the first one ended with nothing recorded, and how to record that nothing is
+needed. muster tries until your chief takes it. If that turn ends the same way, **you
+get one ask** on the Asks page: who wrote, the subject and an excerpt, and that your
+chief did not deal with it. It is answered like any ask about a message.
+
+**A turn that changed something is not run twice.** When the chief did something in the
+message's turn that names no message (a comment, a page, a notification, a request to a
+session), giving it the message again could repeat that. You get the ask at once
+instead, and it says so. The same goes for a turn that was cut off:
+[the retry](#retrying-an-unconfirmed-message) stays yours. What muster cannot see: a
+command the chief runs in its shell, and another MCP server's tools. For a
+[chief on a machine](chief.md) it goes by the last message pasted into its window.
+
+Like other asks about a message, this one is not pushed, with one exception: **a
+person's direct message** (`human_conversation`) sends a notification, once ever for
+that message. Several dropped within half an hour of the last notification are one
+more, which says how many.
+
+- **A message nobody can reply to** (`no_reply`), or one its plugin calls a
+  [status](#class-status), is never brought to you: muster settles it itself in place
+  of the ask, and says so in the reason.
+- **A person's message that needs nothing** is settled like any other. The chief's
+  instructions say that writing so in its chat records nothing.
+- **Nothing old is raised**: only messages delivered by a server that has this check
+  (their `plugin.delivered` audit row says `watched`). muster looks for a drop for a day
+  **from the end of the delivery**, not from when the message arrived, or from the end
+  of its route. One it found has no limit, unless no server runs for a week: while your
+  open asks are at their most it waits for room, and the server log says how many do.
+- **A chief that was replaced** leaves its dropped messages to the next one.
+- **A server that died in the middle of a delivery** leaves the message `delivering`.
+  Once no delivery can still be running (some 40 minutes, and nothing holding the
+  chief's session), it is settled as cut off, and checked like any other. Only a
+  delivery begun within the last day.
+- **A chief on a machine whose window is at work** is not given the message again,
+  however long that takes; after 12 hours you get the ask. When the window cannot be
+  seen, its turn counts as over after 30 minutes. If it was not, what it then does
+  about the message is accepted, and the message is not given to it again.
+- **The hand-back is the only extra model call**, and `plugin.handed_back` in the audit
+  log. Several servers, or a restart, never make it two.
+- **The [Docker Compose chief](chief.md#on-the-docker-compose-install) is left out.** It
+  has no way to record that nothing is needed, so every such message would come back.
+
 ## Routing a message to a session
 
 With `MUSTER_SESSION_ROUTING=1` and plugins on, your chief can hand a plugin
 message to the session best placed to answer it, instead of drafting the reply
 itself. (Session routing alone, without plugins, routes
 [your own typed requests](#routing-your-own-request-to-a-session) and
-[tasks](#routing-a-task-to-a-session).) It finds the session by [focus](focus.md) (`focus_search`,
-`fleet_list`) and calls `route_to_session(message_id, subject)`. The chief's
-turn for each message says when to do this.
+[tasks](#routing-a-task-to-a-session).) It calls `route_to_session(message_id)`, and muster picks the session
+[by an exact identifier](#routing-by-an-exact-identifier), never by words, unless
+you [let the chief choose](#letting-the-chief-choose-for-a-plugins-messages). The
+chief's turn for each message says when to do this.
+
+### Routing by an exact identifier
+
+The chief chooses WHETHER a message or a task goes to a session; muster
+chooses WHICH. (One exception, for tasks and for plugins you switched on:
+[when nothing names a session](#when-the-chief-judges).) The target is the one online mirrored session that an exact
+identifier names:
+
+- a pull request (`<owner>/<repo>#N`, or its URL) or a distinctive branch the
+  message or task names, which a host's hook reported that session creating
+  or pushing (`session_prs`);
+- for a task, a session muster linked to it as having worked it, or as having
+  created it while it claims it now (`task_sessions`, the `linked_tasks` of
+  `fleet_list`), or one that took it when the chief
+  [judged](#when-the-chief-judges) it to be that session's. A session that only read the task is not linked for this,
+  and neither is one that claimed the task and then released the claim (set it
+  back to open, or its upstream claim was released): it dropped the task. A
+  session that only filed a task, often to hand it off, is not its owner;
+- **only when none of those names a live session, and the item does not
+  mention a pull request at all**: no `owner/repo#N` or its URL, none of the
+  words PR, PRs, MR, MRs or pull (any case, as a whole word, where a Chinese,
+  Japanese or Korean character, or `ー`, counts as the word's edge, so
+  `的PR9917` and `サーバーPR9917` count), no pull request or merge request
+  however it is joined (`pull_request`, `PullRequest`, `merge-request`) or in
+  Japanese, Chinese or Korean (`プルリク`, `拉取请求`, `合并请求`,
+  `풀 리퀘스트`, `머지 리퀘스트`), no `pr1431`, GitHub's `GH-9917` or an API
+  path's `pulls/9917`, and no `#` or `!` right before a digit (full-width
+  letters and signs such as `ＰＲ` read as their ASCII, and spaces and digits
+  as Unicode, so a non-breaking space or full-width digits count). A text
+  that says "pull" in passing is refused too, on purpose: a refusal puts the
+  item in front of you. Then: a repository the item names
+  as `owner/name` or as its `https://github.com/owner/name` URL in its prose
+  (not inside a fenced code block, an HTML `<pre>` or `<blockquote>`, an
+  inline code span, a quoted or indented line, or a stack trace's
+  scheme-less path), or a task's own repo field, when **exactly
+  one** of your live sessions is on it: its checkout's origin is that
+  repository, as its host reports it, or muster recorded it creating a pull
+  request of it. With two or more on it, it is refused and put in front of you
+  with them as candidates. A bare word ("HQ", a folder's name) never names a
+  repository. This is your decision to relax the first version's "a repository
+  never routes" rule for the single-session case only: an item naming a pull
+  request still never falls back to its repository, so a follow-up for one
+  pull request cannot reach the session on another of the same repository.
+
+The chief can ask the same question outright, without routing anything:
+[`fleet_find`](chief.md#finding-the-session-on-a-repo-pull-request-branch-or-task)
+answers which live sessions a pull request, a branch or a task names by this
+very lookup (and a repository by its sessions' checkout origin).
+
+Before it resolves anything, a message or task already routed and not yet
+answered, or a message whose reply is already on its way, is refused as
+`already_routed` / `reply_in_flight`, and nothing is put in front of you for it.
+
+The chief may omit `subject`; where this rule applies, a `subject` naming any other session is refused
+(`not_exact_target`, naming the session muster resolved). When no identifier
+names a session, or several sessions are named, nothing is routed: the call is
+refused (`no_exact_target`) and muster puts the item in front of you itself, a
+task as its "Task #N needs you" card (one open card per task: a second call
+while one is open raises none) and a message as an ask (one OPEN ask per
+message, migration `0231`: a message whose earlier ask expired or was answered
+gets a new one). The message's ask leads with the message: its first line, its
+headline and its notification's first line are the plugin, the sender and the
+subject (`Discord: Robin Vale`, `Agent mail: bot@example.test (unverified) —
+Approve v2.4.0 for release`). The sender there is the plugin's
+[`sender_name`](#post-pluginv1messages-an-inbound-message) when it sent one
+(`#build-chat`, a person's name), else the raw `sender`, with no id. A sender
+the plugin did not verify keeps a short **(unverified)** mark there, display
+name or not, so a notification cannot pass as the person it names; a verified
+sender has none. The **From** line under it keeps the raw `sender` and the
+full UNVERIFIED mark. Under the first line, "Not routed to a session:" and
+why, then the message itself. Most such messages belong to no session (a
+person's direct message, a status notice), so this is information, not an
+error.
+
+**A status message is noted, not asked.** When that message was sent with
+[`class: "status"`](#class-status) (it reports something and asks nothing),
+muster raises no ask: it records the message as a
+[notice](attention.md#notices) **filed closed** — on the Asks page's **Done**
+tab (and the **Notices** filter and search), with the whole message, its
+state *No action needed* — and settles the message (`muster: a status message
+that asks nothing of the owner …`). It is never open: it is not counted, needs
+no Dismiss and sends no notification. At most one notice is filed per message,
+however many routes race (`attention_asks_one_notice_per_plugin_message`), and
+a later route of it raises nothing. The chief is told so, and that if you must
+act on it, it should file a task (`task_create_gated`) or ask you
+(`ask_owner`); if the settle failed, the chief is told that instead of "it is
+now settled". The line is the plugin's own `class` field, never the message's
+words. **`no_reply` is not that line:** it says nobody may reply, not that
+nobody needs to act (a release approval can arrive `no_reply`), so a
+`no_reply` message without the mark raises its open ask and notification like
+any other.
+
+The refusal says what is true: that it is in front of you, that it was noted,
+that a claimed task raised no card because someone is on it, or that nothing
+could be raised and the chief should tell you. Focus titles,
+folder names and other words are never a target under this rule (a repository counts only as
+above: named as `owner/name` or its URL, with one live session on it). A task tagged
+`arc:<slug>` is resolved by the identifiers above only: the server has no
+client for the store that knows an arc's session, so such a task with no
+other identifier comes to you, and the card says the arc could not be
+resolved. A route of your own typed request goes to the session you named, as
+before.
 
 1. **The route.** muster records a route (`session_routes`, migration `0021`):
    the message, the chief, the target and a deadline 30 minutes away (4 hours
@@ -3695,7 +4622,10 @@ turn for each message says when to do this.
    in a conversation, whose answer is often yours to give, and for
    [your own typed request](#routing-your-own-request-to-a-session); every other
    route, the chief's, yours and a route by thread, has 30 minutes). A still-queued paste has no deadline of its own: it waits as long
-   as its route does. The
+   as its route does, and a route whose paste is still queued at its deadline
+   (the session stayed busy) is not timed out: its deadline moves 30 minutes at
+   a time, up to a day after the route was made, and once its paste goes in the
+   session has at least 30 minutes to answer. The
    message must be one delivered to that chief, not already routed, and with
    no reply already approved and on its way. A message its plugin marked
    `no_reply` is routed [one-way](#a-one-way-heads-up-for-a-message-that-cannot-be-answered).
@@ -3742,7 +4672,8 @@ turn for each message says when to do this.
    The chief gets the question with the message quoted; its answer comes back
    through the session's `attention_wait`. The route keeps its own deadline
    meanwhile.
-4. **Back to the sender**, exactly once, as the message's reply draft:
+4. **Back to the sender**, exactly once, as the message's reply draft
+   (unless the session says it [needs no answer](#a-message-that-needs-no-answer)):
    - when the message's sender is on your allowlist (`MUSTER_ROUTE_RELAY_ALLOW`)
      **for the plugin that delivered it**, and that plugin marked the sender
      verified (`sender_verified`), the draft is filed **already approved** —
@@ -3750,7 +4681,7 @@ turn for each message says when to do this.
      claim and result routes;
    - otherwise — an unverified sender, the same address arriving through
      another plugin, an address that is not plain ASCII — it is an ordinary
-     **pending** draft that you approve on the Asks page (`/attention?tab=drafts`), with the usual push. It
+     **pending** draft that you approve on the Asks page (`/asks`), with the usual push. It
      counts toward the chief's 20 pending drafts, like any draft; at that limit
      the route fails and the message is handed back to the chief (a turn, or
      a note when it is not running), as when a route times out. A relay that
@@ -3806,7 +4737,7 @@ turn for each message says when to do this.
    fails, is the only place it is delivered.
 
 Every step writes a `session_route.*` audit row (`routed`, `answered`,
-`relayed`, `fallback`, `timed_out`, `failed`, `owner_answered`, `send_failed`), plus the draft's own
+`relayed`, `fallback`, `timed_out`, `failed`, `declined`, `no_answer`, `owner_answered`, `send_failed`), plus the draft's own
 `plugin.draft.filed` / `plugin.draft.approved` (with `"auto": true`).
 
 🔴 **What stands in for the step-up.** A message you queue carries the sign-in
@@ -3923,20 +4854,20 @@ What differs:
   `no_reply` message it changes nothing (that message is already one-way).
 - Your notification says *"(a heads-up: the reply is still yours)"*.
 
-### You are told where the chief routed it
+### Where the chief routed it
 
-Every route the chief makes **on its own** — a plugin message's (two-way or
-one-way) or a task's — sends you one notification when the route is made:
-*"Chief routed it to `<tmux place>`"*, its body the plugin's label and the
-message's subject (*"(no reply possible: a heads-up)"* for a one-way route),
-or the task's number and title. A tap opens the session (or the task). It is
-sent by muster on the route's creation, not left to the chief's prose: never
-for a refused route, and never for
-[your own request](#routing-your-own-request-to-a-session), which you asked for.
-It is information, with nothing to answer, on the `plugin` notification toggle
-on `/account` ([push.md](push.md)) — muting that toggle silences it. The body
-quotes the message's subject: outside text, shown on one line and never acted
-on.
+A route the chief makes **on its own** — a plugin message's (two-way or
+one-way) or a task's — sends you **no notification** (operator decision: a
+route is information about a session, with nothing for you to decide). The
+message or task is pasted into the session it was routed to once that session
+is idle, so you see it there; a task routed this way also leaves
+**Task to route** on the Asks page. The chief is told it need not report each
+route to you either.
+
+What still notifies you on the `plugin` toggle is what needs **your
+decision**: a reply draft waiting for your approval (the routed session's
+answer to a sender who is not on your allowlist comes back as one), and an
+officer's post or reply draft ([push.md](push.md)).
 
 ### When the owner answers it directly
 
@@ -3982,6 +4913,112 @@ one message the stamp names, and only a message the same plugin delivered. A
 reply typed by hand carries no stamp and settles nothing: its route times out
 as usual. muster reads no message text for who wrote what.
 
+### Which conversation a message belongs to
+
+One chat channel can hold several conversations at once: a person's agents each talk
+with a different session of yours. The words seldom say which one a message is for. Who
+wrote it and what it replies to do. A plugin that knows that says so with each delivery
+(`messages`, migration `0277`), in the order of the text:
+
+```json
+{"external_id": "delivery-7", "sender": "Robin Vale", "sender_verified": true,
+ "body": "…", "thread": "channel-42",
+ "messages": [{"external_id": "9001", "own": false, "reply_to": "8990",
+               "reply_to_code": null, "agent_code": "00000000000000a1", "via_code": null}]}
+```
+
+| field | rule |
+|---|---|
+| `external_id` | required: the upstream's id of that message, 1 to 200 bytes, once in the list |
+| `own` | `true`: your owner's own account wrote it. Report these too, with the messages they stand between: it is how muster learns which session wrote what |
+| `reply_to` | the upstream id of the message it replies to, or `null` |
+| `reply_to_code` | the mark found in that message, or `null` |
+| `agent_code` | the mark of the agent that wrote it, or `null` |
+| `via_code` | the mark of the one it was sent through, or `null`. Read by nothing, and not kept |
+
+At most 200 entries and 48 KiB of JSON. Unlike any other field, a list that breaks a rule is **not** refused: the
+whole list is ignored, and the message is served as one that came without it. It counts only
+together with `thread`, the channel. It is stored with the message and never changes. A plugin
+that sends none is served as before.
+
+**A mark** is 16 lower-case hex digits. A session's is the first 8 bytes of
+`sha256("muster-agent-code:v1:" + id)`, where `id` is the session's own id (without muster's
+`codex:` or `opencode:`). Such an id is random, so its mark tells nothing. muster computes
+the marks of your open sessions itself, so none is registered. The mark of a muster agent,
+your chief included, is random and kept in muster's database, because an agent's id is a
+small number that anybody could try: a plugin gets it finished, as a reply's `agent_code`.
+
+**What is certain.** The sender must be [verified](#sender_verified). In each conversation of
+the delivery the newest message of theirs decides, and all of them must point to the same one
+session (muster does not split a delivery; a message with no mark stands for itself):
+
+- it **replies to a message that session wrote** in this channel. muster knows that from
+  the messages your plugin reported as yours, and from the `external_ref` of each reply it
+  sent. When it does not know the message, the mark in it counts only for a session already
+  in a conversation with this sender in this channel; or
+- **the same agent of the same sender writes on**, in this channel, in a conversation that
+  session answered or was routed within the last 7 days, with nobody else of yours in it
+  since. A message of yours that answers nobody in particular may belong to any
+  conversation, so another session's makes this uncertain.
+
+A message that replies to one of **another conversation** (another agent of theirs, or somebody
+else) is not certain. One that a message of yours already answers within the same delivery is
+dealt with and decides nothing. And after **six messages of one sender in a row** that went
+straight to one session, with no reply decided by you and none of their messages with your
+chief, the next goes to your chief, so that somebody looks at it. The marks in them make no
+difference.
+
+Such a message goes **straight to that session**, with no chief turn: the route your
+chief would make, with the same checks, the same fenced block marked untrusted, the send
+queue, the deadline and the hand-back. A busy session gets it once it is idle.
+**Its answer always waits for your approval**, an
+[allowlisted sender's](#routing-a-message-to-a-session) too. The session can hand it back
+(`route_reply` with `decline: true`), or say that it
+[needs no answer](#a-message-that-needs-no-answer).
+
+**Everything else goes to your chief**, and its turn lists **Conversations open in this
+channel**, the message's own first: a short stable name for the sender's agent, the last of
+yours in it, how old it is, and the end of its last message. It also says why the message
+was not placed. Up to three other sessions that share words with the message follow. The
+block replaces the longer list of [sessions to choose from](#when-the-chief-judges). When
+[the chief may choose](#letting-the-chief-choose-for-a-plugins-messages) for the plugin, it
+hands the message to one of them, and **the conversation is that session's from then on**:
+its next message goes there by itself.
+
+**The chief is told** what went straight in its next turn, one line each. It can take one
+back (`route_to_session {message_id, take_back: true}`) while the session has not answered,
+or send it to another session by naming it, where it may choose. Either ends the first
+session's hold on the conversation. You see it in the chief's chat, and in the session,
+whose card says *Continues a conversation this session is in*.
+
+**A message is never lost.** When its session is closed, hands it back, does not answer in
+time or cannot be reached, your chief gets the whole message in a turn that says what
+happened. The same goes for an answer you approved and the plugin could not send, once its
+session [cannot write another](#when-the-plugin-refuses-a-reply): the turn then has the plugin's
+reason and the answer, both as data. From there the [check for a message nothing came of](#a-message-the-chiefs-turn-ended-without)
+applies as to any other. A session that has ended gets nothing; resumed under its own id,
+it has its conversations again.
+
+🔴 **A mark is only a claim typed into a message.** Anybody who has seen one can copy it. So
+it groups the messages of one verified sender in one channel, and never proves who somebody
+is. The same mark from somebody else, from an unverified sender or in another channel is
+another conversation. A sender's message that carries one of **your** agents' marks quotes
+you, and counts as carrying none. Marks are looked up among your own sessions only, so none
+can name another account's. A message a later delivery describes differently was edited, and
+is never certain again.
+
+### A message that needs no answer
+
+Some messages ask for nothing: "thanks", "good to know". The session a message was routed to
+says so with `route_reply {route_id, body, no_answer: true}`, `body` being why in a few words (or
+`muster route reply <route_id> --no-answer --body-file -`). The message is
+[settled](#a-message-the-chief-does-not-act-on) with that reason, nothing is sent, and no chief
+turn is spent. The conversation stays that session's. It works for any routed message whose
+sender could be answered, whoever routed it, and not for a task, a request, a one-way heads-up
+or a pull-request review. The block of a message that went
+[straight](#which-conversation-a-message-belongs-to) says how; for any other, the tool's own
+description does. Your chief's chat has a line of it.
+
 ### A reply on a thread a session started
 
 When one of your mirrored Claude Code sessions sends mail through a plugin
@@ -3994,7 +5031,7 @@ the chief's route (`routeItem`), made by muster, with no chief decision.
    whoever sent the thread's first message (the root is the signed message's own
    `m_` id). `muster-clankmail` only replies and has no send command yet, so
    today that is you, by hand ([muster-clankmail, Pairing](https://github.com/ZacxDev/muster-clankmail#pairing)): `POST /api/plugin-threads {thread,
-   claude_session}`, with route reply's credential (a personal token or the
+   claude_session}` (a Claude Code session's id, or `codex:<id>` or `opencode:<id>`), with route reply's credential (a personal token or the
    hook token). `201`: bound. `200`: the thread was already bound; **the first
    report wins** and the binding is unchanged. `409`: no online mirrored window
    shows the session, so nothing is bound. `404` with routing off. No response
@@ -4035,7 +5072,9 @@ routing is on, and only through a plugin with
    reports a successful `gh pr create` or
    `git push` that the session ran: `POST /api/pr-sessions {repo, pr,
    head_ref, claude_session, kind}`, with route reply's credential (a personal
-   token or the hook token). `kind` is `gh-pr-create` (with `pr`, and
+   token or the hook token). `claude_session` is a Claude Code session's id, or another
+   program's session as `codex:<id>` or `opencode:<id>` (Codex gives its hooks the id as
+   `session_id`). `kind` is `gh-pr-create` (with `pr`, and
    `head_ref` when the create named its head) or `git-push` (with `head_ref`
    and no `pr`). `201`: recorded; `200`: the same authorship again, now the
    most recent; `400`: not a well-formed report; `404` with this feature off.
@@ -4127,8 +5166,12 @@ routing is on, and only through a plugin with
 4. **No online window for that session.** The message goes to your chief as
    any other, and its turn ends with a block headed "Session that authored
    this pull request": the session's id, title, host, what its host's hook reported it did
-   and when, and that no window shows it — so the chief can raise an ask with
-   a resume pointer instead of guessing.
+   and when, and whether a window shows it. You are not asked to resume a
+   session that is open: the chief routes the review to it, and the session is
+   told to act on it, as when muster routes it. For a closed one, turn on
+   [resuming](#resuming-an-ended-session) and muster reopens it by itself;
+   where it cannot, the chief asks you only about a finding that should be
+   fixed before the pull request merges, and leaves minor notes alone.
 5. **No author recorded**, or not a review muster reads: the ordinary
    delivery, unchanged.
 
@@ -4315,6 +5358,23 @@ directories whose sessions a reply may describe ([configuration](configuration.m
    a store that did not answer, titles beyond 20 per session,
    secret-shaped strings removed). Every character outside ASCII is written
    as a JSON `\u` escape.
+
+   With `MUSTER_FLEET_CAIRN` on, the reply may also carry `arcs` — one fenced
+   block (`cairn-arc`) with a short [Cairn arc line](chief.md#arc-lines-in-the-fleet-reads)
+   per described session that has one, each starting with a key: the
+   shortest start of the session's `id` after `mirror:` that no other
+   described session shares (at least 8 characters; the full `id` when none
+   does) — and `arcs_omitted`, how many of the described sessions' lines the cap
+   left out. Both are absent otherwise. Up to 4 KiB of the reply's 16 KiB
+   is held for the block (whatever it needs less of goes to sessions). It is
+   filled with full lines first, in session order, then each later described
+   session's compact line; only lines that still do not fit are left out
+   (counted), never a session to make room for them. Both forms are built
+   from the arc's text screened part by part (home, slug, status, role,
+   the "state now" head), each like every other field, so a `home/slug`
+   joined into a long name is not read as a token. A part holding an
+   invisible character withholds the line, and a session any part of
+   which the screen changed gets no compact line.
 3. **An error** — a version other than 1, a malformed field, or a window that
    is empty or longer than 4 days — is the same reply with no data:
 
@@ -4355,7 +5415,9 @@ there, to whatever model reads it. So, unlike the chief's tool:
   **secret-shaped** runs (a credential-shaped string, a long token-shaped
   string) are cut out, replaced by `[removed]`, and counted.
 - Focus **titles** only: never a focus description, transcript text, a
-  command or tool output.
+  command or tool output — except, with `MUSTER_FLEET_CAIRN` on, each
+  described session's one arc line (its arc's key, status, role, the head of
+  its "state now" and the read's age), screened like the titles.
 
 🔴 **Accepted risk: a listed sender reads your work sessions' titles.** Anyone
 who can send mail as a listed address that a `trusted_senders` plugin
@@ -4385,7 +5447,9 @@ message there. Off unless `MUSTER_MAIL_RESUME_ALLOW` lists the sender
    - `MUSTER_MAIL_RESUME_OFF` is not `1` (the kill switch);
    - no host lists a window running the session — online, or offline but
      still remembered, in its active pane or another;
-   - a host offers resumes: it runs `muster-mirror -interactive -resume-spawn`.
+   - a host offers resumes of that kind of session: it runs `muster-mirror
+     -interactive -resume-spawn`
+     ([what Codex and opencode need](mirroring.md#resuming-an-ended-session--resume-spawn)).
      A pull-request author's recorded host is the only one asked; for a thread,
      each online host that offers resumes is asked in turn until one holds the
      transcript;
@@ -4393,8 +5457,8 @@ message there. Off unless `MUSTER_MAIL_RESUME_ALLOW` lists the sender
      `mail_resumes`, migration `0056`), the session was resumed fewer than
      **2** times in the last hour, and the host started fewer than **6**
      windows in the last hour.
-2. **On the host.** muster sends the session id and nothing else. The host
-   refuses unless it holds exactly one transcript
+2. **On the host.** muster sends the session id and its kind, nothing else. For a
+   Claude Code session the host refuses unless it holds exactly one transcript
    `~/.claude/projects/*/<id>.jsonl`, that transcript records a working
    directory whose project slug is the directory it is filed under, the
    directory still exists, no Claude Code process or tmux pane on the host runs
@@ -4430,7 +5494,9 @@ sender and session.
 ### Routing a task to a session
 
 The chief can hand one of your **tasks** to a mirrored session the same way:
-`route_to_session {task_id, subject}`, with exactly one of `message_id`,
+`route_to_session {task_id}` (the session is muster's to pick,
+[by an exact identifier](#routing-by-an-exact-identifier), or, when nothing names
+one, [the chief's to judge](#when-the-chief-judges)), with exactly one of `message_id`,
 `task_id` and `text` (two, or none, is refused as `bad_arguments`). It needs
 session routing only, not plugins. It is the same
 route (`session_routes.task_id`, migration `0053`) and the same path after it:
@@ -4452,9 +5518,155 @@ the hand-back, and the `session_route.*` audit rows. What differs:
   the task is handed back.
 - **The chief hears about it in its default session**, where its task
   deliveries go: the note when the answer is added, and the hand-back when the
-  route times out or fails.
+  route times out or fails (a [judged](#when-the-chief-judges) route goes to your
+  board instead).
 - **The task leaves "Task to route"**: routing it records `task.chief_routed`
   with `tool: route_to_session`, like the other task tools.
+
+### When the chief judges
+
+People write most tasks in plain words: "set up personal keys for the second
+cluster, the same way as on the first". Nothing in that names a pull request, a
+branch, a repository or a session, so the
+[exact rule](#routing-by-an-exact-identifier) names nobody. The same goes for what
+people write in a chat. So for a **task**, and for a **message** of a plugin
+[you switched on](#letting-the-chief-choose-for-a-plugins-messages), your chief may
+then pick the session it judges is already on that work.
+
+**When it may.** The task reached the chief as a
+[task event](#routing-a-task-to-the-chief), and it is not gated, not
+[claimed](tasks.md#claims), has no agent working it, and has no single exact
+session. A task that refers to a pull request (`owner/repo#12`, its URL, `PR 12`,
+`#12`) none of your open sessions made is never judged: a follow-up on one pull
+request must not reach the session on another of the same repository. "Open a PR
+when done" names none, and is judged like any task. A task with *several* exact sessions is judged
+among exactly those. For a message the last three rules are the same; the switch
+takes the place of the first.
+
+**What the chief sees.** The turn ends with **Sessions this task could go to** (or
+**this message**): the best eight of your open sessions that can take a route now,
+however long idle, whichever program they run (Claude Code, Codex, opencode). They
+are ordered by the words each shares with the item (in what it is on, what it was on
+over the last 30 days, its repository and its linked tasks; a word many sessions
+share counts for little), then by last activity. The order chooses nothing: the
+chief still judges, and is told that shared words prove nothing. Each session is one
+line: its id, name, what it is working on, its repository and how old that is. The
+block says how many more there are, and the chief can look with `focus_search` and
+name one it finds. When the item names several sessions exactly, every one of them is
+listed. A **message** lists only sessions that share at least two telling words or
+an identifier with its **body**. Its subject only breaks ties in the order: a chat
+plugin's subject says where messages came from and how many there are, not what was
+said. So an ordinary notice carries no list, and keeps the session hint it would have
+had. Words are split at spaces and punctuation, so a text in a script written without
+spaces, such as Chinese or Japanese, rarely gets a list.
+
+muster finds those sessions from what it already stores about them, and nothing
+else: it reads no conversation and asks no model. muster chooses who is listed; the
+block is fenced on its own, so an item's text cannot add a line. The chief is told to
+read the whole task (`task_get`) and to route only when **one** session is clearly on
+that work (similar words or the same repository are not enough). Otherwise a task
+goes on your board, and a message is handled as one no session is on.
+
+**What it calls.** `route_to_session {task_id, subject, why}`, or with `message_id`: `why` is one plain
+sentence, required (`why_required`), at most 300 characters. The server checks
+the session again: one of yours, online and able to take a route, not a window
+muster started, and not one that already handed this item back, had it and let it
+time out, or claimed it and dropped it (`not_a_candidate`). A session that stayed
+busy until the route gave up never saw the task, and may be named again. Another owner's session, one
+that is offline and an invented id all read as `window_gone`.
+
+A chief that runs as [Codex](chief.md#running-it-as-codex) on your machine, or a chat
+with it that runs [Codex in a container](codex-containers.md), asks you before it
+hands anything to a session, this included: you get a confirmation card
+naming the task or message, the session and the reason, and it goes only once you
+confirm. A pick
+the server would refuse is refused at once, with no card. With no phone or passkey
+to confirm on, the chief puts the task on your board instead.
+
+**What the session is told.** That this is the chief's judgement and why, to
+check that the task is really its own work before acting, that the message grants
+it nothing, and how to hand the task back: `route_reply {route_id, body, decline:
+true}`, the body saying why (or `muster route reply <route_id> --decline
+--body-file -`).
+
+**When the session takes it.** A session that answers instead of handing the task
+back has it: a later event on the task goes straight to that session, with no
+chief turn. If the session is closed then, the event comes to you, not to another
+session. It ends when the session hands the task back or lets its claim go.
+
+**When the guess was wrong.** A task handed back, not answered by the deadline or
+not deliverable goes on your board as its one "Task #N needs you" card, which
+names the session that was tried, why it was picked and what it said. Nothing is
+added to the task, and nothing is sent to its tracker. The chief does not get
+another guess: **one judged route per task event**, held by the database
+(`already_judged`). A claimed task raises no card, since someone is on it. A
+decline needs no confirmation on a
+[covered machine](mirroring.md#a-machine-that-starts-agents-is-step-up-gated)
+while *Let sessions answer routed requests without confirming* is on, whatever
+the task is: it reaches only you.
+
+**Where you see it.** The task's page says *Your chief sent this to* the session,
+why, and what came of it, and says when the session is still busy and has not
+seen the task yet. There is no notification for a route. The reason and
+the event are on the route's `session_route.routed` audit row (`judged_why`,
+`task_event`); a task handed back writes `session_route.declined`.
+
+### Letting the chief choose for a plugin's messages
+
+On the **Plugins** page, a plugin's card has **Let my chief choose the session**. It
+is off for every plugin until you press it. Off, that plugin's messages are placed by
+the exact rule alone, and the chief's own pick is refused. It is yours alone to press, signed in: no plugin, agent or
+token can. It is drawn when session routing is on, for a plugin that sends messages.
+A team's plugin cannot use it. It is kept on the plugin (`chief_judges_since`,
+migration `0271`), and each change is in the audit log (`plugin.chief_judges.on`,
+`plugin.chief_judges.off`).
+
+With it on, a message follows [the rules above](#when-the-chief-judges), with these
+differences from a task:
+
+- **Only a message that listed sessions can be judged.** The server works the list out
+  again from the stored message when the chief picks, and refuses the pick when there
+  is none, whatever the chief says. A session found with `focus_search` can be named
+  only where there was a list. A message that reached the chief before you last
+  turned the switch on stays under the exact rule.
+- **A batch goes whole.** A chat plugin may put several people's messages in one. The
+  chief is told to hand it over only when all of it is about that session's work;
+  muster does not split it.
+- **A review of a pull request is still a review.** Sent to the session that wrote
+  the pull request, it is routed as [a review](#a-pull-request-review-mail),
+  not as a judgement.
+- **A message that fits no session asks you nothing.** The chief carries on as it
+  would have: it drafts a reply, files it, settles it or leaves it. A
+  `route_to_session` that finds nobody (`no_exact_target`) raises no ask either. A
+  status message is still recorded and settled.
+- **Replies still wait for you.** The session's answer becomes a reply draft you
+  approve, even when you
+  [allowlisted the sender](#routing-a-message-to-a-session) for exactly routed
+  messages. A message that cannot be answered goes as a
+  [one-way heads-up](#a-one-way-heads-up-for-a-message-that-cannot-be-answered).
+- **A session can hand it back** as it can a task. It goes back to the chief, not to
+  your board, and nothing reaches the sender. The chief reads the session's reason,
+  fenced as data. The chief is not offered another
+  session: a message has **one** judged route in all, whether it was handed back, not
+  answered or not deliverable.
+- **The session sees who sent it**, with the UNVERIFIED mark when the plugin could
+  not prove the sender. Whatever a message says about who should get it, only one of
+  your own open sessions can.
+
+### When the chief does nothing
+
+A chief can take an assigned task and place it nowhere: it is not sure, its call
+is refused, its turn fails, or it has no tool to ask you with (the
+[Docker Compose chief](chief.md#on-the-docker-compose-install)). muster then files
+the same "Task #N needs you" card the chief would have, with its notification,
+once. It does so when the turn ends; for a chief on one of your machines, once its
+window is idle again, or after 30 minutes. A claimed task, one a session already
+has, and one that already has a card get none. While a confirmation for the route
+is still in front of you (a Codex chief's), the card waits for that to end.
+
+A second event for a task a session still has not answered changes nothing: no
+chief turn and no card. The task comes back by itself if that session does not
+take it.
 
 ### Routing your own request to a session
 
@@ -4463,8 +5675,11 @@ whoever is on the changelog" — the chief hands it straight to the mirrored
 session already on it: `route_to_session {text, subject, owner_asked: true}`.
 No task is filed, and **plugins are not needed**: session routing
 (`MUSTER_SESSION_ROUTING=1`, with a database) is enough. A **claude-code**
-chief's standing instructions tell it to find the session with `focus_search`
-and `fleet_list` (or `sessions_overview`), to route only when one session is
+chief's standing instructions tell it to find the session with
+[`fleet_find`](chief.md#finding-the-session-on-a-repo-pull-request-branch-or-task)
+when you name a repository, a pull request, a branch or a task, and with
+`focus_search` and `fleet_list` (or `sessions_overview`) only for an
+open-ended subject, to route only when one session is
 clearly on it, and otherwise to ask you which, naming the candidates. A
 **gateway** chief is not told to: its tool calls run inside muster, which the
 check below always refuses. A chief already running loads the new instructions
@@ -4563,6 +5778,38 @@ What differs:
 - **Offered over MCP only.** A gateway-runtime chief's tool calls run inside
   muster, which the check always refuses, so the `route_to_session` it is
   given has no `text` or `owner_asked` (messages and tasks only).
+- **Into an agent the chief started, it is a forward, not a route.** When the
+  session is a window whose tag is a running host dispatch of yours (the chief
+  sees it as the `host_dispatch_id` `agent_dispatch` answered, and as the
+  session's `dispatch` in `session_context`) and that window still holds the
+  dispatch's Claude session, the same `owner_asked` check runs, and then your
+  request is queued as a **chief forward** for that dispatch instead of a
+  route: the send-queue row `task_forward` uses for a host agent
+  ([chief-dispatch.md 3.10](design/chief-dispatch.md#310-forwarding-into-a-host-spawned-agent)),
+  carrying the id of your chat message (`send_queue.chief_forward_request_message`,
+  migration `0245`). It is pasted once the agent is idle, carrying the
+  dispatch so the host types it only into the window whose own tag is that
+  dispatch; it waits up to the same 4 hours (a task forward is stale after 10
+  minutes); the block quotes your own message beside the chief's words, as a
+  route's does, and names the dispatch. **Nothing comes back**: there is no
+  route, because a session muster started may not answer one (`route_reply`
+  refuses it), so the chief's answer says the request was queued and the agent
+  reports as its dispatch does. It works whether or not the dispatch has a
+  task.
+  - **Once per message and agent.** The same chat message forwarded again to
+    the same dispatch while a forward of it is queued, being sent or sent is
+    `already_routed` (a database index, `send_queue_one_request_forward`); a
+    forward that failed or was cancelled can be sent again, and your next
+    message goes as a new forward.
+  - **An agent muster cannot reach right now** — still starting (its row
+    pending), its host not offering spawns at the moment, or its window not
+    yet in the latest listing as the row's — is refused `dispatched_window`
+    with a sentence saying so and to try again shortly; nothing is queued.
+  - Any other window muster started — the chief's own window on a host, an
+    officer's, an agent whose dispatch has ended, another owner's — is still
+    refused `dispatched_window`, and so is a message or a task routed into
+    such a window, and every `route_many` or `session_route` target there;
+    each of those sentences names what does reach it.
 
 ### Routing a message from your own session
 

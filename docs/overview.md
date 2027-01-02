@@ -5,6 +5,9 @@ what you get, how notifications behave, the core and the optional features,
 how muster compares with Remote Control, and its limits. The full
 documentation index is [README.md](README.md).
 
+New to muster? [How muster works](how-it-works.md) shows each part in one
+picture.
+
 ## What you get
 
 Sessions are called by a **name**: the one you give with **Rename…**, or
@@ -12,15 +15,15 @@ their first good focus title ([focus](features.md#focus): optional, needs
 an OpenRouter key). Without either, a window shows its tmux session and window
 (`work:1`), or a label you give that tmux session (`muster-mirror
 -labels-file`), as the shells, the Codex windows and the opencode window in
-the README's pictures do.
+the README's pictures do (they show no conversation).
 
 - **A push when a session needs you, and one queue for everything waiting.** A
   session's stop is pushed once and never quoted; asks are pushed with their
   text ([below](#notifications-only-when-you-are-needed)). The **Asks** page
   gathers everything blocked on you. This needs Push, which INSTALL.md turns
   on; on iOS, Add to Home Screen first.
-- **Mixed agents in one place.** Claude Code renders as a chat; opencode has
-  its own read view; Codex, Gemini CLI and plain shells are live terminals.
+- **Mixed agents in one place.** Claude Code renders as a chat; opencode and
+  Codex have read views; Gemini CLI and plain shells are live terminals.
   Each opens in a Terminal view you can type into, on a machine you let muster
   type into.
 - **Everything stays on your machines and your tailnet** (unless you turn on
@@ -100,7 +103,7 @@ Every feature, what it needs, and its default:
 | [Suggested replies](features.md#suggested-replies) and [focus](features.md#focus) | an OpenRouter key | off until the key is set; suggested replies then stay off for each user until they turn them on in Account (with no database, until `MUSTER_SUGGEST=on`) |
 | [Agent ask tool](features.md#agent-ask-tool) and [ask cards](features.md#ask-cards) | a one-time setup on each machine | off |
 | [Accounts](features.md#accounts) (per-user sign-in, passkeys) | a GoTrue server you run | off (one shared password) |
-| [Chief](features.md#chief) | `--profile chief` (amd64 hosts), the connector store's key, and a Claude subscription token or an OpenRouter key; routing work to sessions also needs `MUSTER_SESSION_ROUTING=1` | off (routing too) |
+| [Chief](features.md#chief) | one of your machines that may start agents (`-agent-spawn`, `-mcp-listen`, Claude Code logged in); or, in a container, the chief-container add-on (amd64 hosts), the connector store's key and a Claude subscription token or an OpenRouter key; routing work to sessions also needs `MUSTER_SESSION_ROUTING=1` | off for each user until they start one: they choose a machine under Account → Chief, or turn it on where it runs in a container (routing off) |
 | [Dispatch](features.md#dispatch) | **Kubernetes** | off; not in the Compose stack |
 | [Officers](features.md#officers) | **Kubernetes** (pods), **or** in the Compose stack as host-spawned sessions on one opted-in machine (built-in backend only; outbound drafts and connectors work, HQ, ship gates, tiers, transcripts and the LLM proxy do not; the sessions run as that machine's user with no pod isolation, so muster's approval of their posts is the sanctioned path, not a boundary) | off |
 | [Approval router](features.md#approval-router) | an external permission router you run (advanced) | off |

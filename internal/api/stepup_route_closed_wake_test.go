@@ -8,7 +8,7 @@ import (
 )
 
 // TestARouteClosedStepUpWakeCarriesNoRefusal: 🔴 a route_reply card muster
-// closed because its route stopped waiting (route_closed, migration 0203)
+// closed because its route stopped waiting (route_closed, migration 0282)
 // carries NO text — its call never ran, so there is no tool refusal to relay
 // (0202's text is confirmed_failed's alone). The constructor drops any text
 // it is handed, the store refuses text on it whoever wrote it, the line never

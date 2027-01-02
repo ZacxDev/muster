@@ -42,6 +42,7 @@ import (
 // missing entry, which is the failure.
 var wantMetrics = map[string][]string{
 	"muster_officer_error_slots":                      nil,
+	"muster_mirror_frames_dropped_total":              {"reason"},
 	"muster_officer_hq_faults":                        nil,
 	"muster_officer_auto_restarts_total":              {},
 	"muster_officer_auto_restarts_held_total":         {},
@@ -89,6 +90,7 @@ var wantMetrics = map[string][]string{
 	"muster_agent_provision_duration_seconds":         {},
 	"muster_agent_kickoff_resend_total":               {"result"},
 	"muster_agent_kickoff_claim_total":                {"result"},
+	"muster_chief_primary_rollovers_total":            {"result"},
 	"muster_tasks_created_total":                      {"source"},
 	"muster_task_routing_tags_total":                  {"namespace"},
 	"muster_task_session_links_total":                 {"role"},
@@ -132,6 +134,7 @@ func gather(t *testing.T) map[string][]string {
 	PushSuppressed.WithLabelValues("owner_kind_unread")
 	AgentKickoffResend.WithLabelValues("resent")
 	AgentKickoffClaim.WithLabelValues("won")
+	ChiefPrimaryRollovers.WithLabelValues("rolled")
 	TasksCreated.WithLabelValues("api")
 	RoutingTags.WithLabelValues("gate")
 	TaskSessionLinks.WithLabelValues("read")
@@ -152,6 +155,7 @@ func gather(t *testing.T) map[string][]string {
 	OfficerLLMSpentToday.WithLabelValues("example:area", "routine")
 	OfficerLLMBudget.WithLabelValues("example:area", "routine")
 	OfficerLLMBookFailures.WithLabelValues("example:area")
+	MirrorFramesDropped.WithLabelValues("not_json")
 	ObserveHTTP("GET /api/tasks/{id}", "GET", 200, 0)
 
 	families, err := prometheus.DefaultGatherer.Gather()

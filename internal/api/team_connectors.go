@@ -108,6 +108,12 @@ func (s *Server) handleTeamConnectorsPage(w http.ResponseWriter, r *http.Request
 	s.renderTeamConnectors(w, r, tctx, team, http.StatusOK, "", "")
 }
 
+// teamConnectorsServed reports whether a team's connector requests page shows
+// them at all: the connector store is on (else the page is the "turned off"
+// notice, renderTeamConnectorsOff). THE ONE predicate: renderTeamConnectors
+// branches on it and the team page's tiles (teamSettingsServed) read it.
+func (s *Server) teamConnectorsServed() bool { return s.ext.Connectors != nil }
+
 // renderTeamConnectorsOff is a team's Connectors page on a server with no
 // connector store: the plain sentence, the variable in an admin's ⓘ (the
 // jargon audit's F112). The machine routes keep ConnectorsUnconfigured.
@@ -126,7 +132,7 @@ func (s *Server) renderTeamConnectorsOff(w http.ResponseWriter, r *http.Request)
 // Approve and Deny) and the repositories already approved for the team (each
 // with Revoke), read as the team (tctx).
 func (s *Server) renderTeamConnectors(w http.ResponseWriter, r *http.Request, tctx context.Context, team int64, code int, problem, notice string) {
-	if s.ext.Connectors == nil {
+	if !s.teamConnectorsServed() {
 		s.renderTeamConnectorsOff(w, r)
 		return
 	}
@@ -200,7 +206,7 @@ func (s *Server) renderTeamConnectors(w http.ResponseWriter, r *http.Request, tc
 	// Approve and the standing revoke are step-up gated (decideTeamConnector,
 	// handleTeamStandingRevoke): their forms confirm in place (stepUpFormsHTML).
 	b.WriteString(s.stepUpFormsHTML(r, TeamConnectorsApproveWhy()))
-	s.writeNavDocument(w, r, code, "Team connectors", ui.NavAccount, false, `<div class="flex flex-col gap-4">`+b.String()+`</div>`)
+	s.writeNavDocument(w, r, code, "Team connectors", ui.NavAccount, false, navCards(b.String(), ""))
 }
 
 // TeamConnectorsApproveWhy and TeamConnectorsRevokeWhy are the confirm
@@ -241,7 +247,7 @@ func (s *Server) decideTeamConnector(w http.ResponseWriter, r *http.Request, app
 	}
 	// 🔴 THE STEP-UP FIRST, before the request is even read: a stale sign-in
 	// learns nothing and changes nothing.
-	if approve && !stepup.Fresh(r.Context(), s.stepUpNow()) {
+	if approve && !stepup.Admit(r.Context(), s.stepUpNow()) {
 		w.Header().Set("X-Muster-Step-Up", "required")
 		s.renderTeamConnectors(w, r, tctx, team, http.StatusForbidden, TeamConnectorsStepUp, "")
 		return
@@ -322,7 +328,7 @@ func (s *Server) handleTeamStandingRevoke(w http.ResponseWriter, r *http.Request
 	}
 	// 🔴 THE STEP-UP FIRST, before the standing grant is even read: a revoke
 	// ends a credential the team's running agents hold.
-	if !stepup.Fresh(r.Context(), s.stepUpNow()) {
+	if !stepup.Admit(r.Context(), s.stepUpNow()) {
 		w.Header().Set("X-Muster-Step-Up", "required")
 		s.renderTeamConnectors(w, r, tctx, team, http.StatusForbidden, TeamConnectorsRevokeStale, "")
 		return

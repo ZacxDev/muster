@@ -28,7 +28,7 @@ func (s *Server) officerCapHoldNotice(o officers.Officer, h officers.CapHold) {
 		return
 	}
 	// A decision (officer_push.go): it opens the officer's page.
-	s.goNotify(o.Owner, push.EventAttention, RouterNotification{Type: "notify", ID: tag, Tag: tag,
+	s.goNotify(o.Owner, push.EventAttention, RouterNotification{Type: "notify", ID: tag, Tag: tag, pushKind: push.KindOfficer,
 		Title: fmt.Sprintf("Officer %s: judgement pool withheld", o.ID),
 		Body:  capHoldBody(o, h),
 		Data:  map[string]string{"url": officerDecisionCard(officerPushCapHold, officerCardRef{ID: o.ID, Owner: o.Owner})}}, nil)
@@ -46,7 +46,7 @@ func (s *Server) officerBudgetNotice(o officers.Officer, a officers.BudgetAlert)
 	kind := officerPushBudget
 	if a.Unreadable {
 		tag = "officer-budget-unreadable-" + o.ID + "-" + s.officerNow().UTC().Format("2006-01-02")
-		title = fmt.Sprintf("Officer %s: spend unreadable", o.ID)
+		title = fmt.Sprintf("Officer %s: spending limit unreadable", o.ID)
 		kind = officerPushBudgetUnreadable
 	}
 	// Reached: a decision, opening the officer's page. Unreadable:
@@ -54,7 +54,11 @@ func (s *Server) officerBudgetNotice(o officers.Officer, a officers.BudgetAlert)
 	if !s.officerPushSends(kind, o.Owner, tag) {
 		return
 	}
-	s.goNotify(o.Owner, push.EventAttention, RouterNotification{Type: "notify", ID: tag, Tag: tag,
+	// Reached: its buttons on the phone (phone_decisions.go).
+	if kind == officerPushBudget && s.fileBudgetCard(o, title, budgetBody(a), a.ResetAt) {
+		return
+	}
+	s.goNotify(o.Owner, push.EventAttention, RouterNotification{Type: "notify", ID: tag, Tag: tag, pushKind: push.KindOfficer,
 		Title: title, Body: budgetBody(a),
 		Data: map[string]string{"url": officerDecisionCard(kind, officerCardRef{ID: o.ID, Owner: o.Owner})}}, nil)
 }
@@ -63,8 +67,10 @@ func (s *Server) officerBudgetNotice(o officers.Officer, a officers.BudgetAlert)
 // held back and until when.
 func budgetBody(a officers.BudgetAlert) string {
 	if a.Unreadable {
-		return fmt.Sprintf("muster cannot read its spend for the $%.2f daily budget, so only items you enqueue yourself (and not of a routine kind) wake it until it can. "+
-			"%d item(s) are held back meanwhile; muster's log says why the read fails.", a.Budget, a.Waiting)
+		// No amount: what failed may be the read of the limit itself, so the
+		// amount the alert carries is not one the owner can rely on.
+		return fmt.Sprintf("muster cannot read its spending limit or today's spend, so only items you enqueue yourself (and not of a routine kind) wake it until it can. "+
+			"%d item(s) are held back meanwhile; muster's log says why the read fails.", a.Waiting)
 	}
 	return fmt.Sprintf("It has spent $%.2f of its $%.2f daily budget, so muster stops waking it until %s. "+
 		"%d item(s) are held back meanwhile; an item you enqueue yourself still wakes it, unless its kind is routine.",

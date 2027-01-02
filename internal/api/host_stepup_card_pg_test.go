@@ -172,7 +172,7 @@ func TestADraftStepUpCardShowsThePostAndWhy(t *testing.T) {
 	for _, want := range []string{`data-stepup-title>` + title + `</h2>`, `data-stepup-why>Marketing: rebrand announcement</p>`,
 		"data-stepup-preview-text><p class=\"whitespace-pre-wrap break-words\">Big news: acme is now acme-two.\nRead more on the blog.</p></div>",
 		`data-venue-logo="x"`,
-		`src="/plugins/drafts/` + strconv.FormatInt(r.draft.ID, 10) + `/media/0" data-stepup-medium data-stepup-image>`} {
+		`src="/plugins/drafts/` + strconv.FormatInt(r.draft.ID, 10) + `/media/0" data-stepup-medium data-stepup-image data-image-viewer role="button" tabindex="0">`} {
 		if !strings.Contains(face, want) {
 			t.Errorf("the page's face lacks %s", want)
 		}

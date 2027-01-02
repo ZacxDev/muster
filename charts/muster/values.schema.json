@@ -450,6 +450,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "primaryRolloverTokens": {
+          "type": "string"
+        },
         "dispatchOwners": {
           "type": "array",
           "items": {
@@ -492,6 +495,24 @@
               "type": "string"
             }
           }
+        }
+      }
+    },
+    "codexContainers": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "existingSecret": {
+          "type": "string"
+        },
+        "dailyUSD": {
+          "type": "string"
+        },
+        "chatUSD": {
+          "type": "string"
         }
       }
     },

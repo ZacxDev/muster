@@ -319,6 +319,11 @@ chief:
   dispatchOwners: []
   # MUSTER_TASK_ROUTING (needs plugins). DOCS/plugins.md#routing-a-task-to-the-chief
   taskRouting: false
+  # MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS, a string: a chief whose primary
+  # chat's recorded context is over this many tokens gets a fresh primary when
+  # idle (DOCS/chief.md#automatic-primary-rollover). "" = the server's default,
+  # 150000 (ON for every chief); "0" turns it off; else 50000 to 1000000.
+  primaryRolloverTokens: ""
   # MUSTER_CHIEF_LLM=openrouter and MUSTER_CHIEF_LLM_MODEL: the admin's
   # claude-code chief on the OpenRouter key (DOCS/chief.md#the-chief-on-openrouter).
   openrouter:
@@ -336,6 +341,18 @@ chief:
     dailyUSD: ""
     # MUSTER_CHIEF_SESSIONS_SESSION_USD, a string ("" = no per-session cap).
     sessionUSD: ""
+
+# MUSTER_CODEX_CONTAINERS=1: a chat of the admin's chief, in its container, may run
+# in Codex (DOCS/codex-containers.md). BILLED BY USE to an OpenAI API key, not to a
+# ChatGPT plan; the key stays in muster and never enters a container.
+codexContainers:
+  enabled: false
+  # A Secret with MUSTER_CODEX_OPENAI_API_KEY. Required when enabled.
+  existingSecret: ""
+  # MUSTER_CODEX_DAILY_USD, a string ("" = the server's default, 20).
+  dailyUSD: ""
+  # MUSTER_CODEX_CHAT_USD, a string ("" = no limit on one chat).
+  chatUSD: ""
 
 # MUSTER_PLUGINS. DOCS/plugins.md
 plugins: false

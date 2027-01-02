@@ -1,4 +1,4 @@
-import { Page } from '@playwright/test';
+import { Locator, Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { test, expect } from '../lib/fixtures';
@@ -6,6 +6,8 @@ import { chiefMobilePort, dsn, repoRoot, sttToken, versionA } from '../lib/env';
 import { Running, startServer } from '../lib/server';
 import { signIn } from '../lib/signin';
 import { agentMenu, openAgentMenu, openMessageIndex } from '../lib/agent-menu';
+import { triggerVisible } from '../lib/chief-sessions';
+import { chatUsage, clearChatUsage } from '../lib/mirrorhost';
 
 // A CLAUDE-CODE AGENT'S PAGE ON A PHONE (an operator report: "the layout is
 // unintuitive and looks broken on mobile"). The agent the chief usually is: a
@@ -211,7 +213,7 @@ test.describe('on a phone', () => {
   // The answer box is the Asks card's now (the session page has none).
   test('the answer box grows as it is typed into, up to its cap', async ({ page }) => {
     await signIn(page, origin);
-    await page.goto(origin + '/attention');
+    await page.goto(origin + '/asks');
     const box = page.locator('[data-attention-item]').filter({ hasText: 'Question 1:' }).locator('textarea[name="answer"]');
     await box.scrollIntoViewIfNeeded();
     const h0 = (await box.boundingBox())!.height;
@@ -253,12 +255,12 @@ async function wordsAreWhole(card: ReturnType<Page['locator']>) {
   }
 }
 
-// theQueueDrawsTheCompactForm: the Asks queue (/attention) draws its card
+// theQueueDrawsTheCompactForm: the Asks queue (/asks) draws its card
 // feed's answer form (internal/api askFeedAnswerFormHTML): the options, then a
 // one-line box beside its mic and Answer, Dismiss the small icon in the card's
 // footer, nothing wider than the page.
 async function theQueueDrawsTheCompactForm(page: Page, name: string) {
-  await page.goto(origin + '/attention');
+  await page.goto(origin + '/asks');
   const card = page.locator('[data-attention-item]').filter({ hasText: 'Question 1:' });
   await expect(card).toHaveCount(1);
   await card.scrollIntoViewIfNeeded();
@@ -394,14 +396,14 @@ for (const vp of [
   test.describe(`the chief's chats on a ${vp.name}`, () => {
     test.use({ ...vp.use, storageState: { cookies: [], origins: [] } });
 
-    // The chats are the FIRST tab of the header's list icon's sheet (operator:
-    // "make it part of the same button that opens the slide up that shows the
-    // focus and the user messages, and just make it another tab"), and the bar
-    // under the header names the chat on screen in plain text. The header keeps
-    // its one row; the sheet's opener is the ⋯ menu's message index entry
-    // (header_menu.go). (e2e chief-ux drives the tab's +, rows and ⋯ menus on
-    // a gateway chief; chief-sessions-tab the tab itself.)
-    test('the bar is one row of plain text under the one-row header; the ⋯ entry\'s sheet is Sessions first, every target 44px', async ({ page }) => {
+    // The chats are a dropdown on the bar under the header (an operator ask: a
+    // section of their own, not a tab of the message index's sheet); the bar
+    // is the dropdown's trigger, naming the chat on screen. The header keeps
+    // its one row; the message index's opener is the ⋯ menu's entry
+    // (header_menu.go), and its sheet has two tabs. (e2e chief-ux drives the
+    // list's +, rows and ⋯ menus on a gateway chief; chief-sessions-tab the
+    // dropdown itself.)
+    test('the bar under the one-row header opens the sessions over the transcript; the ⋯ entry\'s sheet has two tabs; every target 44px', async ({ page }) => {
       test.setTimeout(120_000);
       setChiefAsks(0);
       await signIn(page, origin);
@@ -412,41 +414,54 @@ for (const vp of [
       await expect(strip).toHaveAttribute('data-chief-chat-kind', 'primary');
 
       // The header: no tools in the row — the message index is an entry of the
-      // ⋯ menu — no ＋ / clock / target; no token chip (its memory slot is in
-      // the ⋯ menu); no chat bar over the transcript.
+      // ⋯ menu — no ＋ / clock / target; the context chip's slot is the
+      // row's (as a mirrored session's), none on the bar and no memory line
+      // in the ⋯ menu; no chat bar over the transcript.
       await expect(page.locator('header [data-header-tools]'), 'no tools box in the row').toHaveCount(0);
       await expect(page.locator('header #agent-actions #chat-index-open'), 'the message index is a ⋯ entry').toHaveCount(1);
       await expect(page.locator('header #chat-index-open')).toBeHidden();
       await expect(page.locator('header').getByRole('button', { name: 'New chat session' })).toHaveCount(0);
       await expect(page.locator('header label[aria-label="Chat history"], header #focus-history-open')).toHaveCount(0);
-      await expect(page.locator('header [data-chief-context-row]')).toHaveCount(0);
-      await expect(page.locator('header #agent-actions #chief-context')).toHaveCount(1);
+      await expect(page.locator('header [data-chief-context-row], header [data-chief-memory]')).toHaveCount(0);
+      await expect(headerRow(page).locator('#chief-context'), 'the chip\'s slot is in the header\'s row').toHaveCount(1);
+      await expect(page.locator('#chief-sessions-picker-open [data-chief-context-slot]'), 'no readout on the bar\'s trigger').toHaveCount(0);
       await expect(page.locator('[data-chief-chat-bar]')).toHaveCount(0);
       expect.soft((await page.locator('header').boundingBox())!.height, 'the header is the one row (+1px border)').toBeLessThanOrEqual(57);
 
-      // The bar: under the header, one 40px row naming the chat on screen
-      // (★ Primary), no control in it.
+      // The bar: under the header, one 44px row whose one control is the
+      // dropdown's trigger, named for the chat on screen (★ Primary), shut.
       const hb = (await page.locator('header').boundingBox())!;
       const sb = (await strip.boundingBox())!;
       expect.soft(sb.y, 'the bar starts under the header').toBeGreaterThanOrEqual(hb.y + hb.height - 0.5);
-      expect.soft(sb.height, 'the bar is one row').toBeLessThanOrEqual(40.5);
-      await expect(strip).toHaveText('Session: ★Primary');
-      await expect(strip.locator('button, a')).toHaveCount(0);
+      expect.soft(sb.height, 'the bar is one row').toBeLessThanOrEqual(44.5);
+      const trig = page.locator('#chief-sessions-picker-open');
+      // One disclosure on the bar, its trigger (a row's ⋯ menu — a popover —
+      // may hold Continue's <details>, which is the menu's, not the bar's).
+      await expect(strip.locator('summary:not([popover] summary)')).toHaveCount(1);
+      await expect(trig).toHaveAccessibleName(/^Session: Primary\b/);
+      await expect(trig).toHaveAttribute('aria-expanded', 'false');
+      // What of it can be seen and tapped: nothing clipped, nothing over it.
+      const tb = await triggerVisible(page, 'page');
+      expect.soft(tb.h, 'the trigger is a 44px target, unclipped').toBeGreaterThanOrEqual(44);
+      expect.soft(tb.w, 'the trigger is a 44px target, unclipped').toBeGreaterThanOrEqual(44);
+      expect.soft(tb.topOwn && tb.bottomOwn, 'nothing is laid over the trigger\'s edges').toBe(true);
       await shot(page, `chief-chips-${vp.name}.png`);
 
-      // The sheet: Sessions first and selected, then the two it had; on it the
-      // ★ Primary row current with its ⋯, and "+ New session"; every target
-      // 44px, on screen.
-      await openMessageIndex(page);
-      const sheet = page.locator('#chat-index');
-      await expect(sheet).toBeVisible();
-      await expect(sheet.locator('[role="tab"]')).toHaveText(['Sessions', 'Your messages', 'What it worked on']);
-      await expect(sheet.locator('[role="tab"][data-tab="sessions"]')).toHaveAttribute('aria-selected', 'true');
-      const tab = sheet.locator('[data-chief-chats]');
+      // Open: the ★ Primary row current with its ⋯, and "+ New session"; every
+      // target 44px, on screen; the transcript's top where it was.
+      const log = page.locator('#chat-log');
+      const logTop = (await log.boundingBox())!.y;
+      if (vp.use.hasTouch) await trig.tap(); else await trig.click();
+      await expect(trig).toHaveAttribute('aria-expanded', 'true');
+      const tab = page.locator('#chief-sessions-picker [data-chief-chats]');
+      await expect(tab).toBeVisible();
+      expect((await log.boundingBox())!.y, 'the open list overlays the transcript').toBeCloseTo(logTop, 0);
+      expect((await strip.boundingBox())!.height, 'the bar keeps its height').toBeCloseTo(sb.height, 0);
       await expect(tab.locator('[data-chief-chat-row][aria-current="true"]')).toContainText('★Primary');
       const vw = page.viewportSize()!.width;
       const targets = await tab
-        .locator('[data-chief-chip]:not([hidden]) > *:not([popover]), button[data-chief-side-chat]')
+        // Not a row's ⋯ popover, nor its rename form while it is hidden.
+        .locator('[data-chief-chip]:not([hidden]) > *:not([popover]):not([hidden]), button[data-chief-side-chat]')
         .evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, h: r.height, w: r.width }; }));
       expect(targets.length, 'the primary\'s link, its ⋯, and + New session').toBe(3);
       for (const t of targets) {
@@ -457,11 +472,169 @@ for (const vp of [
       }
       await noSideScroll(page);
       await shot(page, `chief-sessions-${vp.name}.png`);
+      await page.keyboard.press('Escape');
+      await expect(tab).toBeHidden();
+      await expect(trig).toHaveAttribute('aria-expanded', 'false');
+      await expect(trig).toBeFocused();
+
+      // The ⋯ entry's sheet: two tabs, none of the chats.
+      await openMessageIndex(page);
+      const sheet = page.locator('#chat-index');
+      await expect(sheet).toBeVisible();
+      await expect(sheet.locator('[role="tab"]')).toHaveText(['Your messages', 'What it worked on']);
+      await expect(sheet.locator('[data-chief-chats]')).toHaveCount(0);
       await sheet.locator('[role="tab"][data-tab="focus"]').click();
       await expect(sheet.locator('#chat-index-tabs-panel-focus [data-focus-history-list]')).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(sheet).toBeHidden();
       await expect(page.locator('header #chat-index-open')).toHaveAttribute('aria-expanded', 'false');
     });
+
+    // THE HEADER'S ⓘ AND CONTEXT CHIP (an operator ask: the chief chat's
+    // header should match a mirrored session's, and say which model the chat
+    // runs on — internal/ui chief_header_info.go). With three questions
+    // waiting (the asks badge in the row too): before any turn reported usage
+    // the ⓘ is there and the chip is not; once one has, the chip names the
+    // model and the share of its window, its popover the model and the exact
+    // figures, and the ⓘ the model the latest turn ran on — and the row stays
+    // ONE line, nothing overflowing it or the page. 🔴 RED at origin/main:
+    // the header had neither (the bar's meter showed a share, never the model).
+    test('the header holds the ⓘ and the context chip, each naming the model, on one line', async ({ page }) => {
+      test.setTimeout(120_000);
+      const MODEL = 'claude-sonnet-5-5-20261001';
+      // Its short label (ui contextModelShort), what the chip shows on a phone.
+      const SHORT = 'sonnet-5-5';
+      const press = (l: Locator) => (vp.use.hasTouch ? l.tap() : l.click());
+      setChiefAsks(3);
+      await signIn(page, origin);
+      await page.goto(origin + '/agents/' + CHIEF);
+      await expect(page.locator('#chat-form')).toBeVisible();
+      const sid = await page.locator('#chief-sessions-picker-open').getAttribute('data-chief-current-chat');
+      expect(sid, 'the chat on screen').toBeTruthy();
+      // The chat as before any turn (the other viewport's case recorded one).
+      clearChatUsage(CHIEF, sid!);
+      await page.reload();
+      await expect(page.locator('#chat-form')).toBeVisible();
+      const row = headerRow(page);
+      const info = row.locator('#chief-chat-info-open');
+      const chip = row.locator('#chief-context-chip');
+      const sheet = page.locator('#chief-chat-info');
+      await expect(info).toBeVisible();
+      await expect(info).toHaveAccessibleName('About this chat');
+      await expect(chip, 'no chip before a turn reported its usage').toHaveCount(0);
+      // Before any turn: the ⓘ says the chat runs on its runtime's default.
+      await press(info);
+      await expect(sheet).toBeVisible();
+      await expect(sheet.locator('[data-chief-info-model]')).toHaveAttribute('data-chief-info-model', '');
+      await expect(sheet.locator('[data-chief-info-runtime]')).toHaveAttribute('data-chief-info-runtime', 'Claude Code');
+      await expect(sheet.locator('[data-chief-info-session]')).toHaveAttribute('data-chief-info-session', sid!);
+      await expect(sheet.locator('[data-chief-info-ran]')).toBeHidden();
+      await page.keyboard.press('Escape');
+      await expect(sheet).toBeHidden();
+
+      chatUsage(CHIEF, sid!, 76_400, MODEL);
+      await page.reload();
+      await expect(chip).toBeVisible({ timeout: 10_000 });
+      await expect(badge(page)).toHaveAttribute('data-count', '3');
+      await expect(chip.locator('[data-ctx-count]')).toHaveText('38%');
+      // The model's name: its short label on a phone, whole — not truncated —
+      // and the full id from `sm` up.
+      const phone = page.viewportSize()!.width < 640;
+      const shown = chip.locator(phone ? '[data-ctx-short]' : '[data-ctx-name]');
+      await expect(shown).toBeVisible();
+      await expect(shown).toHaveText(phone ? SHORT : MODEL);
+      await expect(chip.locator(phone ? '[data-ctx-name]' : '[data-ctx-short]')).toBeHidden();
+      const [nsw, ncw] = await shown.evaluate((el) => [el.scrollWidth, el.clientWidth]);
+      expect.soft(nsw, 'the model\'s label is not truncated').toBeLessThanOrEqual(ncw);
+
+      // One line: the row is its 44px controls + padding, nothing overflows it
+      // or the page, and every control of it is on screen within the row.
+      const rb = (await row.boundingBox())!;
+      expect.soft(rb.height, 'the header\'s row is one line').toBeLessThanOrEqual(57);
+      const [sw, cw] = await row.evaluate((el) => [el.scrollWidth, el.clientWidth]);
+      expect.soft(sw, 'nothing in the header\'s row overflows it').toBeLessThanOrEqual(cw);
+      await noSideScroll(page);
+      const vw = page.viewportSize()!.width;
+      await shot(page, `chief-header-${vp.name}.png`);
+      for (const [name, l] of [['the title', row.locator('[data-agent-title-text]')], ['the chip', chip], ['the ⓘ', info], ['the ⋯', page.locator('#agent-actions-open')]] as const) {
+        const box = await l.boundingBox();
+        expect(box, `${name} is drawn`).not.toBeNull();
+        const b = box!;
+        expect.soft(b.y, `${name} is in the row`).toBeGreaterThanOrEqual(rb.y - 0.5);
+        expect.soft(b.y + b.height, `${name} is in the row`).toBeLessThanOrEqual(rb.y + rb.height + 0.5);
+        expect.soft(b.x, `${name} is on screen`).toBeGreaterThanOrEqual(-0.5);
+        expect.soft(b.x + b.width, `${name} is on screen`).toBeLessThanOrEqual(vw + 0.5);
+      }
+      expect.soft((await row.locator('[data-agent-title-text]').boundingBox())!.width, 'the title keeps room').toBeGreaterThanOrEqual(24);
+
+      // The chip's popover: the model's whole id, the exact tokens and window.
+      await press(chip);
+      const pop = page.locator('#chief-context-detail');
+      await expect(pop).toBeVisible();
+      await expect(pop.locator('[data-ctx-detail]')).toHaveText(`${MODEL} — 76,400 of 200,000 tokens (38%)`);
+      const pb = (await pop.boundingBox())!;
+      expect.soft(pb.x, 'the popover is on screen').toBeGreaterThanOrEqual(-0.5);
+      expect.soft(pb.x + pb.width, 'the popover is on screen').toBeLessThanOrEqual(vw + 0.5);
+      await shot(page, `chief-header-context-${vp.name}.png`);
+      await page.keyboard.press('Escape');
+      await expect(pop).toBeHidden();
+
+      // The ⓘ: the model the latest turn ran on.
+      await press(info);
+      await expect(sheet).toBeVisible();
+      await expect(sheet.locator('[data-chief-info-ran]')).toBeVisible();
+      await expect(sheet.locator('[data-chief-info-ran]')).toHaveAttribute('data-chief-info-ran', MODEL);
+      await expect(sheet.locator('[data-chief-info-ran]')).toHaveText(MODEL);
+      await shot(page, `chief-header-info-${vp.name}.png`);
+      await page.keyboard.press('Escape');
+      await expect(sheet).toBeHidden();
+      setChiefAsks(0);
+      clearChatUsage(CHIEF, sid!);
+    });
   });
 }
+
+// THE BAR'S "+ NEW CHAT" ON A NARROW PHONE (internal/ui chiefBarNewChat): at
+// 320 and 360px it is icon-only, so the chat's name keeps room — at least ~8
+// characters visible — and nothing on the page is wider than the screen. A
+// side chat with a long title (its first line) is the worst case; the test
+// ends back on the primary, the chat the other cases open on.
+test.describe('the chat bar on a narrow phone', () => {
+  test.use({ viewport: { width: 360, height: 780 }, hasTouch: true, isMobile: true, storageState: { cookies: [], origins: [] } });
+  test('the chat name keeps ~8 characters beside the bar\'s + New chat at 360 and 320px, and nothing overflows', async ({ page }) => {
+    test.setTimeout(120_000);
+    await signIn(page, origin);
+    await page.goto(origin + '/agents/' + CHIEF);
+    await expect(page.locator('#chat-form')).toBeVisible();
+    const primary = await page.locator('#chief-sessions-picker-open').getAttribute('data-chief-current-chat');
+    const barBtn = page.locator('body > [data-chief-strip-row] [data-chief-bar-new-chat] button[data-chief-side-chat]');
+    await expect(barBtn).toHaveAccessibleName('New chat');
+    const url0 = page.url();
+    await barBtn.tap();
+    await page.waitForURL((u) => u.toString() !== url0);
+    appendToLatest(CHIEF, 'Investigate why the nightly fleet report keeps missing the long-running sessions on the second host');
+    await page.reload();
+    const name = page.locator('#chief-sessions-picker-open [data-chief-current-chat-name]');
+    await expect(name).toContainText('Investigate why');
+    for (const width of [360, 320]) {
+      await page.setViewportSize({ width, height: 780 });
+      await expect(barBtn).toBeVisible();
+      const m = await name.evaluate((el) => {
+        const text = el.textContent || '';
+        return { client: el.clientWidth, scroll: el.scrollWidth, chars: text.length };
+      });
+      const visible = m.chars * Math.min(1, m.client / Math.max(1, m.scroll));
+      expect.soft(visible, `${width}px: the chat's name shows ~8 characters or more (${m.client}/${m.scroll}px of ${m.chars})`).toBeGreaterThanOrEqual(8);
+      const over = await page.evaluate(() => ({ doc: document.documentElement.scrollWidth, vw: window.innerWidth }));
+      expect.soft(over.doc, `${width}px: nothing is wider than the screen`).toBeLessThanOrEqual(over.vw);
+      const bar = (await page.locator('body > [data-chief-strip-row] [data-chief-chat-strip]').boundingBox())!;
+      expect.soft(bar.x + bar.width, `${width}px: the bar is on screen`).toBeLessThanOrEqual(width + 0.5);
+      const b = (await barBtn.boundingBox())!;
+      expect.soft(b.x + b.width, `${width}px: + New chat is on screen`).toBeLessThanOrEqual(width + 0.5);
+      expect.soft(b.width, `${width}px: + New chat is a 44px target`).toBeGreaterThanOrEqual(44);
+    }
+    // Back on the primary, where the other cases open.
+    await page.goto(origin + '/agents/' + CHIEF + '?session=' + primary);
+    await expect(page.locator('#chief-sessions-picker-open')).toHaveAttribute('data-chief-current-chat', primary!);
+  });
+});

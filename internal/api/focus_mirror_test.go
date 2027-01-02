@@ -262,11 +262,17 @@ func TestAMirroredSessionsFocusIsRefreshedFromItsTranscriptStream(t *testing.T) 
 	if time.Since(start) > focusTailQuiet {
 		t.Errorf("the tail read took %s: it did not stop at the prompt index", time.Since(start))
 	}
-	// A tool call is its name and file path: the Bash command line (with its
-	// bearer token) and the Edit's body never leave.
-	want := "user: why does the tunnel drop?\ntool: Bash\ntool: Edit internal/mirror/hub.go\nassistant: The backoff resets too early."
+	// A tool call is its name and file path — and a run of them one count
+	// line (focus.RenderTail): the Bash command line (with its bearer token),
+	// the Edit's body and the tool output never leave.
+	want := "user: why does the tunnel drop?\ntool: 2 calls (Bash×1, Edit×1)\nassistant: The backoff resets too early."
 	if len(summ.tails) != 1 || summ.tails[0] != want {
 		t.Fatalf("tail = %q, want %q", summ.tails, want)
+	}
+	for _, secret := range []string{"FAKE-TOKEN-0001", "secret body", "SECRET-TOOL-OUTPUT"} {
+		if strings.Contains(summ.tails[0], secret) {
+			t.Errorf("the tail carries %q", secret)
+		}
 	}
 	if fm.asked[len(fm.asked)-1] != "@1" {
 		t.Fatalf("watched window %q, want @1", fm.asked)
@@ -285,7 +291,7 @@ func TestAMirroredTailFromAnOlderHostEndsOnQuiet(t *testing.T) {
 		{Type: mirror.TypeEvents, Gen: focusSID, Reset: true, Events: []cctranscript.Event{{Kind: cctranscript.KindPrompt, Text: "hello"}}},
 	}}, windows: claudeWindows()}
 	s, _ := focusMirrorServer(t, fm, &memFocus{rows: map[focus.Subject]focus.Focus{}}, nil)
-	e, ok := s.mirrorEntryForSession(operatorCtx(), focusSID)
+	e, ok := s.mirrorFocusEntryFor(operatorCtx(), focusSID)
 	if !ok {
 		t.Fatal("no entry for the session id")
 	}
@@ -297,7 +303,7 @@ func TestAMirroredTailFromAnOlderHostEndsOnQuiet(t *testing.T) {
 	if d := time.Since(start); d < focusTailQuiet || d > focusTailTimeout {
 		t.Fatalf("took %s, want about %s", d, focusTailQuiet)
 	}
-	if _, ok := s.mirrorEntryForSession(operatorCtx(), "no-such-session"); ok {
+	if _, ok := s.mirrorFocusEntryFor(operatorCtx(), "no-such-session"); ok {
 		t.Fatal("an unknown session id resolved to a window")
 	}
 }

@@ -89,6 +89,9 @@ def headings(md: str) -> list[str]:
 
 FAKE_DOCKER = r"""#!/bin/sh
 echo "docker $*" >> "$FAKE_LOG"
+# The files Compose reads from the environment (no -f): logged with the
+# directory it runs in, where it resolves them.
+[ -n "${COMPOSE_FILE:-}" ] && echo "docker env COMPOSE_FILE=$COMPOSE_FILE pwd=$PWD" >> "$FAKE_LOG"
 case "$*" in
   *"mirror token create"*) eval "h=\${$#}"; echo "minted mirror token 9 for host $h" >&2; echo "mmt_token-for-$h"; exit 0 ;;
   *"show-secret ui-password"*) echo "pw-fixture-0123456789"; exit 0 ;;
@@ -103,6 +106,7 @@ case "$*" in
   compose*" up "*)
     # The .env this `up` reads (beside the first -f): its MUSTER_PUBLIC_URL line.
     d=""; for a; do case "$a" in */docker-compose.yml) [ -n "$d" ] || d=${a%/*} ;; esac; done
+    [ -n "$d" ] || [ -z "${COMPOSE_FILE:-}" ] || d=$PWD
     echo "up saw .env: $(grep '^MUSTER_PUBLIC_URL=' "$d/.env" 2>/dev/null)" >> "$FAKE_LOG"
     [ "${FAKE_UP_FAIL:-0}" = 1 ] && { echo "container muster-muster-1 is unhealthy" >&2; exit 1; }; exit 0 ;;
   compose*" logs"*) [ -n "${FAKE_COMPOSE_LOGS:-}" ] && printf '%s\n' "$FAKE_COMPOSE_LOGS"; exit 0 ;;
@@ -119,6 +123,10 @@ case "$1 $2" in
 esac
 exit 0
 """
+
+# The release's chief-container.yml (the add-on): a marker, so a copy of it is
+# told from any other file.
+CHIEF_ADDON_FIXTURE = "# chief-container add-on fixture 7c2e\nservices: {}\n"
 
 # curl: the release's assets come from FAKE_RELEASE_DIR (by file name); the
 # hub, the local stack and the mirror's host route answer as the case says.
@@ -267,6 +275,21 @@ exec "$REAL_AWK" "$@"
 FAKE_MUSTER_BIN = """#!/bin/sh
 n=${0##*/}
 [ "$n" = muster ] && [ "$1" = host ] && { n=muster-mirror; shift; }
+# `muster host join` (FAKE_JOIN): none, a binary from before it (it refuses
+# the unknown command); pending, the code printed and nobody approved within
+# -wait (exit 4); approved, the token written where -token-file says and the
+# approved name on stdout.
+if [ "$n" = muster-mirror ] && [ "$1" = join ]; then
+  echo "muster-mirror $*" >> "$FAKE_LOG"
+  [ "${FAKE_JOIN:-pending}" = none ] && { echo "muster-mirror: unknown command or argument \\"join\\"" >&2; exit 2; }
+  [ "$2" = -h ] && exit 0
+  case "${FAKE_JOIN:-pending}" in
+    pending) printf '    ABCD-EFGH-JKMN\\n' >&2; exit 4 ;;
+    approved) tf=""; prev=""; for a; do [ "$prev" = -token-file ] && tf=$a; prev=$a; done
+              (umask 077; echo mmt_joined > "$tf"); echo "host=approved-name"; exit 0 ;;
+  esac
+  exit 1
+fi
 if [ "$n" = muster-mirror ]; then
   echo "muster-mirror $*" >> "$FAKE_LOG"
   [ "$1" = -version ] && echo "muster-mirror 9.9.9 (tunnel protocol 2)"
@@ -394,6 +417,7 @@ class Guide(unittest.TestCase):
         self.assertIn('RELEASE="@MUSTER_RELEASE@"', src, "deploy/install.sh lost its release stamp line")
         (rel / "install.sh").write_text(src.replace('RELEASE="@MUSTER_RELEASE@"', f'RELEASE="{RELEASE}"', 1))
         (rel / "docker-compose.yml").write_text("name: muster\nservices: {}\n")
+        (rel / "chief-container.yml").write_text(CHIEF_ADDON_FIXTURE)
         # Both OSes, so a macOS run (FAKE_UNAME_S=Darwin) on Linux finds its assets.
         _, arch = host_os_arch()
         for os_, (name, body) in [(o, nb) for o in ("linux", "darwin")
@@ -475,7 +499,35 @@ class Guide(unittest.TestCase):
         self.assertNotIn("compose", self.calls(), "a joining machine touched Docker")
         self.assertNotIn("show-secret", self.calls())
 
-    def test_step2_join_without_a_token_says_so_and_installs_nothing(self) -> None:
+    def test_step2_join_without_a_token_asks_for_the_approval_then_resumes(self) -> None:
+        # Joining from the browser (three components, PR 4): with no token the
+        # installer runs `muster host join`, bounded so the block returns with
+        # JOIN PENDING and the code; once approved, the re-run resumes and
+        # finishes under the name the owner approved.
+        self.joining()
+        (self.cfg / "token").unlink()
+        out = self.step2(FAKE_JOIN="pending")
+        self.assertIn("JOIN PENDING", out)
+        self.assertIn("ABCD-EFGH-JKMN", out, "the code was not shown")
+        self.assertIn(f"muster-mirror join -host laptop -token-file {self.cfg / 'token'} -wait 45s {URL}", self.calls())
+        self.assertFalse((self.cfg / "env").exists(), f"a pending join wrote the settings\n{out}")
+        out = self.step2(FAKE_JOIN="approved")
+        self.assertEqual((self.cfg / "token").read_text().strip(), "mmt_joined", out)
+        self.assertIn("MUSTER_MIRROR_HOST=approved-name", self.mirror_env(), f"the approved name is not the host's\n{out}")
+        self.assertIn(f"MUSTER_MIRROR_URL={URL}", self.mirror_env())
+
+    def test_step2_join_without_a_token_on_an_older_hub_names_the_mint(self) -> None:
+        # The hub's release has no `muster host join`: the installer says to
+        # mint the token on the hub, and writes nothing.
+        self.joining()
+        (self.cfg / "token").unlink()
+        out = self.step2(FAKE_JOIN="none")
+        self.assertIn("mirror token create laptop", out)
+        self.assertFalse((self.cfg / "env").exists(), out)
+        self.assertNotIn("-token-file", self.calls(), "it ran the join on a binary that has none")
+
+    def test_step2_join_without_a_token_and_an_installer_without_approve_says_so(self) -> None:
+        self.reseal(lambda s: s.replace("# capabilities: join adopt approve", "# capabilities: join adopt", 1))
         self.joining()
         (self.cfg / "token").unlink()
         out = self.step2()
@@ -806,6 +858,95 @@ class Guide(unittest.TestCase):
         self.sh("mi_dc ps")
         self.assertIn(f"-f {self.muster}/compose.override.yml -p muster ps", self.calls())
         self.assertNotIn("docker-compose.override.yaml", self.calls())
+
+    # --- the chief's container is an add-on (three components PR 5c) ---------
+
+    def test_install_sh_moves_a_compose_chief_to_its_add_on(self) -> None:
+        # An install whose .env runs the Compose chief keeps it across the
+        # update: the release's add-on lands in addons/, .env gains the
+        # COMPOSE_FILE line (once, other lines kept), and `up` reads it. A
+        # second run changes nothing more. CONTROL: an install without the
+        # Compose chief gets neither.
+        self.sh("mi_save OS linux\nmi_save ROLE hub\nmi_save MIRROR_HOST hubbox")
+        self.muster.mkdir()
+        (self.muster / ".env").write_text("MUSTER_PUBLIC_URL=http://localhost:8105\nMUSTER_CHIEF_RUNTIME=compose\nCOMPOSE_PROFILES=chief\n")
+        out = self.step2()
+        addon = self.muster / "addons" / "chief-container.yml"
+        self.assertEqual(addon.read_text() if addon.exists() else "", CHIEF_ADDON_FIXTURE, f"the add-on was not written\n{out}")
+        env = (self.muster / ".env").read_text().splitlines()
+        self.assertEqual([l for l in env if l.startswith("COMPOSE_FILE=")], ["COMPOSE_FILE=docker-compose.yml:addons/chief-container.yml"], out)
+        self.assertIn("MUSTER_CHIEF_RUNTIME=compose", env)
+        self.assertIn("your chief runs in its Compose container", out)
+        ups = self.ups()
+        self.assertTrue(ups, out)
+        self.assertIn(f"docker env COMPOSE_FILE=docker-compose.yml:addons/chief-container.yml pwd={self.muster}", self.calls(),
+                      "install.sh's `up` did not read the add-on")
+        self.assertNotIn("-f ", ups[-1], "an explicit -f drops the add-on")
+        self.log.write_text("")
+        self.step2()
+        self.assertEqual(sum(l.startswith("COMPOSE_FILE=") for l in (self.muster / ".env").read_text().splitlines()), 1)
+
+    def test_install_sh_installs_nothing_when_the_add_on_fails_its_checksum(self) -> None:
+        # PR 5c round 1, F2: the add-on is fetched and verified BEFORE the core
+        # file is copied in, so "nothing was installed" is true: the old
+        # docker-compose.yml, .muster-install and .env are as they were, no
+        # addons/ and no `up`. CONTROL: the same install with the release's own
+        # add-on goes through (the test above).
+        self.hub()
+        (self.muster / "docker-compose.yml").write_text("# the old release's\n")
+        env = "MUSTER_PUBLIC_URL=http://localhost:8105\nMUSTER_CHIEF_RUNTIME=compose\n"
+        (self.muster / ".env").write_text(env)
+        marker = (self.muster / ".muster-install").read_text()
+        (self.release() / "chief-container.yml").write_text(CHIEF_ADDON_FIXTURE + "# altered after checksums.txt\n")
+        out = self.step2()
+        self.assertIn("muster-install: chief-container.yml does not match the release's checksums.txt; nothing was installed", out)
+        self.assertEqual((self.muster / "docker-compose.yml").read_text(), "# the old release's\n", "the new compose file went in")
+        self.assertEqual((self.muster / ".muster-install").read_text(), marker, ".muster-install was rewritten")
+        self.assertEqual((self.muster / ".env").read_text(), env)
+        self.assertFalse((self.muster / "addons").exists(), out)
+        self.assertEqual(self.ups(), [], "it started the stack anyway")
+
+    def test_install_sh_leaves_an_install_without_the_compose_chief_alone(self) -> None:
+        self.sh("mi_save OS linux\nmi_save ROLE hub\nmi_save MIRROR_HOST hubbox")
+        self.muster.mkdir()
+        (self.muster / ".env").write_text("MUSTER_PUBLIC_URL=http://localhost:8105\n")
+        out = self.step2()
+        self.assertFalse((self.muster / "addons").exists(), out)
+        self.assertNotIn("COMPOSE_FILE", (self.muster / ".env").read_text())
+        self.assertTrue(self.ups(), out)
+        self.assertIn(f"-f {self.muster}/docker-compose.yml -p muster up", self.ups()[0])
+
+    def test_step2_spawn_answer_writes_the_spawn_settings(self) -> None:
+        # Question 4 (may muster start agents here, the chief included): yes
+        # writes MUSTER_MIRROR_AGENT_SPAWN=1, the repositories named, and an MCP
+        # endpoint (the spawned agents' tools come through it) unless one is
+        # already set, which is kept; no writes 0 and no endpoint.
+        self.joining(SPAWN="1", SPAWN_REPOS="acme/widgets,acme/gadgets")
+        out = self.step2()
+        lines = self.mirror_env()
+        for want in ("MUSTER_MIRROR_AGENT_SPAWN=1", "MUSTER_MIRROR_AGENT_SPAWN_REPOS=acme/widgets,acme/gadgets",
+                     "MUSTER_MIRROR_MCP_LISTEN=127.0.0.1:47823", "MUSTER_MIRROR_INTERACTIVE=1"):
+            self.assertIn(want, lines, out)
+        # A port the person chose is kept, and written once.
+        (self.cfg / "env").write_text("\n".join(l for l in lines if not l.startswith("MUSTER_MIRROR_MCP_LISTEN=")) +
+                                      "\nMUSTER_MIRROR_MCP_LISTEN=127.0.0.1:47999\n")
+        self.step2()
+        self.assertEqual([l for l in self.mirror_env() if l.startswith("MUSTER_MIRROR_MCP_LISTEN=")], ["MUSTER_MIRROR_MCP_LISTEN=127.0.0.1:47999"])
+        self.sh("mi_save SPAWN 0\nmi_save SPAWN_REPOS ''")
+        self.step2()
+        self.assertIn("MUSTER_MIRROR_AGENT_SPAWN=0", self.mirror_env())
+
+    def test_step2_refuses_to_start_agents_where_muster_may_not_type(self) -> None:
+        self.joining(SPAWN="1", INTERACTIVE="0")
+        out = self.step2()
+        self.assertIn("MUSTER_MIRROR_AGENT_SPAWN=1 needs MUSTER_MIRROR_INTERACTIVE=1", out)
+
+    def test_mi_dc_reads_the_add_ons_compose_file_names(self) -> None:
+        self.hub()
+        (self.muster / ".env").write_text("COMPOSE_FILE=docker-compose.yml:addons/chief-container.yml\n")
+        self.sh("mi_dc ps")
+        self.assertIn(f"docker env COMPOSE_FILE=docker-compose.yml:addons/chief-container.yml pwd={self.muster}", self.calls())
+        self.assertIn("docker compose -p muster ps", self.calls())
 
     def test_install_sh_reads_the_override_and_pulls_quietly(self) -> None:
         for name in self.OVERRIDES:
@@ -1424,8 +1565,14 @@ class Prose(unittest.TestCase):
         # static check here, not a Go test: the nix build of cmd/muster
         # carries no docs/.)
         def code(src: str) -> list[str]:
-            m = re.search(r"(?s)var doctorChecks = \[\]string\{(.*?)\}", src)
-            return re.findall(r'"([a-z-]+)"', m.group(1)) if m else []
+            # Every machine's checks, then the ones only a machine with opencode,
+            # then with Codex, gets.
+            out: list[str] = []
+            for name in ("doctorChecks", "openCodeChecks", "codexChecks"):
+                m = re.search(r"(?s)var " + name + r" = \[\]string\{(.*?)\}", src)
+                self.assertIsNotNone(m, f"cmd/muster has no {name} list")
+                out += re.findall(r'"([a-z-]+)"', m.group(1))
+            return out
 
         def table(md: str) -> list[str]:
             i = md.find("## `muster doctor`")
@@ -1436,7 +1583,7 @@ class Prose(unittest.TestCase):
             sec = sec if j < 0 else sec[:j]
             return re.findall(r"(?m)^\| `([a-z-]+)` \|", sec)
 
-        src = (ROOT / "cmd/muster/doctor.go").read_text()
+        src = "\n".join((ROOT / "cmd/muster" / f).read_text() for f in ("doctor.go", "doctor_opencode.go", "doctor_codex.go"))
         md = (ROOT / "docs/cli.md").read_text()
         checks = code(src)
         self.assertGreater(len(checks), 5, "positive control: doctorChecks was parsed")
@@ -1444,6 +1591,32 @@ class Prose(unittest.TestCase):
         self.assertNotEqual(table(md.replace("| `push` |", "| push-renamed |", 1)), checks, "control: a dropped row")
         self.assertNotEqual(code(src.replace('"ask-hook",', '"ask-hook", "officers",', 1)), table(md),
                             "control: a check added to the code")
+
+    def test_the_codex_entry_is_the_one_doctor_prints(self) -> None:
+        # INSTALL.md and docs/mirroring.md give the entry `muster doctor` prints
+        # for Codex's config.toml. TestTheCodexEntry holds codexMCPEntry to the
+        # literal read here. INSTALL.md leaves the address to doctor. (Here, not
+        # in Go: the nix build of cmd/muster carries no docs.)
+        src = (ROOT / "cmd/muster/doctor_codex_test.go").read_text()
+        m = re.search(r"(?s)func TestTheCodexEntry\(.*?const want = `([^`]*)`", src)
+        self.assertIsNotNone(m, "TestTheCodexEntry pins no entry")
+        entry = m.group(1)
+        self.assertTrue(entry.startswith("[mcp_servers.muster]\n"), entry)
+        self.assertIn("127.0.0.1:47823", entry)
+        self.assertIn(entry, (ROOT / "docs/mirroring.md").read_text(), "docs/mirroring.md does not have the entry doctor prints")
+        self.assertIn(entry.replace("127.0.0.1:47823", "<address>"), GUIDE.read_text(), "INSTALL.md does not have the entry doctor prints")
+
+    def test_the_codex_hook_entry_is_the_one_doctor_prints(self) -> None:
+        # Once each, whole, in INSTALL.md and docs/mirroring.md: the hooks `muster
+        # doctor` prints for Codex's config.toml. (Here, not in Go, as above.)
+        src = (ROOT / "cmd/muster/doctor_codexhook.go").read_text()
+        m = re.search(r"(?s)const codexHookEntry = `([^`]*)`", src)
+        self.assertIsNotNone(m, "doctor has no Codex hook entry")
+        entry = m.group(1)
+        self.assertTrue(entry.startswith("[[hooks.SessionStart]]\n"), entry)
+        self.assertIn('command = "muster-mirror codex-hook", timeout = 600', entry)
+        for doc in (GUIDE, ROOT / "docs/mirroring.md"):
+            self.assertEqual(doc.read_text().count(f"```toml\n{entry}\n```"), 1, f"{doc.name} does not have the hooks doctor prints, once")
 
     def test_the_release_publishes_the_guide(self) -> None:
         # The prompt downloads .../releases/latest/download/INSTALL.md, so a

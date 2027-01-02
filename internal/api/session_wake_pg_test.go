@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -614,6 +615,34 @@ func (f *wakeFixture) staleCtx() context.Context {
 		time.Now().Add(-stepup.Window()-time.Hour))
 }
 
+// cappedCtx is the owner's browser session signed in 12h30m ago that has
+// performed a step-up action every 50 minutes since, the last 50 minutes ago:
+// inside the window from its last action, past the 12-hour cap (audit round
+// 1's 🔴: a deferred check of the window alone let its words through).
+func (f *wakeFixture) cappedCtx(t *testing.T) context.Context {
+	t.Helper()
+	now := time.Now()
+	signedIn := now.Add(-12*time.Hour - 30*time.Minute)
+	sess := stepup.NewSession(&f.srv.stepUpActivity, "gt:capped-session")
+	ctx := stepup.WithSession(stepup.WithAuthTime(authz.WithPrincipal(context.Background(),
+		authz.Principal{UserID: f.owner, Role: authz.RoleMember, Via: authz.ViaSession}), signedIn), sess)
+	last := time.Duration(0)
+	for d := 50 * time.Minute; d < 12*time.Hour; d += 50 * time.Minute {
+		if !stepup.Admit(ctx, signedIn.Add(d)) {
+			t.Fatalf("FIXTURE: the slide at %v was refused", d)
+		}
+		sess.Commit()
+		last = d
+	}
+	if now.Sub(signedIn.Add(last)) > stepup.Window() {
+		t.Fatalf("FIXTURE: the last action (%v ago) is not inside the window, so the cap is not what is tested", now.Sub(signedIn.Add(last)))
+	}
+	if stepup.Fresh(ctx, now) {
+		t.Fatal("FIXTURE: a session past the 12-hour cap is fresh")
+	}
+	return ctx
+}
+
 // send posts wake id's Send to the session (or Retry delivery) as ctx.
 func (f *wakeFixture) send(t *testing.T, ctx context.Context, id int64) int {
 	t.Helper()
@@ -690,6 +719,86 @@ func TestAWakeCarryingTheOwnersWordsNeedsAFreshSignIn(t *testing.T) {
 		}
 		f.tick(t)
 		f.onePaste(t)
+	})
+	// Audit round 1 (🔴): answering an Ask has no step-up gate of its own —
+	// the check is deferred to the wake (wakeNeedsSignIn) — so the stamp the
+	// decision records must carry the cap. A session past the cap whose last
+	// action is inside the window is HELD like any stale one, and its Send is
+	// refused.
+	t.Run("a decision made past the cap is held", func(t *testing.T) {
+		f := newWakeFixture(t)
+		a := f.ask(t, routeSID, "Merge?")
+		capped := f.cappedCtx(t)
+		if _, err := f.srv.answerAsk(capped, a.ID, "merge it"); err != nil {
+			t.Fatal(err)
+		}
+		f.srv.WaitForAttentionDeliveries()
+		f.sweep()
+		f.tick(t)
+		if n := len(f.host.taken()); n != 0 {
+			t.Fatalf("an answer decided past the 12-hour cap was pasted %d times; want 0", n)
+		}
+		w := f.askWake(t, a.ID)
+		if w.State != sessionwake.Queued || w.Detail != sessionwake.HeldForSignIn || w.SendQueueID != 0 {
+			t.Fatalf("the wake is %s %q (row %d); want queued, held for a sign-in, no row", w.State, w.Detail, w.SendQueueID)
+		}
+		if code := f.send(t, capped, w.ID); code != http.StatusForbidden {
+			t.Fatalf("a Send to the session past the cap: %d; want 403", code)
+		}
+		f.tick(t)
+		if n := len(f.host.taken()); n != 0 {
+			t.Fatalf("a Send past the cap pasted %d times; want 0", n)
+		}
+		// Control: the same answer from a fresh sign-in goes at once.
+		b := f.ask(t, routeSID, "Rebase?")
+		f.answer(t, b.ID, "rebase it")
+		f.tick(t)
+		f.onePaste(t)
+	})
+	// Audit round 2: a decision made FRESH at 11h40m (its last action at that
+	// instant) whose wake is handed over after the 12-hour cap — the queue's
+	// clock 30 minutes on, inside the window from the action — is held: its
+	// stamp carries the cap. Control: a decision from a sign-in 10 minutes old,
+	// handed over on the same moved clock, goes at once.
+	t.Run("decided fresh at 11h40m, handed over past the cap, is held", func(t *testing.T) {
+		for _, nearCap := range []bool{true, false} {
+			f := newWakeFixture(t)
+			a := f.ask(t, routeSID, "Merge?")
+			now := time.Now()
+			signedIn := now.Add(-10 * time.Minute)
+			if nearCap {
+				signedIn = now.Add(-11*time.Hour - 40*time.Minute)
+			}
+			sess := stepup.NewSession(&f.srv.stepUpActivity, "gt:near-cap-"+strconv.FormatBool(nearCap))
+			ctx := stepup.WithSession(stepup.WithAuthTime(authz.WithPrincipal(context.Background(),
+				authz.Principal{UserID: f.owner, Role: authz.RoleMember, Via: authz.ViaSession}), signedIn), sess)
+			if nearCap {
+				for d := 50 * time.Minute; d <= 11*time.Hour+40*time.Minute; d += 50 * time.Minute {
+					if !stepup.Admit(ctx, signedIn.Add(d)) {
+						t.Fatalf("FIXTURE: the slide at %v was refused", d)
+					}
+					sess.Commit()
+				}
+			}
+			if !stepup.Fresh(ctx, time.Now()) {
+				t.Fatalf("FIXTURE nearCap=%v: the deciding session is not fresh", nearCap)
+			}
+			f.srv.sendQueueClock = func() time.Time { return time.Now().Add(30 * time.Minute) }
+			if _, err := f.srv.answerAsk(ctx, a.ID, "merge it"); err != nil {
+				t.Fatal(err)
+			}
+			f.srv.WaitForAttentionDeliveries()
+			f.sweep()
+			f.tick(t)
+			w := f.askWake(t, a.ID)
+			if nearCap {
+				if n := len(f.host.taken()); n != 0 || w.Detail != sessionwake.HeldForSignIn {
+					t.Errorf("decided fresh at 11h40m, handed over at 12h10m: pasted %d, wake %s %q; want held for a sign-in", n, w.State, w.Detail)
+				}
+				continue
+			}
+			f.onePaste(t)
+		}
 	})
 	t.Run("a stale row is refused at the paste", func(t *testing.T) {
 		f := newWakeFixture(t)

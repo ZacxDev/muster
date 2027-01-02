@@ -120,9 +120,15 @@ async function settled(bubble: Locator) {
 }
 
 const press = (touch: boolean, l: Locator) => (touch ? l.tap() : l.click());
-// gapUnder is the space between el's bottom and its log's visible bottom.
+// gapUnder is the space between el's bottom and its log's visible bottom. A
+// message's time label under it (chat_time.go) is the message's: the gap is
+// measured under the label.
 const gapUnder = (el: Locator) =>
-  el.evaluate((e) => e.closest('#mv-log, #chat-log')!.getBoundingClientRect().bottom - e.getBoundingClientRect().bottom);
+  el.evaluate((e) => {
+    const next = e.nextElementSibling;
+    const end = next && next.hasAttribute('data-chat-time') ? next : e;
+    return e.closest('#mv-log, #chat-log')!.getBoundingClientRect().bottom - end.getBoundingClientRect().bottom;
+  });
 // boxIn is whether el is wholly inside what of bubble is on screen (the
 // bubble's box, cut by its log's).
 async function boxIn(bubble: Locator, el: Locator): Promise<boolean> {

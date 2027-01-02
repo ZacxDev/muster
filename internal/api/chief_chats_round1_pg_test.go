@@ -105,7 +105,7 @@ func TestAnAnswerAskedInAnArchivedChatGoesToThePrimary(t *testing.T) {
 	if s, err := f.srv.answerSession(ctx, f.chief, old.SessionKey); err != nil || s.ID != old.ID {
 		t.Fatalf("control: an answer asked in the live primary goes to %d (%v), want it", s.ID, err)
 	}
-	if _, _, err := f.srv.ext.Agents.(agents.ChatStore).FreshPrimary(ctx, f.chief.ID, f.chief.Name, "", ""); err != nil {
+	if _, _, err := f.srv.ext.Agents.(agents.ChatStore).FreshPrimary(ctx, f.chief.ID, 0, f.chief.Name, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	fresh, _ := f.srv.primarySession(ctx, f.chief)
@@ -192,7 +192,7 @@ func TestAStoreFreshPrimaryLoserIsBusyNotAFailure(t *testing.T) {
 	if _, err := tx.Exec(authz.System(context.Background()), `SELECT id FROM chat_sessions WHERE id = $1 FOR UPDATE`, primary.ID); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = f.srv.ext.Agents.(agents.ChatStore).FreshPrimary(ctx, f.chief.ID, f.chief.Name, "", "")
+	_, _, err = f.srv.ext.Agents.(agents.ChatStore).FreshPrimary(ctx, f.chief.ID, 0, f.chief.Name, "", "")
 	if err != agents.ErrFreshPrimaryBusy {
 		t.Fatalf("FreshPrimary while another holds the primary: %v, want ErrFreshPrimaryBusy", err)
 	}

@@ -48,10 +48,11 @@ docker compose logs muster | grep -E 'dictation:|file attachments:|web push:'
 | [Focus](#focus) | a title and summary per session, searchable | an OpenRouter key | off until the key is set | the same line |
 | [Agent ask tool](#agent-ask-tool) | a session asks you a question and waits for the answer | per-machine setup of `muster-mirror` and Claude Code | off | per machine |
 | [Ask cards](#ask-cards) | Claude Code's multiple-choice questions answered from muster | a Claude Code hook per machine | off | per machine |
-| [Session state](#session-state) | one push per stop; stalled / waiting rows on the Asks page | nothing | **on** in the Compose stack, upgrades included | 1 line to turn off |
+| [Session state](#session-state) | one push per stop (none for a stall the classifier judged); stalled / waiting rows on the Asks page; a Stalled mark in the agent list | nothing | **on** in the Compose stack, upgrades included | 1 line to turn off |
+| [Managed sessions](#managed-sessions) | save a prompt for a session, and the chief sends it each time the session goes quiet, within a gap and a daily limit | the chief, the mirror | off | 1 line |
 | [Fleet digest](#fleet-digest) | a card at the top of the chief panel grouping every one of your sessions by what it needs, with a drill-in per session | session state, the chief; for the pull-request groups, session routing + PR mail routing and the GitHub App | off | 1 line |
-| [Fleet proposals](#fleet-orchestration) | the chief proposes what to send each of your stopped sessions; each is a card in the fleet digest, sent only when you tap Approve | the fleet digest | off | 1 line |
-| [Morning report](#morning-report) | one notification each morning, on days something happened overnight, opening a page of the questions waiting on you (answer them there), what got done, what is stuck and the night's usage | a database; for merged pull requests, session routing + PR mail routing and the GitHub App; for plan usage, the usage poll | off | 1 line |
+| [Fleet Cairn](#fleet-cairn) | the chief can say which recorded Cairn work arc one of your sessions belongs to, and what its summary says is next | the chief, the mirror, and on each host the `cairn` client with `MUSTER_MIRROR_CAIRN=1` | off | 1 line + per machine |
+| [Morning report](#morning-report) | a page each morning of the questions waiting on you (answer them there), what got done, what is stuck and the night's usage; a notification on days something happened only with `MUSTER_MORNING_REPORT_PUSH=1` | a database; for merged pull requests, session routing + PR mail routing and the GitHub App; for plan usage, the usage poll | off | 1 line |
 | [Ask log](#ask-log) | every question an agent asks you, with your answer and how long it took, recorded for review — read it on the Asks page's **Log** tab or with `muster asks log` / `summary` | nothing | off | 1 line |
 | [Pages](#pages) | agents publish pages — showcases, questions, forms, uploads, their own script in a sandbox — and share them with a link anyone can open (live at once by default, and you are told; you can turn on asking first) | `MUSTER_PUBLIC_URL`; attachments for uploads | off | 1 line |
 | [Scheduled host jobs](#scheduled-host-jobs) | a fixed command a mirrored machine runs on a cron, its output a page, its failures in Attention | pages, a `muster-mirror` jobs file on the machine | off (no jobs declared) | per machine |
@@ -59,26 +60,30 @@ docker compose logs muster | grep -E 'dictation:|file attachments:|web push:'
 | [GitHub App](#github-app) | muster's GitHub identity; one-repository tokens for agents | a GitHub App you create, connectors | off | 4 lines |
 | [Accounts](#accounts) | per-user sign-in, passkeys, invites, roles | **a GoTrue server you run** | off (one shared password) | 4 lines |
 | [Teams](#teams) | people on one server sharing sessions, officers, tasks and a chief | accounts | off | an admin creates one |
-| [Branding](#branding) | the server's own logo and name | the core's database | muster's own | the Account page |
-| [Theme and the plugin UI kit](#theme-and-the-plugin-ui-kit) | the server's colours, and muster's look for plugins' pages | the core's database (to keep a theme) | muster's own | Account → Theme |
+| [Branding](#branding) | the server's own logo and name | the core's database | muster's own | Account → Server appearance |
+| [Theme and the plugin UI kit](#theme-and-the-plugin-ui-kit) | the server's colours, and muster's look for plugins' pages | the core's database (to keep a theme) | muster's own | Account → Server appearance |
 | [Usage page](#usage-page) | what the chief costs, and who handled each plugin message | the core's database | on | nothing |
 | [Browser flows](#browser-flows) | a queue of scripted browser jobs | **a runner you host** | the queue is on | nothing in `.env` |
 | [Telemetry](#telemetry) | front-end monitoring, OpenTelemetry traces | a Faro collector or an OTLP endpoint | off | 1 line each |
 | [Android](#android) | the native app's passkeys and push | the app (early: does little yet) | off | 2–3 lines |
 | [Service token](#service-token) | another service writes to muster as the admin | a service that calls muster | off | 1 line |
 | [Usage ping](#usage-ping) | tells the project this install exists: once a day, a random id, the version, deploy mode, OS and banded counts | a database | **on** | 1 line to turn off |
+| [Update check](#update-check) | says in the menu's More how far behind the newest muster this one is, and lets an admin update it through an agent | nothing | **on** | 1 line to turn off |
+| [Error reports](#error-reports) | sends the server's errors, names and content removed, to an intake (the muster project's, or your own) | a database, and an intake's access key | off | 2 lines |
 | [Other settings](#other-settings) | timings, host icons | nothing | defaults | 1 line each |
-| [Chief](#chief) | a fleet agent: what each session is on, routing work to sessions; home opens its chat | the `chief` profile, the connector key, a Claude subscription token or an OpenRouter key | off | `--profile chief` + 2 lines + a credential |
+| [Chief](#chief) | a fleet agent: what each session is on, routing work to sessions; home opens its chat | one of your machines that may start agents; or the chief-container add-on, the connector key, a Claude subscription token or an OpenRouter key | on (each user chooses a machine) | nothing; or the add-on's `COMPOSE_FILE` line + 1 line + a credential |
 | **Advanced** | | | | |
 | [Dispatch](#dispatch) | muster starts agents in their own pods | **Kubernetes**: muster deployed in a cluster ([the Helm chart](kubernetes.md)) | off | not in the Compose stack |
 | ↳ [Agent gateway](#agent-gateway), [Claude Code agents](#claude-code-agents) | chat with agents; the `claude-code` agent kind | dispatch, an agent image | off | not in the Compose stack |
 | [Chief session runtimes](#chief-session-runtimes) | a Claude model picker per chief session | a `claude-code` chief on Kubernetes | off | not in the Compose stack |
+| [Codex containers](#codex-containers) | a chat with the chief in Codex, **billed by use** to an OpenAI key | the chief in a container, an OpenAI API key | off | 2 lines |
 | [Chief nudges](#chief-nudges) | the chief nudges stalled sessions (shadow mode first) | the chief on Kubernetes, an OpenRouter key | off | not in the Compose stack |
 | [Plugins](#plugins) | external systems (an inbox, [ClankMail](clankmail.md)) reach your chief; reply drafts | **a plugin process you run**, the chief | off | 1 line + more |
-| ↳ [Plugin viewers](#plugin-viewers), [Plugin tasks](#plugin-tasks), [Session routing](#session-routing), [Task routing](#task-routing), [Plugin auto-start](#plugin-auto-start), [PR mail routing](#pr-mail-routing), [Fleet reports](#fleet-reports), [Mail resume](#mail-resume) | what builds on plugins (session routing also works without them, for your own typed requests and tasks) | plugins, and mostly the chief | off | 1 line each |
+| ↳ [Plugin viewers](#plugin-viewers), [Preview chat](#preview-chat), [Plugin tasks](#plugin-tasks), [Session routing](#session-routing), [Task routing](#task-routing), [Plugin auto-start](#plugin-auto-start), [PR mail routing](#pr-mail-routing), [Fleet reports](#fleet-reports), [Mail resume](#mail-resume) | what builds on plugins (session routing also works without them, for your own typed requests and tasks) | plugins, and mostly the chief | off | 1 line each |
 | [Previews](#previews) | an agent's dev server on a host, served to you | **the preview gateway you run**, a wildcard zone, plugin viewers | off | [a guide](guides/previews.md) |
 | [Approval router](#approval-router) | transcript links, router notifications, agent permission cards | **an external permission router you run** | off (standalone) | 3 lines |
 | [Officers](#officers) | standing agents with a job and a queue (HQ or muster's own) | pods: **Kubernetes**; in the Compose stack: [host sessions](officers-builtin.md#officers-in-the-compose-stack-host-sessions) | off | [officers-builtin.md](officers-builtin.md) |
+| [Lander](#lander) | a merge queue that alone changes your main branch, with two independent reviewers | a GitHub App of its own; a machine signed in to Claude and Codex, or to two Claude subscriptions | off | [a guide](lander.md#setting-it-up) |
 
 ## Core
 
@@ -293,7 +298,7 @@ a short-lived link signed by muster, on muster's own address.
 
 ### Suggested replies
 
-Up to three reply chips when a mirrored Claude Code session hands back to you;
+Up to three reply chips when a mirrored session hands back to you;
 a tap fills the box, never sends. [suggested-replies.md](suggested-replies.md).
 
 - **Needs:** an [OpenRouter](https://openrouter.ai) API key. Suggestions are
@@ -462,6 +467,13 @@ your phone. [mirroring.md](mirroring.md#answering-claudes-questions).
 
   `muster-mirror` must be on the `PATH` Claude Code runs hooks with (INSTALL.md
   puts it in `~/.local/bin`).
+
+  A hook of your own that wraps it works too (a script that vets the question
+  first, say): it must run `muster-mirror ask` with the hook's stdin and print
+  nothing for it. Each run leaves the time in
+  `$XDG_STATE_HOME/muster-mirror/ask-last-run` (else `~/.local/state/…`), which
+  `muster doctor` reads to confirm the wrapper runs it: until it has run once in
+  14 days, doctor says the cards are unconfirmed.
 - **Check:** ask a Claude Code session in tmux to ask you a multiple-choice
   question; the Rendered view shows it as a form.
 
@@ -473,9 +485,38 @@ on it. Plugin messages and your sessions' `chief_ask` questions go to it, and
 home opens its chat. [chief.md](chief.md); what to ask it, with real replies:
 [chief-cookbook.md](chief-cookbook.md).
 
-- **Needs:** the `chief` profile (a [claude-code-agent](provisioner.md#agent-kinds)
-  container that muster configures through a shared volume, with no Docker
-  socket), the [connector store](#connectors)'s key, and **one credential**:
+- **Default: on one of your machines**, with nothing to set (Compose, and any
+  install with no agent provisioner). Each user chooses one of their connected
+  machines under **Account → Chief → Runs on**, and muster starts the chief
+  there as a Claude Code window, as that machine's user, on its own Claude Code
+  login ([chief.md](chief.md#on-one-of-your-machines)).
+- **Needs, on that machine:** `muster host` with `-interactive` and
+  `-agent-spawn` (the install guide asks about it: "Ask the person, once" in
+  [INSTALL.md](../INSTALL.md)), `-mcp-listen` (the chief's tools come through it), and
+  `claude` installed and logged in.
+- 🔴 **It inherits what that machine's user can reach:** command-line logins and
+  tokens, environment variables, files, and Claude Code hooks. Before you choose
+  a machine, think about what its user can reach
+  ([chief.md](chief.md#on-one-of-your-machines)).
+- `MUSTER_CHIEF_RUNTIME=none` offers no chief at all. Beside an agent
+  provisioner (Kubernetes) the chief runs in its own pod, through the
+  [agent provisioner](#dispatch), unless `MUSTER_CHIEF_RUNTIME=host`.
+- **Routing work to sessions** also needs [session routing](#session-routing):
+  `MUSTER_SESSION_ROUTING=1` (not plugins: an idea you type in the chief's chat
+  and your tasks are routed without them). Account → Chief says whether it is on.
+- **Summaries** of what each session is doing need no key of their own. With
+  [focus](#focus) on, the chief also reads each session's focus title.
+- **Check:** `chief runtime: HOST (MUSTER_CHIEF_RUNTIME=host, the default …)`
+  in `docker compose logs muster`; `muster doctor` lists `chief` on.
+
+**In a container instead: the chief-container add-on.** A
+[claude-code-agent](provisioner.md#agent-kinds) container beside muster, which
+muster configures through a shared volume, with no Docker socket; the admin's
+chief only.
+
+- **Needs:** the add-on file (the release's `chief-container.yml`, saved as
+  `addons/chief-container.yml` beside `docker-compose.yml`), the
+  [connector store](#connectors)'s key, and **one credential**:
   - a Claude subscription token (`claude setup-token`), or
   - an [OpenRouter](https://openrouter.ai) key, through muster's LLM proxy, on
     `deepseek/deepseek-v4.1-flash` unless `MUSTER_CHIEF_LLM_MODEL` names
@@ -485,23 +526,16 @@ home opens its chat. [chief.md](chief.md); what to ask it, with real replies:
 - **`.env`:**
 
   ```sh
-  COMPOSE_PROFILES=chief                 # add it to the one COMPOSE_PROFILES line
-  MUSTER_CHIEF_RUNTIME=compose
+  COMPOSE_FILE=docker-compose.yml:addons/chief-container.yml   # sets MUSTER_CHIEF_RUNTIME=compose
   MUSTER_CONNECTOR_ENCRYPTION_KEY=<openssl rand -base64 32>   # if not set already
   MUSTER_CHIEF_CLAUDE_TOKEN=<claude setup-token>   # OR MUSTER_AGENT_OPENROUTER_KEY=<key>
   ```
 
   Then `docker compose up -d --wait`, and **Account → Chief → Turn the chief
-  on**. The subscription token wins when both are set.
-- **Routing work to sessions** also needs [session routing](#session-routing):
-  `MUSTER_SESSION_ROUTING=1` (not plugins: an idea you type in the chief's chat
-  and your tasks are routed without them). Account → Chief says whether it is on.
-- **Summaries** of what each session is doing need no key of their own. With
-  [focus](#focus) on, the chief also reads each session's focus title.
-- **Default:** off. Without the profile and the runtime, Account → Chief says
-  how to turn it on, and a session's `chief_ask` is told to use
-  `attention_ask` instead.
-- **What it does not do in the Compose stack:**
+  on**. The subscription token wins when both are set. An install from before
+  the add-on (the `chief` profile) is moved to it by `install.sh`
+  ([chief.md](chief.md#on-the-docker-compose-install)).
+- **What it does not do:**
   - one chief per install: the admin's (user 1). Other users' Account page says
     so;
   - no other agents: agent dispatch still needs [Kubernetes](#dispatch);
@@ -515,23 +549,24 @@ home opens its chat. [chief.md](chief.md); what to ask it, with real replies:
   Details are in [chief.md](chief.md#on-the-docker-compose-install).
 - **Turning it off** stops the Claude Code CLI in the container. The container
   stays up and idle.
-- **Removing it:** taking `chief` out of `COMPOSE_PROFILES` does NOT stop its
-  container, even with `--remove-orphans`. Turn it Off, run
-  `docker compose --profile chief rm -sf chief chief-init`, take its lines out of
-  `.env`, and delete its volumes ([chief.md](chief.md#on-the-docker-compose-install)
-  has the commands).
+- **Removing it:** turn it Off, run `docker compose rm -sf chief chief-init`
+  while `.env` still names the add-on, take its lines out of `.env`, and delete
+  its volumes ([chief.md](chief.md#on-the-docker-compose-install) has the
+  commands). Moving it to one of your machines instead is Account → Chief →
+  **Move the chief there** ([chief.md](chief.md#from-a-container-to-a-machine)).
 - **Check:** `chief runtime: COMPOSE (MUSTER_CHIEF_RUNTIME=compose) — …` in
   `docker compose logs muster`; Account → Chief reads **On.** and names its
   credential; `muster doctor` lists `chief` on. With the chief on and the
   container down, Account → Chief says the container is not answering.
-- **On Kubernetes** the chief runs in its own pod instead, through the
-  [agent provisioner](#dispatch) ([chief.md](chief.md)).
 
 ### Session state
 
 Every stop of a session becomes an episode, pushed **once** (naming the
-session, never quoting it), and open stops are listed as rows of the Asks page's
-**Waiting** group ([attention.md](attention.md#stalled--waiting-session-state)).
+session, never quoting it) — except a stall the stall classifier judged as
+asking nothing, which is not pushed unless the chief says notify: its session
+is marked **Stalled** in the sidebar's Agents list instead. A stop no
+classifier judged (none runs, or its call failed) is pushed. Open stops are listed as rows of the Asks page's **Waiting** group
+([attention.md](attention.md#stalled--waiting-session-state)).
 
 - **On by default in the Compose stack.** The compose file sets
   `MUSTER_SESSION_STATE=1` unless `.env` says otherwise. (The server binary on
@@ -548,6 +583,27 @@ session, never quoting it), and open stops are listed as rows of the Asks page's
   instead of one push per stop.
 - **Check:** `session state: ON (MUSTER_SESSION_STATE=1) — …`; off, the line
   reads `session state: OFF — MUSTER_SESSION_STATE is unset` (for `0` too).
+
+### Managed sessions
+
+For a session that works in rounds and then goes idle: open it, choose **⋯ →
+Keep this session going**, and save the prompt you would have typed. When the
+session has been idle for 15 minutes your chief reads its last message and
+either sends your prompt, word for word, waits for results that are not in yet,
+or stops and tells you. A question for you or a usage limit holds it until that
+is over, and you are told once. It grants no approval
+([managed-sessions.md](managed-sessions.md)).
+
+- **Needs:** the [chief](#chief), running where muster can ask it for a check
+  (a chief on one of your own machines cannot make one), and the
+  [mirror](#mirror) on a computer that takes typing. With
+  [chief nudges](#chief-nudges) on too, muster can tell a session that asked you
+  something from one that only finished, and stays quiet between rounds.
+- **Turn it on:** `MUSTER_MANAGED_SESSIONS=1` in `.env`, then turn it on for one
+  session on its page. Nothing is sent to any other.
+- **Cost:** one check on your chief per round.
+- **Check:** `managed sessions: ON (MUSTER_MANAGED_SESSIONS=1) — …`; off,
+  `managed sessions: OFF — MUSTER_MANAGED_SESSIONS is unset`.
 
 ### Fleet digest
 
@@ -570,42 +626,36 @@ model and no chief turn: muster draws it from what it already knows.
 - **Check:** `fleet digest: ON (MUSTER_FLEET_DIGEST=1) — …`; off, the line
   reads `fleet digest: OFF — MUSTER_FLEET_DIGEST is unset`.
 
-### Fleet orchestration
+### Fleet Cairn
 
-**Fleet proposals.** The chief proposes what to send each of your stopped
-sessions — continue, write a handoff, stop and wait, its own words, "write a
-handoff, then close", or a task moved from one session to another — and each
-proposal is a card in the fleet digest's **Proposed** group showing exactly
-what will be sent. **Nothing is sent until you tap Approve** (or Edit it and
-send it as your own words). muster also proposes, with no model, "Write
-handoff, then close" for each session whose pull request merged and that
-stopped with nothing in flight, and "CI finished" for a session that stopped
-while its pull request's CI ran (the GitHub App's checks read)
-([chief.md](chief.md#fleet-proposals)).
+If you record work in [Cairn](https://github.com/ZacxDev/cairn), the chief can
+say which work arc one of your Claude Code sessions belongs to, and what that
+arc's summary says is happening now and next ([chief.md](chief.md#a-sessions-cairn-arc-session_arc)).
+Each session's own host reads the store, with its own `cairn` client and
+credentials: muster's server and the chief hold no Cairn credential.
 
-- **Needs:** the [fleet digest](#fleet-digest) (`MUSTER_FLEET_DIGEST=1`) and
-  [session state](#session-state) (`MUSTER_SESSION_STATE=1`) — the server
-  refuses to boot with proposals on and either off — and the [chief](#chief).
-  Moving a task needs [session routing](#session-routing); answering a
-  session's plain-text question needs the [ask log](#ask-log)
-  (`MUSTER_ASK_LOG=1`), which is how muster knows the question is open.
-- **Turn it on:** `MUSTER_FLEET_ORCHESTRATION=propose` in `.env`. The chief
-  keeps judging stopped sessions (its nudges and the per-stop pushes are
-  unchanged); the proposals run alongside.
-- **Turning it off:** unset it (or `off`). The chief's fleet tools are not
-  listed, the digest has no Proposed group, nothing is written to the action
-  log, a message already queued from a card is not sent, and the "N proposals
-  waiting" Attention item is withdrawn on the next session-state pass.
-- **Check:** `fleet proposals: ON (MUSTER_FLEET_ORCHESTRATION=propose) — …`;
-  off, the line reads `fleet proposals: OFF — MUSTER_FLEET_ORCHESTRATION is not
-  propose`.
+- **Needs:** the [chief](#chief) and the [mirror](#mirror); on each machine
+  whose sessions it should read, the `cairn` client and `muster-mirror` started
+  with `MUSTER_MIRROR_CAIRN=1` ([mirroring.md](mirroring.md#reading-a-sessions-cairn-arc--cairn)).
+- **Turn it on:** `MUSTER_FLEET_CAIRN=1` in `.env`. The chief is then offered
+  `session_arc` and [`session_cairn_search`](chief.md#searching-a-sessions-cairn-entries-session_cairn_search)
+  (a search of one session's Cairn entries, which needs a `cairn` client with
+  `search --json` on that host), `session_context` carries a short arc block, and `fleet_list`,
+  `sessions_overview` and the fleet report carry an arc line per session from
+  each host's pushed, cached read ([chief.md](chief.md#arc-lines-in-the-fleet-reads)).
+- **Turning it off:** unset it. The tools are not offered, and `session_context`
+  and the fleet reads are as before.
+- **Check:** `fleet cairn: ON (MUSTER_FLEET_CAIRN=1) — …`; off, the line reads
+  `fleet cairn: OFF — MUSTER_FLEET_CAIRN is unset`.
 
 ### Morning report
 
 "While you were away": once a day, at 08:00 in one zone the server sets
 (the server's local zone by default, which is UTC in a container that names
-none), you get **one** notification — only on a day
-something happened overnight — that opens a page with four parts:
+none), muster writes you a report at `/morning/<date>` (the newest at
+`/morning`) — and, only with `MUSTER_MORNING_REPORT_PUSH=1`, **one**
+notification on a day something happened overnight that opens it. The page
+has four parts:
 
 1. **Waiting on you**: every question still open for you — the chief's, your
    sessions' and your agents' — as the Asks page's own cards, so you answer
@@ -619,7 +669,7 @@ something happened overnight — that opens a page with four parts:
    (the same rule the chief's stall nudges use), and agents you started that
    failed overnight.
 4. **Usage and cost**: how long your chief worked overnight; each Claude
-   plan's latest usage reading ("Claude plan 1: this 5-hour period 37% used");
+   plan's latest usage reading ("Claude plan 1: short-term limit 37% used, weekly limit 62% used");
    and the chief's OpenRouter cost on the last whole UTC day, where its
    OpenRouter sessions are on. A part with no source says so in plain words
    ("Usage isn't tracked on this server", "Cost isn't tracked for Claude
@@ -660,8 +710,14 @@ or a question's text.
   `/etc/localtime`, else UTC. With Docker Compose set
   `MUSTER_MORNING_REPORT_TZ` itself: a `TZ` in `.env` does not reach muster.
 - **Turning it off:** unset it. No report is written and `/morning` answers 404.
-- **Check:** `morning report: ON (MUSTER_MORNING_REPORT=1) — one push a day at
-  08:00 Europe/Berlin (MUSTER_MORNING_REPORT_TZ) …`, or with the zone unset
+- **Its notification:** off by default — the report decides nothing, so it
+  waits without buzzing a phone: once today's report is written, the chief
+  panel shows **This morning** above the chat, opening it (and `/morning` is
+  always the newest). `MUSTER_MORNING_REPORT_PUSH=1` pushes it on a day
+  something happened, once.
+- **Check:** `morning report: ON (MUSTER_MORNING_REPORT=1) — one report a day at
+  08:00 Europe/Berlin (MUSTER_MORNING_REPORT_TZ), NOT PUSHED: it is at /morning
+  (MUSTER_MORNING_REPORT_PUSH is unset) …`, or with the zone unset
   `08:00 in the server's local zone, now UTC, UTC+00:00 …`; off, the line reads `morning report: OFF —
   MUSTER_MORNING_REPORT is unset`.
 
@@ -743,7 +799,7 @@ matches muster and follows the theme. [ui-kit.md](ui-kit.md).
 
 - **Needs:** the core's database to keep a theme; the kit is served without
   one, in the default theme.
-- **Turn it on:** **Account → Theme**, as an admin
+- **Turn it on:** **Account → Server appearance → Theme**, as an admin
   ([ui-kit.md](ui-kit.md#the-theme)); a plugin links the kit
   ([plugins.md](plugins.md#app-tab)).
 - **Check:** `GET /ui-kit/v1/kit.css` answers; `GET /api/instance` names the
@@ -918,6 +974,38 @@ is kept: [usage-ping.md](usage-ping.md).
 - **Check:** `usage ping: ON — …` or `usage ping: OFF (<why>)` in the boot
   log; `muster doctor` lists it.
 
+### Update check
+
+Every 6 hours, and once shortly after it starts, muster asks GitHub which
+release is the latest (one plain request to
+`https://github.com/ZacxDev/muster/releases/latest`; nothing about this
+install is sent). When a newer one is out, the sidebar's **More** says how far
+behind this server is ("7 versions behind") with a link to what's new, and a
+dot on **More** shows it while More is shut; from 10 versions behind both turn
+into a warning. When there is none, More says "Up to date". An admin also gets **Update with an agent**, which starts
+Claude Code on one of their computers (or asks their chief) to update muster
+and check the result: [upgrading.md](upgrading.md). The running version is
+always shown at the foot of **More**, check on or off. **On by default.**
+
+- **`.env`:** `MUSTER_UPDATE_CHECK=off` turns it off; so does `DO_NOT_TRACK=1`.
+- **Check:** `update check: ON — …` or `update check: OFF (<why>)` in the boot
+  log; `muster doctor` lists it.
+
+### Error reports
+
+Every server keeps an [error log](errors.md) of what went wrong; it stays on
+the server. **Opt-in**, it also sends the log's new groups to an intake every
+15 minutes: each error's kind, where in muster's code, counts, versions and
+its message with ids, paths and addresses removed, and a random install id —
+no names, addresses or content. Exactly what is sent, and how to run your own
+intake: [errors.md](errors.md#sending-reports-to-the-muster-project).
+
+- **`.env`:** `MUSTER_ERROR_REPORT_URL=https://<intake>/api/error-reports` and
+  `MUSTER_ERROR_REPORT_TOKEN=<the intake's error-report access key>`.
+- **Check:** `error reports: ON — …` or `error reports: OFF (<why>)` in the boot
+  log; `muster doctor`'s `error-reports` line says when the last report
+  succeeded.
+
 ### Other settings
 
 Tuning, none of which needs anything else. Each is one `.env` line; defaults
@@ -925,7 +1013,8 @@ and ranges are in [configuration.md](configuration.md).
 
 | variable | what it changes |
 |---|---|
-| `MUSTER_STEPUP_WINDOW` | how recent a sign-in must be to type into a session, create an access key, pair a phone or approve a connector (30m) |
+| `MUSTER_STEPUP_WINDOW` | how recent a sign-in, or a step-up action that succeeded, must be to type into a session, create an access key, pair a phone or approve a connector (1h, sliding) |
+| `MUSTER_STEPUP_MAX_AGE` | the hard cap on that sliding window: how long after a sign-in or confirm a step-up action can still be fresh, however busy the session (12h) |
 | `MUSTER_SEND_QUEUE_IDLE` | how idle a session must be before a queued message is sent (30s) |
 | `MUSTER_TASK_REAP_AFTER` | when an idle task is tagged `stale` (168h) |
 | `MUSTER_AGENTS_IDLE_AFTER` | when a session folds under **Idle** in the sidebar (14d) |
@@ -984,6 +1073,21 @@ needs `MUSTER_CHIEF_SESSIONS_OPENROUTER=1` and its key
 Compose stack. **Check:** `chief session runtimes: ON (…)`, and for opencode
 `opencode is offered to the admin's chief` (or the line saying why it is not).
 
+### Codex containers
+
+Chat with the chief in [Codex](codex-containers.md), where the chief runs in a container.
+**Billed by use** to an OpenAI API key, not to a ChatGPT plan. The key stays in muster: no
+container holds it, and none has a Codex login.
+
+- **Needs** the chief in a container (on Kubernetes, or the Compose
+  [chief-container](chief.md) add-on), and an OpenAI API key.
+- **Off** by default. On: `MUSTER_CODEX_CONTAINERS=1` and `MUSTER_CODEX_OPENAI_API_KEY`
+  (chart: `codexContainers`).
+- **Limits:** `MUSTER_CODEX_DAILY_USD` a day (default 20) and, optionally,
+  `MUSTER_CODEX_CHAT_USD` a chat.
+- On one of your machines the chief runs in Codex on that machine's own sign-in instead:
+  choose it under Account, and none of this is needed.
+
 ### Chief nudges
 
 Your chief finds sessions that stopped short, and either nudges them with your
@@ -1035,6 +1139,23 @@ views that opens its own origin, signed in as you, through a one-time
 - **Check:** `plugin origins: ON …`; `/plugins` offers a Viewer checkbox; a
   viewer plugin's [chip](plugins.md#the-session-view-chip) is on a mirrored
   window's Rendered and Terminal views.
+
+### Preview chat
+
+A page served as a [preview](previews.md) puts the UI kit's
+[`<muster-chat>`](ui-kit.md#muster-chat) on it, and anyone viewing the preview
+— the owner, or a session share link's holder with or without an account —
+asks a model about the page's documents, in muster's own chat. It runs on one
+OpenRouter key muster mints for it, never on anyone's own key.
+
+- **Needs** [plugin viewers](#plugin-viewers) (previews), a database,
+  `MUSTER_CONNECTOR_ENCRYPTION_KEY`, and an OpenRouter **management** key in a
+  file: `MUSTER_OPENROUTER_PROVISIONING_KEY_FILE`. The minted key's limit
+  (default $5), each preview's daily cap (default $1) and the model are in
+  [configuration.md](configuration.md#chat-inside-a-preview).
+- **Check:** `preview chat: on, model …` at boot; a preview's `<muster-chat>`
+  opens instead of saying "Chat isn't set up on this server". The example app
+  in `examples/finance-demo/` exercises it.
 
 ### Plugin tasks
 
@@ -1180,4 +1301,25 @@ picks one) or by `runtime` in a `MUSTER_OFFICERS` entry:
   refuses the boot (there is no provisioner). The per-officer
   `MUSTER_OFFICER_*_<NAME>` variables are not forwarded (a host officer needs
   none).
+- A pod officer's model can be changed on its page:
+  [An officer's page](officers-builtin.md#an-officers-page).
 - **Check:** `officers: ON — N declared in MUSTER_OFFICERS (H on HQ, B on the built-in backend; P in pods, S on hosts); …`, then one `officers: <id> backend …` line per officer, and for a host officer `officers: <id> on: runtime host on <machine> …`.
+
+### Lander
+
+A merge queue that is the only thing allowed to change one repository's main
+branch: two reviewers, on two vendors unless you choose two Claudes, who do not know whose change it is, up to
+three changes tested as one tree, main moved to exactly the tested commit, and a
+weekly scoreboard ([lander.md](lander.md)).
+
+- **Needs:** a GitHub App of its own on a public repository, the database,
+  [pages](#pages) for the scoreboard, and a Linux machine with the
+  [mirror](#mirror), bubblewrap, and Claude Code and Codex signed in with a
+  subscription (or Claude Code with two:
+  [what you lose](lander.md#two-claudes-instead-of-claude-and-codex)).
+- **Turn it on:** `MUSTER_LANDER`, `MUSTER_LANDER_APP_KEY` and
+  `MUSTER_LANDER_REVIEW_KEY` ([configuration.md](configuration.md#muster-server-the-lander)).
+  It starts by practising; you start it on Account → Landing changes.
+- **Cost:** nothing by use; the reviewers draw on the two subscriptions.
+- **Check:** `lander: ON for …`; off, `lander: OFF (MUSTER_LANDER is unset)`.
+

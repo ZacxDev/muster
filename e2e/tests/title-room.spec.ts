@@ -243,7 +243,7 @@ for (const vp of [
       await expect(page.locator('#view-rendered[data-view-toggle] svg')).toHaveCount(1);
       await expect(page.locator('#view-rendered[data-view-toggle] svg')).toBeHidden();
       await expect(page.locator('#view-rendered .sr-only')).toHaveCSS('display', 'none');
-      await expect(page.locator('#view-rendered')).toHaveAccessibleName('Rendered');
+      await expect(page.locator('#view-rendered')).toHaveAccessibleName('Chat');
       for (const id of ['view-rendered', 'view-terminal']) {
         const m = await page.locator('#' + id).evaluate((el) => {
           const cs = getComputedStyle(el);
@@ -453,10 +453,10 @@ test.describe('phone 393×852, a real tap', () => {
     await expect.poll(() => new URL(page.url()).pathname).toBe('/mirror/terminal');
     expect(await shownSegments(frame), 'the terminal\'s switch shows only its link').toEqual(['view-rendered']);
     await expect(frame.locator('#view-terminal')).toHaveCSS('display', 'none');
-    const back = frame.getByRole('link', { name: 'Show rendered view', exact: true });
+    const back = frame.getByRole('link', { name: 'Show chat', exact: true });
     await expect(back).toBeVisible();
     await expect(back).toHaveAttribute('data-view-toggle', '');
-    await expect(back, 'a mouse gets the name as a tooltip').toHaveAttribute('title', 'Show rendered view');
+    await expect(back, 'a mouse gets the name as a tooltip').toHaveAttribute('title', 'Show chat');
     await expect(back.locator('svg')).toBeVisible();
     const tb = await toggleBox(frame.locator('#view-rendered'));
     expect(Math.min(tb.w, tb.h), `the terminal's toggle is at least 44×44 (${JSON.stringify(tb)})`).toBeGreaterThanOrEqual(44);
@@ -501,37 +501,36 @@ test.describe('phone 393×852, a real tap', () => {
   });
 });
 
-// HOME FROM A MIRRORED WINDOW'S TERMINAL LEAVES THAT WINDOW. Its back arrow
-// (#term-back) goes to `/` LEAVING THE WINDOW OUT (ui.HomeLeavingMirrorPath):
-// opening the window recorded a visit, and this server has no chief, so bare
-// home is the session opened last — this very window, which the arrow then
-// reloaded. At both sizes. REGRESSION TEST (round-1 audit): the arrow came
-// straight back. The Rendered view draws no Home at all (its header's old ⋯
-// menu, which held one, is gone: the ☰'s navigation reaches home; the ⋯ it
-// has now, #mv-menu, holds Search, the message index and Terminal).
+// A MIRRORED WINDOW'S TERMINAL GOES BACK TO ITS RENDERED VIEW, never to
+// itself. Its back arrow (#term-back) steps back to the page before it — here
+// the window's Rendered view — and its href is that Rendered view
+// (ui.MirrorTerminalBack). A window with NO Rendered view goes to `/` leaving
+// the window out (ui.HomeLeavingMirrorPath): terminal-back.spec.ts. At both
+// sizes. The Rendered view draws no Home at all (its header's old ⋯ menu,
+// which held one, is gone: the ☰'s navigation reaches home; the ⋯ it has now,
+// #mv-menu, holds Search, the message index and Terminal).
 for (const vp of [
   { name: 'phone 390×844', width: 390, height: 844 },
   { name: 'desktop 1280×800', width: 1280, height: 800 },
 ]) {
   test.describe(vp.name, () => {
     test.use({ viewport: { width: vp.width, height: vp.height } });
-    test('Home from a window\'s terminal lands on ANOTHER session; its Rendered view draws no Home', async ({ page }) => {
+    test('Back from a window\'s terminal lands on its Rendered view; that view draws no Home', async ({ page }) => {
       await ready(page);
       const s = 'release-notes-drafter';
-      const leftOut = (u: URL) => !(u.searchParams.get('session') === s && u.pathname.startsWith('/mirror/'));
       await page.goto(viewOf(s, winOf(s)));
       await expect(page.locator('#mv-log')).toBeAttached();
       await expect(page.locator('#mv-back'), 'the Rendered view has no Home').toHaveCount(0);
       await expect(page.locator('#mv-menu a[href="/"]'), 'its ⋯ menu has no Home either').toHaveCount(0);
-      // CONTROL: the menu is there, with its entries (the selector above can match).
-      await expect(page.locator('#mv-menu [data-header-entry]')).toHaveCount(3);
-      // CONTROL: bare home is this window (it was just opened).
-      const bare = await page.request.get(origin + '/', { maxRedirects: 0 });
-      expect(new URL(bare.headers()['location'], origin).searchParams.get('session'), 'control: bare home is this window').toBe(s);
+      // CONTROL: the menu is there, with its entries (the selector above can match):
+      // search, the message index, Terminal and Share.
+      await expect(page.locator('#mv-menu [data-header-entry]')).toHaveCount(4);
       await page.goto(origin + `/mirror/terminal?host=${encodeURIComponent(rig.host)}&session=${encodeURIComponent(s)}&window=${encodeURIComponent(winOf(s))}`);
       await expect(page.locator('#term-back')).toBeVisible();
+      await expect(page.locator('#term-back')).toHaveAttribute('href', viewOf(s, winOf(s)).slice(origin.length));
       await Promise.all([page.waitForURL((u) => u.pathname !== '/mirror/terminal'), page.locator('#term-back').click()]);
-      expect(leftOut(new URL(page.url())), `the terminal's Home landed on ${page.url()}`).toBe(true);
+      const u = new URL(page.url());
+      expect(`${u.pathname} ${u.searchParams.get('session')}`, `the terminal's Back landed on ${page.url()}`).toBe(`/mirror/view ${s}`);
     });
   });
 }

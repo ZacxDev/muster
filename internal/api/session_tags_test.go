@@ -416,3 +416,56 @@ func TestTheEditorSpellsTheStoresBounds(t *testing.T) {
 			sessiontags.MaxPerTarget, sessiontags.MaxTagRunes)
 	}
 }
+
+// TestABadSessionLinkIsAPageForABrowser (UI audit B1): a browser that loads a
+// tag, pin or title-drift address naming no session gets muster's own card —
+// a viewport, the bad-link heading as the page's h1 and the way back — with
+// the same 400; a script's fetch (and htmx) keeps the plain-text words it
+// shows. Red before: every door wrote the bare sentence.
+func TestABadSessionLinkIsAPageForABrowser(t *testing.T) {
+	fm := &fakeMirror{online: true, windows: pinWindows()}
+	mt := &memSessionTags{agents: map[int64]bool{7: true}}
+	s, h := tagServer(t, fm, mt)
+	ps, ph := pinServer(t, fm, &memPins{agents: map[int64]bool{7: true}})
+	page := func(req *http.Request) *httptest.ResponseRecorder {
+		req.Header.Set("Sec-Fetch-Dest", "document")
+		req.Header.Set("Sec-Fetch-Mode", "navigate")
+		rec := httptest.NewRecorder()
+		if strings.HasPrefix(req.URL.Path, "/agents/pins") {
+			admit(ps, req)
+			ph.ServeHTTP(rec, req)
+		} else {
+			admit(s, req)
+			h.ServeHTTP(rec, req)
+		}
+		return rec
+	}
+	post := func(path string, form url.Values) *http.Request {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", "http://"+req.Host)
+		return req
+	}
+	card := regexp.MustCompile(`(?s)<meta name="viewport"[^>]*>.*<h1 class="[^"]*">` + regexp.QuoteMeta(BadLinkHeading) + `</h1>\s*<p class="[^"]*">` +
+		regexp.QuoteMeta(BadLinkBody) + `</p>\s*<a href="/" class="[^"]*min-h-\[44px\][^"]*">Back to muster</a>`)
+	for name, req := range map[string]*http.Request{
+		"the tag list":  httptest.NewRequest(http.MethodGet, ui.SessionTagsPath, nil),
+		"a tag add":     post(ui.SessionTagsPath, url.Values{"tag": {"x"}}),
+		"a pin":         post("/agents/pins", url.Values{"kind": {"nope"}}),
+		"a pin's agent": post("/agents/pins", url.Values{"kind": {"agent"}, "agent_id": {"x"}}),
+	} {
+		rec := page(req)
+		if rec.Code != http.StatusBadRequest || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") || !card.MatchString(rec.Body.String()) {
+			t.Errorf("%s, loaded by a browser = %d %q, want 400 and the bad-link card:\n%s", name, rec.Code, rec.Header().Get("Content-Type"), rec.Body)
+		}
+	}
+	// A script's fetch: the plain words, no page.
+	req := httptest.NewRequest(http.MethodGet, ui.SessionTagsPath, nil)
+	req.Header.Set("Sec-Fetch-Dest", "empty")
+	admit(s, req)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest || rec.Body.String() != badSessionKindWords+"\n" {
+		t.Errorf("a fetch = %d %q, want 400 with the plain words", rec.Code, rec.Body)
+	}
+}

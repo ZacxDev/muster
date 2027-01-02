@@ -14,7 +14,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// THE ASK PAGE, /attention/asks/{id}: where an ask's notification lands
+// THE ASK PAGE, /asks/asks/{id}: where an ask's notification lands
 // (operator ask: "The place it lands on after I open it is not mobile
 // optimized and doesn't feel native"; decision: a phone-width MOBILE WEB page,
 // inside the Android app's WebView as in a browser).
@@ -25,9 +25,9 @@ import (
 // asker's options (buttons that answer at once, or a multi-select ask's ticks
 // and its note) and the box with the microphone (dictate.go) beside Answer;
 // under it the suggested replies (attention_suggest.go) as chips that FILL the
-// answer box — nothing is sent until Answer; then a "View in session" link to
-// the asking session or agent (for a chief nudge's ask, the session the nudge
-// is about), and Dismiss.
+// answer box — nothing is sent until Answer; then Dismiss. The way to the
+// asking session or agent (for a chief nudge's ask, the session the nudge is
+// about) and the task is the source row under who (ask_source.go).
 //
 // 🔴 THE QUEUE'S OWN ROUTES. Its forms post to the queue's answer and dismiss
 // routes (handleAttentionAnswerForm, handleAttentionCancelForm) with `return`
@@ -47,7 +47,7 @@ const askPagePrefix = attentionPath + "/asks/"
 // askPagePath is ask id's page.
 func askPagePath(id int64) string { return askPagePrefix + strconv.FormatInt(id, 10) }
 
-// handleAskPage is GET /attention/asks/{id} (?part=live: its live region only).
+// handleAskPage is GET /asks/asks/{id} (?part=live: its live region only).
 func (s *Server) handleAskPage(w http.ResponseWriter, r *http.Request) {
 	if s.ext.Attention == nil {
 		http.NotFound(w, r)
@@ -58,6 +58,9 @@ func (s *Server) handleAskPage(w http.ResponseWriter, r *http.Request) {
 		s.renderAttentionPage(w, r, http.StatusNotFound, "No such question.")
 		return
 	}
+	// The stream's mark, read BEFORE the ask (renderAskPageAt): read after, a
+	// change in between would be missing from the page AND match the hello.
+	mark := s.streamMark(r.Context())
 	a, err := s.ext.Attention.Get(r.Context(), id)
 	// Another owner's ask reads as a missing one (row-level security), and the
 	// explicit owner check holds with it rolled back.
@@ -68,7 +71,7 @@ func (s *Server) handleAskPage(w http.ResponseWriter, r *http.Request) {
 		s.renderAttentionPage(w, r, http.StatusNotFound, "No such question.")
 		return
 	}
-	s.renderAskPage(w, r, a)
+	s.renderAskPageAt(w, r, a, mark)
 }
 
 // askHasPage is THE rule for whether ask a has a page viewer may open: their
@@ -101,8 +104,16 @@ func (s *Server) askShowsSuggestions(ctx context.Context, a attention.Ask) bool 
 	return len(a.Suggestions) > 0 && s.ext.Suggest != nil && s.ext.Suggest.Enabled(ctx, a.Owner) == ""
 }
 
-// renderAskPage writes ask a's page (or, for ?part=live, its live region).
+// renderAskPage writes ask a's page (or, for ?part=live, its live region)
+// with no stream mark: its live region re-reads on the stream's first hello.
 func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attention.Ask) {
+	s.renderAskPageAt(w, r, a, "")
+}
+
+// renderAskPageAt is renderAskPage drawn at the stream's mark, read BEFORE a
+// was (handleAskPage): an equal hello then skips the live region's re-read
+// (ui.AttentionLiveScript).
+func (s *Server) renderAskPageAt(w http.ResponseWriter, r *http.Request, a attention.Ask, mark string) {
 	it := s.askItemNow(r.Context(), a)
 	it.proposalCard = s.isProposalCard(r.Context(), a)
 	// A chief proposal's card: its body (the kickoff) from the proposal row;
@@ -117,7 +128,29 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 		if a.Status == attention.Open {
 			it.stepUpWhy = s.cardStepUpWhy(r.Context(), a)
 		}
+	} else {
+		// A plain question whose answer would be the owner's say-so, on a
+		// stale sign-in (chief_say_so.go).
+		it.stepUpWhy = s.saySoStepUpWhy(r.Context(), a)
 	}
+	// A scheduled job's notice draws the job's card (hostjobs_notice.go);
+	// the chief's slots card, its rows (chief_slots_card.go).
+	it.hostJob = s.hostJobCardFor(r.Context(), a)
+	if a.Status == attention.Open {
+		it.slots = s.chiefSlotsViewFor(r.Context(), a, chiefSlotsBackPage)
+	}
+	// Its reference cards and work chips, the item it was raised from first,
+	// read NOW as the viewer (ask_refs.go).
+	it.refCards = s.askRefCards(r.Context(), askReadRefs(a.Refs, a.Context))
+	// Its source row (ask_source.go): the asking session or agent
+	// (attentionSessionPath, the rule the tap used to follow), the officer,
+	// the proposal's session and the earlier ask it follows.
+	it.sessionLink, it.taskID = s.attentionSessionPath(r.Context(), a.Owner, it), a.TaskID
+	src := []attentionItem{it}
+	s.withAskSources(r.Context(), src, true)
+	it = src[0]
+	// where the ask was made: read here, for this one ask (never per card)
+	s.withAskOrigins(r.Context(), &it, requestOwner(r.Context()))
 	if !s.askShowsSuggestions(r.Context(), a) {
 		it.suggestions = nil
 	}
@@ -146,9 +179,10 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 	}
 	esc := html.EscapeString
 	// THE SAME CARD AS THE FEED'S, EXPANDED (asks_feed.go, ui/asks_card.go):
-	// its badge and who, the question, the context and media slots, the
-	// controls, and its footer — View in session, the task, Dismiss — at its
-	// bottom. data-asks-fixed: it is always open, so a tap toggles nothing.
+	// its badge and who, its source row (View in session, the task: the
+	// frame's source, ask_source.go), the question, the context and media
+	// slots, the controls, and Dismiss at its bottom. data-asks-fixed: it is
+	// always open, so a tap toggles nothing.
 	slot := []attentionItem{it}
 	s.withFocus(r.Context(), slot)
 	kind, label := askFeedBadge(slot[0])
@@ -159,23 +193,29 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 	// A notice (attention.KindNotice) is drawn as one: no options, no answer
 	// box, only its session and Dismiss.
 	notice := a.Kind == attention.KindNotice
-	heading, dismiss := source+" is asking", "Dismiss without answering"
+	// 🔴 AN OPEN ASK'S HEADING IS ITS SENDER LINE (askSenderTitle): the
+	// title its notification carries and its Asks card leads with, with the
+	// reader's codename-first choice (withAskSenders) — one text, three places.
+	senderItem := []attentionItem{slot[0]}
+	s.withAskSenders(r.Context(), senderItem)
+	heading, dismiss := askSenderOf(senderItem[0]), "Dismiss without answering"
 	switch {
 	case a.Status != attention.Open:
 		// A settled ask is not asking any more: its state is the heading.
-		heading = askClosedState(a.Status)
+		heading = askClosedState(a)
 	case a.StepUp != nil:
 		// A step-up card is muster's own: its action is the heading.
 		heading = textplain.Title(stepUpTitleText(a.StepUp))
 	case notice:
-		heading = source + noticePushTitleSuffix
+		heading = source + noticeTitleSuffix(slot[0])
 	}
 	if notice {
 		dismiss = "Dismiss"
 	}
 	// The badge row: the badge, where (when it is not the heading's name) and
 	// how long ago — and, on a settled page only, who asked: an open ask's
-	// heading says who is asking, a settled one's says only its state.
+	// heading says who asks (the frame's who, ask_frame.go), a settled one's
+	// says only its state.
 	where := ""
 	if place != "" && place != source {
 		where = esc(place) + " · "
@@ -187,33 +227,34 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 		}
 		where = `<span class="font-semibold text-fg" data-ask-source>` + esc(source) + `</span> ` + verb + ` · ` + where
 	}
-	// With options to tap, they are the primary action: Answer is quiet and
-	// Dismiss is a text link (a step-up card draws neither options nor box).
-	optioned := a.StepUp == nil && !notice && len(it.Options) > 0
-	dismissClass := flowsQuietButton + ` w-full`
-	if optioned {
-		dismissClass = askDismissLinkClass
-	}
-	// The footer's links (askContextLinkList), known now: a lone ⓘ (no context
-	// words beside it) goes there, after them, as on the feed's card
+	// An ask answered here ends its answer row with THE ask's Dismiss, the
+	// feed card's ✕ (askDismissButton, joined by form= to the dismiss form
+	// below); a notice, a step-up card and a closed ask have no answer row,
+	// and draw Dismiss in words at the card's end, as the feed's notice does.
+	answerable := a.Status == attention.Open && !notice && a.StepUp == nil
+	// The source chips (askSourceChips), known now: a lone ⓘ (no context
+	// words beside it) goes after them, as on the feed's card
 	// (asksCardContextRow), instead of on an empty row of its own.
-	links := s.askContextLinkList(r.Context(), a, it)
+	sources := askSourceChips(slot[0], it.sessionLink, askPageSourceAttrs)
 	inner, info := asksCardContextInner(slot[0], now), attentionPlaceSheetHTML(slot[0], slot[0].Key)
-	if inner == "" && info != "" && len(links) > 0 {
-		links = append(links, info)
+	if inner == "" && info != "" && len(sources) > 0 {
+		sources = append(sources, info)
 		info = ""
 	}
+	// The proposal block the question area actually drew ("" for none): the
+	// answer form below follows exactly that (askFormPlace.drawnProposal).
+	question, drawnProposal := askPageQuestionHTML(a, it)
 	var b strings.Builder
 	b.WriteString(`<section id="ask-page" class="flex min-w-0 flex-col gap-4" data-testid="ask-page" data-ask-id="` + strconv.FormatInt(a.ID, 10) + `">
 <style>body:has(#ask-live [data-ask-closed]) :is([data-ask-answer-area] > :not(#ask-live), [data-ask-dismiss-form]) { display: none; }</style>
 <article class="` + ui.AsksFeedCardClass + ` gap-4 p-4" data-asks-card data-asks-fixed data-asks-page-card data-expanded="true" data-kind="` + esc(it.Kind) + `">
 ` + ui.AsksHeadHTML(ui.AsksHead{Badge: ui.AsksKindBadge(kind, label), Who: askPageWhoHTML(where, `<time datetime="`+
 		a.CreatedAt.UTC().Format(time.RFC3339)+`">`+esc(attentionAge(now.Sub(a.CreatedAt)))+`</time>`), Chip: ui.AskIDChipHTML(a.ID)}) + `
-` + officerNoteLabelHTML(a.Context) + askQuestionHTML(a) + asksCardContextRow(inner, info) + askPageMediaSlot(slot[0]))
+` + askSourceRowHTML(sources, askPageSourceRowClass) + question + asksCardContextRow(inner, info) + askPageMediaSlot(slot[0]))
+	// The reference cards: what the ask names, as it is now (ask_refs.go).
+	b.WriteString(askRefsHTML("ask-page", it.refCards))
 	// The proposal body, which the ask's question never holds.
 	b.WriteString(proposalBodyHTML(it.proposal))
-	// What a builtin officer's ask is about, apart from its note.
-	b.WriteString(officerContextHTML(a.Context))
 	// A closed ask — and a step-up card — has no answer box, where the notices
 	// show: an answer or a dismissal refused because the ask closed meanwhile
 	// (?notice=ask-closed), or a step-up card's answer refused
@@ -237,29 +278,40 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 	// rest of the answer area (the style above).
 	liveRegion := `<div id="ask-live" class="flex min-w-0 flex-col gap-4 empty:hidden" aria-live="polite">` + live + `</div>
 `
-	answerable := a.Status == attention.Open && !notice && a.StepUp == nil
 	if answerable {
 		// 🔴 NO ANSWER FORM ON A STEP-UP CARD: only the paired phone, or a
 		// passkey ceremony made for the card, answers it (errHostDecisionNeedsPhone
 		// refuses every other door); its live region draws those.
-		b.WriteString(askPageAnswerHTML(r, it, liveRegion))
+		b.WriteString(askPageAnswerHTML(r, it, liveRegion, askDismissButton(askPageDismissForm, dismiss, "data-ask-dismiss"), drawnProposal))
 	} else {
 		b.WriteString(liveRegion)
 	}
-	// The footer: the way to the session and the task, then Dismiss.
-	if len(links) > 0 {
-		b.WriteString(`<div class="` + ui.AsksCardFooterClass + ` gap-x-4 border-t border-line pt-2" data-asks-footer>` + strings.Join(links, "") + "</div>\n")
-	}
-	if a.Status == attention.Open {
+	// The frame's tail (ask_frame.go): an escalation's line, the officer's
+	// account and Details — what a builtin officer's ask is about — folded.
+	b.WriteString(askTailHTML(it))
+	// Dismiss, at the card's end (the way to the session and the task is
+	// the source row, under who).
+	switch {
+	case answerable:
+		b.WriteString(`<form id="` + askPageDismissForm + `" method="POST" action="` + attentionPath + `/asks/` + strconv.FormatInt(a.ID, 10) + `/cancel" hx-boost="false" hidden data-ask-dismiss-form>
+<input type="hidden" name="return" value="` + esc(askPagePath(a.ID)) + `"></form>
+`)
+	case a.Status == attention.Open:
 		b.WriteString(`<form method="POST" action="` + attentionPath + `/asks/` + strconv.FormatInt(a.ID, 10) + `/cancel" hx-boost="false" data-ask-dismiss-form>
 <input type="hidden" name="return" value="` + esc(askPagePath(a.ID)) + `">
-<button type="submit" class="` + dismissClass + `" data-ask-dismiss>` + dismiss + `</button></form>
+<button type="submit" class="` + flowsQuietButton + ` w-full" data-ask-dismiss>` + dismiss + `</button></form>
 `)
 	}
 	b.WriteString(`</article>
 </section>
 `)
-	b.WriteString(ui.AttentionLiveScript("ask-live", askPagePath(a.ID)+"?part=live", EventAttentionChanged))
+	// 🔴 READ FROM THE MARKUP, BEFORE ANY SCRIPT IS WRITTEN: askPageScript
+	// itself names data-step-up-form (it yields to that form's dialog), so a
+	// scan that also read the scripts found it on every ask page and drew the
+	// confirm dialog everywhere (a step-up card's page with a Confirm button,
+	// a settled ask's plain Retry beside a dialog it does not need).
+	stepUpForm := strings.Contains(b.String(), "data-step-up-form")
+	b.WriteString(ui.AttentionLiveScript("ask-live", askPagePath(a.ID)+"?part=live", EventAttentionChanged, mark))
 	b.WriteString(askPageScript)
 	if a.Status == attention.Open && isStepUpCard(a) {
 		// A step-up card's Confirm and Refuse behind a passkey (it may be
@@ -275,7 +327,7 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 	// too: only such an ask has a session wake (wakesForAsks), and it can
 	// settle live into a Retry that needs it (the script listens on the
 	// document, so a form the live region draws later is covered).
-	if strings.Contains(b.String(), "data-step-up-form") || a.Status == attention.Open && a.Asker.MirrorSession != "" {
+	if stepUpForm || a.Status == attention.Open && a.Asker.MirrorSession != "" {
 		b.WriteString(s.draftStepUpHTML(r))
 	}
 	// The header's id chip (ui/ask_id.go): plain text until this runs.
@@ -315,8 +367,55 @@ func askQuestionHTML(a attention.Ask) string {
 	return `<div class="whitespace-pre-wrap break-words text-lg leading-relaxed text-fg" data-ask-question>` + askTextHTML(a.Question) + "</div>\n"
 }
 
+// askPageQuestionHTML is the ask page's question: a scheduled job's notice
+// draws its job's card (hostJobCardHTML), every other ask its question.
+//
+// An ask (askHeadlined) leads with its HEADLINE (ask_headline.go), large;
+// when the full question says more, it is behind "Read more" — a disclosure
+// that opens in place on a tap (ui.AskPageReadMoreHTML), the question as
+// filed inside it.
+//
+// It also returns the proposal block it drew ("" for none), which the page
+// hands its answer form: the form follows what was drawn, never a recompute.
+func askPageQuestionHTML(a attention.Ask, it attentionItem) (string, string) {
+	if it.hostJob != nil {
+		return hostJobCardHTML(it.hostJob), ""
+	}
+	if it.slots != nil {
+		return chiefSlotsCardHTML(it.slots), ""
+	}
+	if it.chiefSlotsCard {
+		// Closed (no rows): what it was for, never its stale count.
+		a.Question = closedQuestionText(a, it)
+		return askQuestionHTML(a), ""
+	}
+	// A CARD THAT PROPOSES A ROUTE (ask_answer_authority.go): muster's block,
+	// the session and the exact text, OPEN and ABOVE the question — never
+	// behind its Read more, and with nothing the chief wrote above it.
+	proposal := askProposalHTML(it)
+	// A question that is its own headline (nothing behind Read more) is
+	// drawn as it always was: the question, large.
+	if !askHeadlined(it) || a.StepUp != nil || !askHasMore(it) {
+		return proposal + askQuestionHTML(a), proposal
+	}
+	out := proposal + askHeadlineHTML(it, ui.AskPageHeadlineClass) + "\n"
+	if askHasMore(it) {
+		out += ui.AskPageReadMoreHTML(askQuestionHTML(a)) + "\n"
+	}
+	return out, proposal
+}
+
 // The ask page's own words and classes.
 const (
+	// askPageSourceRowClass pulls the page's source row up under its head,
+	// about as close as on the feed's card: the page card's gap-4 spaces its
+	// sections, and the row (where the ask came from) belongs with who is
+	// asking. 🔴 It is also the css-check control for this file's
+	// tailwind.config.js content entry (Makefile CSS_REQUIRED_CLASSES):
+	// written nowhere else, so keep it unique here — and free of characters
+	// the stylesheet escapes (a "." would be "\.", which the check's fixed
+	// string cannot match).
+	askPageSourceRowClass = "-mt-3"
 	// askStepUpPhoneLine replaces a step-up card's options and answer box
 	// where the browser cannot decide it: no passkey on the account, none on
 	// this server, or its decision lost (askStepUpWebHTML).
@@ -324,9 +423,9 @@ const (
 	// askErrorClass is the inline line under the answer form when an answer
 	// could not be posted (askPageScript).
 	askErrorClass = "px-1 pt-2 text-sm text-st-error-fg"
-	// askDismissLinkClass is Dismiss drawn as a text link, beside options
-	// that are the primary action.
-	askDismissLinkClass = "inline-flex min-h-[44px] items-center self-start rounded-lg px-1 text-sm font-semibold text-fg2 underline transition hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+	// askPageDismissForm is the ask page's dismiss form's id: its answer
+	// row's ✕ posts it (form=).
+	askPageDismissForm = "ask-dismiss"
 )
 
 // askStepUpPhoneHTML is a step-up card's one line in place of its options and
@@ -338,10 +437,17 @@ func askStepUpPhoneHTML(size string) string {
 	return `<p class="break-words ` + size + ` text-fg2" data-ask-stepup-phone>` + askStepUpPhoneLine + `</p>`
 }
 
-// askClosedState is a settled ask's state in words: the ask page's heading and
-// its live region's outcome line.
-func askClosedState(st attention.Status) string {
-	switch st {
+// askNotedState is a noted message's state (attention.Ask.NotedMessage): it
+// was filed closed, never asked, so nobody dismissed it.
+const askNotedState = "No action needed"
+
+// askClosedState is a settled ask's state in words: the ask page's heading,
+// its live region's outcome line, the Done card's and a search result's.
+func askClosedState(a attention.Ask) string {
+	if a.NotedMessage() {
+		return askNotedState
+	}
+	switch a.Status {
 	case attention.Answered:
 		return "Answered"
 	case attention.AnsweredInSession:
@@ -364,24 +470,6 @@ func askPageMediaSlot(it attentionItem) string {
 	return ui.AskMediaStripLarge(askMediaView(it.AskID, it.Attachments)) + "\n" + pageAskOpenHTML(it.pageOpen)
 }
 
-// askContextLinkList is the ask's way to its context, the ask page's footer
-// links: the asking session's or agent's page (attentionSessionPath, the rule
-// the tap used to follow), and the task it is about; none for neither.
-func (s *Server) askContextLinkList(ctx context.Context, a attention.Ask, it attentionItem) []string {
-	esc := html.EscapeString
-	cls := ui.AsksCardLinkClass
-	var links []string
-	if p := s.attentionSessionPath(ctx, a.Owner, it); p != "" {
-		// "View in session" for a mirrored session and an agent alike (the
-		// operator's words); the Asks list's cards say the same (withAskBoxes).
-		links = append(links, `<a href="`+esc(p)+`" class="`+cls+`" data-ask-context>`+askViewInSession+`</a>`)
-	}
-	if a.TaskID > 0 {
-		links = append(links, `<a href="/tasks/`+strconv.FormatInt(a.TaskID, 10)+`" class="`+cls+`" data-ask-task>Open task #`+strconv.FormatInt(a.TaskID, 10)+`</a>`)
-	}
-	return links
-}
-
 // askLiveHTML is the ask page's live region: an open ask's suggested replies
 // (its options are the answer form's, drawn with the page), a step-up card's
 // phone line or draft decision, or a settled ask's outcome.
@@ -389,7 +477,7 @@ func askLiveHTML(a attention.Ask, it attentionItem) string {
 	esc := html.EscapeString
 	var b strings.Builder
 	if a.Status != attention.Open {
-		state := askClosedState(a.Status)
+		state := askClosedState(a)
 		b.WriteString(`<div class="flex flex-col gap-2 rounded-2xl bg-s1 px-4 py-3 ring-1 ring-line" data-ask-closed data-status="` + esc(string(a.Status)) + `">
 <p class="text-base font-semibold text-fg">` + esc(state) + `</p>
 `)
@@ -465,7 +553,9 @@ var askPageFormIDs = askFormIDs{form: "ask-answer", input: "ask-input", send: "a
 // single-select or free-text ask it starts OFF (aria-disabled, data-asks-send:
 // the box is empty) until askPageScript sees text; a multi-select ask's one
 // Send is never gated (a tick alone is an answer).
-func askPageAnswerHTML(r *http.Request, it attentionItem, live string) string {
+// drawnProposal is the proposal block the page's question area drew
+// (askPageQuestionHTML), "" for none.
+func askPageAnswerHTML(r *http.Request, it attentionItem, live, dismiss, drawnProposal string) string {
 	esc := html.EscapeString
 	note, ok := composerNotice(r)
 	noteAttrs := ` hidden`
@@ -481,10 +571,12 @@ func askPageAnswerHTML(r *http.Request, it attentionItem, live string) string {
 	}
 	form := askAnswerFormHTML(it, strconv.FormatInt(it.AskID, 10), askFormPlace{
 		back:   `<input type="hidden" name="return" value="` + esc(askPagePath(it.AskID)) + `">` + "\n",
-		attrs:  attrs,
-		gated:  true,
-		ids:    askPageFormIDs,
+		attrs:   attrs,
+		dismiss: dismiss,
+		ids:     askPageFormIDs,
 		micOff: true,
+		// The block the page's question area drew (askPageQuestionHTML).
+		drawnProposal: drawnProposal,
 	})
 	return `<div class="flex min-w-0 flex-col gap-2" data-ask-answer-area>
 <p id="ask-note" role="status" aria-live="polite" class="px-1 text-sm text-fg"` + noteAttrs + `>` + esc(note) + `</p>
@@ -527,9 +619,11 @@ const askPageScript = `<script>
     }
     return null;
   }
-  // gate: a GATED Answer (data-asks-send) follows the box. A multi-select
+  // gate: a GATED Answer (data-asks-send) follows the box — the shell's
+  // answer gate (ui.AskSendGateJS), which also follows typing and a restored
+  // box; called here for a chip's fill, which fires no input. A multi-select
   // ask's Send is not gated (a tick alone answers), as on the feed's card.
-  function gate(b) { var s = document.getElementById('ask-send'); if (!s || !s.hasAttribute('data-asks-send')) return; if (b.value.trim()) s.removeAttribute('aria-disabled'); else s.setAttribute('aria-disabled', 'true'); }
+  function gate(b) { if (window.muAskSendGate) window.muAskSendGate(b); }
   function errorLine(text) {
     var el = document.getElementById('ask-error');
     if (!el) return;
@@ -544,7 +638,24 @@ const askPageScript = `<script>
   // — the typed text included — so the same tap retries it; a 401 or 403
   // (signed out, another site's post) loads the page again. Without fetch the
   // form posts as before.
+  //
+  // 🔴 A STEP-UP FORM ON A STALE SIGN-IN IS THE CONFIRM DIALOG'S, NOT THIS
+  // POST'S. The form drawn data-step-up-form (askPageAnswerHTML) is also
+  // taken by ui.StepUpFormScript, a second submit listener on this document:
+  // it holds the submit, asks "Confirm it's you" (a passkey ceremony) and
+  // submits once confirmed. Posting in place as well sent the answer at the
+  // same moment, the server refused it (a redirect with its step-up notice)
+  // and this script followed that redirect — reloading the page under the
+  // passkey prompt, so the answer could never be confirmed. So here, on a
+  // stale sign-in, the submit is left to that script, whichever of the two
+  // listeners the page registered first. A sign-in the page believes fresh
+  // posts in place, and a server that disagrees answers with the step-up
+  // notice, as before.
   var posting = false;
+  function stepUpHeld(f) {
+    var su = window.musterStepUp;
+    return !!(su && f.hasAttribute && f.hasAttribute('data-step-up-form') && !su.fresh());
+  }
   document.addEventListener('submit', function (e) {
     var f = e.target, b = document.getElementById('ask-input');
     if (!b || !f || f.id !== 'ask-answer') return;
@@ -553,7 +664,7 @@ const askPageScript = `<script>
     // ticked box counts as an answer (migration 0175), so only "no text AND
     // no pick" is blank.
     if (e.submitter && e.submitter.id === 'ask-send' && !b.value.trim() && !gatePick(f)) { e.preventDefault(); b.focus(); return; }
-    if (!window.fetch || !window.URLSearchParams || !window.FormData) return;
+    if (!window.fetch || !window.URLSearchParams || !window.FormData || stepUpHeld(f)) return;
     e.preventDefault();
     if (posting) return;
     // The tapped button's name=value (an option) rides along: FormData's
@@ -580,16 +691,14 @@ const askPageScript = `<script>
       failed(` + "`" + askPostOfflineText + "`" + `);
     });
   });
-  document.addEventListener('input', function (e) { if (e.target && e.target.id === 'ask-input') { grow(e.target); gate(e.target); } });
-  // A box the browser restored (back, a reload) holds text: Answer follows
-  // it. A page restored from the back-forward cache mid-post (it navigated
-  // away on success) is no longer posting: its form is usable again.
+  document.addEventListener('input', function (e) { if (e.target && e.target.id === 'ask-input') grow(e.target); });
+  // A page restored from the back-forward cache mid-post (it navigated away
+  // on success) is no longer posting: its form is usable again. (A box the
+  // browser restored holds text: the shell's answer gate turns Answer on.)
   window.addEventListener('pageshow', function () {
     posting = false;
     var f = document.getElementById('ask-answer');
     if (f) f.removeAttribute('aria-busy');
-    var b = document.getElementById('ask-input');
-    if (b) gate(b);
   });
   // A suggestion chip (the card's, askSuggestionChipsHTML) FILLS the box.
   document.addEventListener('click', function (e) {

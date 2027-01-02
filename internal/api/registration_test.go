@@ -23,14 +23,17 @@ import (
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/ccfailover"
+	"github.com/ZacxDev/muster/internal/chiefpref"
 	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/clientaddr"
 	"github.com/ZacxDev/muster/internal/connectors"
+	"github.com/ZacxDev/muster/internal/errlog"
 	"github.com/ZacxDev/muster/internal/fleet"
 	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/jobs"
 	"github.com/ZacxDev/muster/internal/limitpark"
+	"github.com/ZacxDev/muster/internal/managed"
 	"github.com/ZacxDev/muster/internal/morning"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/pages"
@@ -39,6 +42,7 @@ import (
 	"github.com/ZacxDev/muster/internal/provision"
 	"github.com/ZacxDev/muster/internal/recents"
 	"github.com/ZacxDev/muster/internal/safedial"
+	"github.com/ZacxDev/muster/internal/sessionshare"
 	"github.com/ZacxDev/muster/internal/sessionstate"
 	"github.com/ZacxDev/muster/internal/sessiontags"
 	"github.com/ZacxDev/muster/internal/sessionwake"
@@ -76,16 +80,17 @@ func fullyWiredServer(t *testing.T) *Server {
 	t.Helper()
 	s := New(nil, AuthConfig{}, log.New(os.Stderr, "", 0))
 	s.UseExtensions(Extensions{
-		Notes:           stubNotesStore{},
-		Agents:          stubAgentsStore{},
-		GitHubApp:       stubGitHubApp{},
-		GitHubAppTeams:  map[int64]bool{12: true},
-		Users:           stubUsers{},
-		APITokens:       stubAPITokens{},
-		SessionLiveness: stubLiveness{},
-		TagAutoDispatch: true,
-		PluginAutostart: true,
-		Provisioner:     stubProvisioner{},
+		Notes:            stubNotesStore{},
+		Agents:           stubAgentsStore{},
+		GitHubApp:        stubGitHubApp{},
+		GitHubAppTeams:   map[int64]bool{12: true},
+		PoolEgressLocked: func(agents.Agent) bool { return false },
+		Users:            stubUsers{},
+		APITokens:        stubAPITokens{},
+		SessionLiveness:  stubLiveness{},
+		TagAutoDispatch:  true,
+		PluginAutostart:  true,
+		Provisioner:      stubProvisioner{},
 		// The Compose chief's settings: registration must not branch on them
 		// (its refusals live inside handlers, not in which routes exist).
 		ComposeChief: &ComposeChief{Credential: func(context.Context, int64) (ComposeChiefCred, error) { return ComposeChiefClaude, nil }},
@@ -102,6 +107,7 @@ func fullyWiredServer(t *testing.T) *Server {
 		ModelCatalog:    stubModelCatalog{},
 		Outcomes:        agentoutcome.NewPG(nil),
 		AgentWatchdog:   agentoutcome.Thresholds{NoReply: time.Minute, Silent: time.Hour},
+		AgentSleep:      DefaultAgentSleepAfter,
 		PublicURL:       "http://example.test",
 		DatabaseSource:  "DATABASE_URL",
 		PagesPublicURL:  "https://pages.example.test",
@@ -131,28 +137,35 @@ func fullyWiredServer(t *testing.T) *Server {
 		Flows:     stubFlows{},
 		// Shareable pages: registration must not branch on the store.
 		Pages: stubPages{},
+		// Session share links: registration must not branch on the store.
+		SessionShares: stubSessionShares{},
 		// NON-ZERO, for AgentNamespacePrefix\'s reason.
 		PagesUploadBytes:  1 << 20,
 		Plugins:           stubPlugins{},
 		Pins:              stubPins{},
 		SessionTags:       stubSessionTags{},
 		Recents:           stubRecents{},
+		WaitDone:          &memWaitDone{},
 		Focus:             stubFocus{},
 		FocusSummarizer:   stubSummarizer{},
 		CharterSummarizer: &focus.ScaleDown{},
 		FocusRetention:    time.Hour,
 		Suggest:           &suggest.Engine{},
+		AskHeadlines:      &suggest.Headliner{},
 		ChiefPrefs:        &memChiefPrefs{},
+		ChiefHost:         chiefpref.NewMemHost(),
 		NotifyPrefs:       &memNotifyPrefs{},
 		Branding:          &memBranding{},
 		ChiefNudge:        &ChiefNudges{},
-		ChiefNudges:       chiefnudge.NewPG(nil),
-		Episodes:          sessionstate.NewPG(nil),
-		AskLog:            &AskLog{Store: asklog.NewPG(nil)},
-		Routes:            stubRoutes{},
-		Attention:         stubAttention{},
-		MirrorTokens:      stubMirrorTokens{},
-		Routing:           &Routing{},
+		// The automatic primary rollover's threshold.
+		ChiefPrimaryRolloverTokens: DefaultChiefPrimaryRolloverTokens,
+		ChiefNudges:                chiefnudge.NewPG(nil),
+		Episodes:                   sessionstate.NewPG(nil),
+		AskLog:                     &AskLog{Store: asklog.NewPG(nil)},
+		Routes:                     stubRoutes{},
+		Attention:                  stubAttention{},
+		MirrorTokens:               stubMirrorTokens{},
+		Routing:                    &Routing{},
 		// NON-ZERO on purpose: the zero TaskRouting offers no task_dispatch.
 		TaskRouting:   &TaskRouting{DispatchOwners: map[int64]bool{1: true}},
 		ChiefDispatch: stubChiefDispatch{},
@@ -163,13 +176,17 @@ func fullyWiredServer(t *testing.T) *Server {
 		Fleet:         struct{ fleet.Store }{},
 		FleetPRStates: stubFleetPRStates{},
 		FleetDigest:   true,
-		FleetPropose:  true,
-		FleetActions:  struct{ fleet.Actions }{},
+		FleetCairn:    true,
 		SessionWakes:  struct{ sessionwake.Store }{},
-		FleetChecks:   struct{ CIReader }{},
+		Managed:       stubManaged{},
+		ManagedZone:   "UTC",
 		MorningReport: &MorningReport{Store: struct{ morning.Store }{}},
 		ChiefUsage:    struct{ chiefusage.Store }{},
 		AskAttempts:   &askattempt.Mem{},
+		ErrorLog:      errlog.NewRecorder("v-test", nil),
+		ErrorStore:    &errlog.Mem{},
+		ErrorReporter: &errlog.Reporter{URL: "https://intake.example.test/api/error-reports"},
+		ErrorIntake:   &errlog.MemIntake{},
 		FleetReport: &FleetReport{Senders: plugins.SenderList{"standup-desk/report-ask": true},
 			Paths: plugins.FleetReportPaths{"/srv/example-work"}, Replies: stubMusterReplier{}},
 		// NON-ZERO on purpose: an empty allowlist is the feature off.
@@ -182,6 +199,7 @@ func fullyWiredServer(t *testing.T) *Server {
 		AgentsIdleAfter: ui.DefaultIdleSectionAfter,
 		PluginGateway:   stubPluginGateway{},
 		Push:            stubPush{},
+		PushLog:         &memPushLog{},
 		Devices:         principalDevices{},
 		SignInRequests:  stubSignInRequests{},
 		AllowPINKeys:    true,
@@ -219,6 +237,9 @@ type stubFlows struct{ flows.Store }
 
 // stubPages satisfies pages.Store for registration only; any method call panics.
 type stubPages struct{ pages.Store }
+
+// stubSessionShares satisfies sessionshare.Store for registration only.
+type stubSessionShares struct{ sessionshare.Store }
 
 // stubPlugins satisfies plugins.Store for registration only; any method call panics.
 type stubPlugins struct{ plugins.Store }
@@ -426,14 +447,6 @@ func (stubRouter) SessionMeta(context.Context, string) (SessionMeta, bool, error
 	return SessionMeta{}, false, nil
 }
 
-type stubGate struct{}
-
-func (stubGate) MintGate(context.Context, GateSpec) (string, error) { return "id", nil }
-func (stubGate) ReadGate(context.Context, string) (GateDecision, error) {
-	return GateDecision{State: GateStatePending}, nil
-}
-func (stubGate) ClearGate(context.Context, string) error { return nil }
-
 type stubProvisioner struct{}
 
 func (stubProvisioner) Dispatch(context.Context, int64, bool) error { return nil }
@@ -485,12 +498,11 @@ type (
 )
 
 // Compile-time proof each stub satisfies what Extensions asks for, and that the
-// two ports are satisfiable at all.
+// router port is satisfiable at all.
 var (
 	_ notes.Store  = stubNotesStore{}
 	_ agents.Store = stubAgentsStore{}
 	_ RouterPort   = stubRouter{}
-	_ GatePort     = stubGate{}
 )
 
 // reflectValueOfExtensions reports, per field name, whether that field is at
@@ -532,6 +544,14 @@ func TestEveryTabHasADocumentRoute(t *testing.T) {
 
 // stubUsers is the seeded users table without a database: user 1 is the
 // admin, everyone else a member.
+// stubManaged is a wired store of managed sessions with none in it.
+type stubManaged struct{ managed.Store }
+
+func (stubManaged) List(context.Context) ([]managed.Session, error) { return nil, nil }
+func (stubManaged) Current(context.Context, string) (managed.Session, bool, error) {
+	return managed.Session{}, false, nil
+}
+
 type stubUsers struct{}
 
 func (stubUsers) Role(_ context.Context, id int64) (authz.Role, error) {

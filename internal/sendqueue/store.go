@@ -189,13 +189,16 @@ type Item struct {
 	// delivery (sendQueueChiefForwardGate), pasted with mirror.ForDispatch so the
 	// host checks the window's own tag, and never edited or retried.
 	ChiefForwardDispatch int64
-	// FleetActionID marks a message a FLEET ACTION sent (migration 0158;
-	// internal/api's fleet delivery, its only writer): the owner's tap on the
-	// action's card. 0 for any other row. Gated on that action at delivery
-	// (sendQueueFleetGate: still queued on THIS row, the session still in the
-	// stop, idle streak and pull-request head it was proposed on), with a
-	// server-stamped StepUpAt, and never edited or retried.
-	FleetActionID int64
+	// ChiefForwardRequestMessage marks a chief forward that carries the
+	// OWNER'S OWN REQUEST (migration 0245; internal/api's
+	// forwardRequestToHostDispatch, its only writer): route_to_session's text
+	// into a window an agent the chief dispatched runs. It is the owner's chat
+	// message that passed the owner_asked check; 0 on every other row. Only
+	// with ChiefForwardDispatch (0245's CHECK). Its gate waits as long as a
+	// request route would, where a task forward is stale after 10 minutes;
+	// and one owner message has at most one queued, sending or sent forward
+	// per dispatch (0245's index: ErrRequestForwarded).
+	ChiefForwardRequestMessage int64
 	// SessionWakeID marks a message a SESSION WAKE became (migration 0177;
 	// internal/api's session_wake.go, its only writer): muster's line telling
 	// a mirrored session what its owner decided — an ask answered or
@@ -204,6 +207,13 @@ type Item struct {
 	// delivering on THIS row), with a server-stamped StepUpAt, and never
 	// edited or retried here (the owner's Retry is the wake's own).
 	SessionWakeID int64
+	// ManagedRoundID marks the prompt an owner saved for a session they asked
+	// their chief to keep going (migration 0272; internal/api's
+	// managed_sessions.go, its only writer). 0 for any other row. Gated on that
+	// round at delivery (sendQueueManagedGate), never edited or retried, and at
+	// most one row per round (0272's index: ErrRoundQueued). Its StepUpAt is the
+	// sign-in the prompt was saved under.
+	ManagedRoundID int64
 	// RetriedAs is, on a failed row that was retried, the row its Retry queued
 	// (0: not retried). A row is retried at most once (Retry).
 	RetriedAs int64
@@ -226,6 +236,14 @@ type Item struct {
 	EditedAt     time.Time
 	EditStepUpAt time.Time
 }
+
+// requestForwardIndex is the unique index that refuses a second forward of
+// one owner request to one dispatch (migration 0245).
+const requestForwardIndex = "send_queue_one_request_forward"
+
+// managedRoundIndex is the unique index that refuses a second message for one
+// managed round (migration 0272): a prompt is queued once whatever restarts.
+const managedRoundIndex = "send_queue_one_per_managed_round"
 
 // AuthorizedFor is how long a person's queued message stays authorized by the
 // sign-in that queued it, counted from when it was QUEUED (CreatedAt): the
@@ -255,6 +273,12 @@ const MaxDetail = 1024
 const FailedShown = MaxOpenPerTarget
 
 var (
+	// ErrRequestForwarded: a forward of the same owner message to the same
+	// host dispatch is already queued, being sent or sent (0245's
+	// send_queue_one_request_forward).
+	ErrRequestForwarded = errors.New("sendqueue: that request is already forwarded to that agent")
+	// ErrRoundQueued: the managed round already has its message.
+	ErrRoundQueued = errors.New("sendqueue: that managed prompt is already queued")
 	// ErrFull refuses a message past MaxOpenPerTarget.
 	ErrFull = fmt.Errorf("sendqueue: at most %d messages can be queued for one target; wait for some to send, or cancel one", MaxOpenPerTarget)
 	// ErrNotFound: no such message the caller can see (absent, or another
@@ -302,7 +326,7 @@ const cols = `id, owner_id, mirror_host, mirror_session, mirror_window, body, st
 	coalesce(retried_as, 0), coalesce(held_until, 'epoch'::timestamptz), coalesce(held_until > now(), false),
 	(hold_lapsed_at IS NOT NULL OR coalesce(held_until <= now(), false)), coalesce(hold_token, ''), coalesce(edited_at, 'epoch'::timestamptz),
 	coalesce(edit_stepup_at, 'epoch'::timestamptz), coalesce(chief_nudge_id, 0), coalesce(chief_forward_dispatch, 0), coalesce(agent_session, ''),
-	coalesce(queued_by, 0), coalesce(fleet_action_id, 0), coalesce(session_wake_id, 0)`
+	coalesce(queued_by, 0), coalesce(session_wake_id, 0), coalesce(chief_forward_request_message, 0), coalesce(managed_round_id, 0)`
 
 // itemDests is where cols scan into it, with its state into state.
 func itemDests(it *Item, state *string) []any {
@@ -310,7 +334,7 @@ func itemDests(it *Item, state *string) []any {
 		&it.Body, &it.StepUpAt, state, &it.Detail, &it.MayHaveDelivered, &it.CreatedAt, &it.ClaimedAt, &it.FinishedAt,
 		&it.AfterSince, &it.ClaimedBy, &it.LeaseUntil, &it.ClaimSince, &it.RouteID, &it.RetriedAs,
 		&it.HeldUntil, &it.Held, &it.HoldLapsed, &it.HoldToken, &it.EditedAt, &it.EditStepUpAt, &it.ChiefNudgeID, &it.ChiefForwardDispatch, &it.AgentSession,
-		&it.QueuedBy, &it.FleetActionID, &it.SessionWakeID}
+		&it.QueuedBy, &it.SessionWakeID, &it.ChiefForwardRequestMessage, &it.ManagedRoundID}
 }
 
 // Queuer is who queued it: QueuedBy, or — a row the system scope wrote, or
@@ -400,9 +424,12 @@ func (s *PGStore) enqueueTx(ctx context.Context, tx pgx.Tx, it Item) (Item, erro
 		coalesce(`+ownerSQL(1)+`, 0)::int)`, it.Target.Owner); err != nil {
 		return Item{}, fmt.Errorf("sendqueue: lock: %w", err)
 	}
-	var nudge, forward, fleet, wake any
-	if it.FleetActionID > 0 {
-		fleet = it.FleetActionID
+	var nudge, forward, wake, request, round any
+	if it.ManagedRoundID > 0 {
+		round = it.ManagedRoundID
+	}
+	if it.ChiefForwardRequestMessage > 0 {
+		request = it.ChiefForwardRequestMessage
 	}
 	if it.SessionWakeID > 0 {
 		wake = it.SessionWakeID
@@ -414,7 +441,7 @@ func (s *PGStore) enqueueTx(ctx context.Context, tx pgx.Tx, it Item) (Item, erro
 		forward = it.ChiefForwardDispatch
 	}
 	if it.MusterOrigins() > 1 {
-		return Item{}, errors.New("sendqueue: a row has at most one origin (a route, a chief nudge, a chief forward, a fleet action or a session wake)")
+		return Item{}, errors.New("sendqueue: a row has at most one origin (a route, a chief nudge, a chief forward, a session wake or a managed prompt)")
 	}
 	if it.AgentSession != "" && !mirror.ValidAgentSession(it.AgentSession) {
 		return Item{}, errors.New("sendqueue: not an agent session id")
@@ -422,11 +449,27 @@ func (s *PGStore) enqueueTx(ctx context.Context, tx pgx.Tx, it Item) (Item, erro
 	// owner_id: the target's owner (a team the caller operates: row-level
 	// security's insert arm refuses any other), else the caller's own.
 	// queued_by is the caller whatever this writes (0127's actor trigger).
-	out, err := scanItem(tx.QueryRow(ctx, `INSERT INTO send_queue (owner_id, mirror_host, mirror_session, mirror_window, body, stepup_at, after_since, route_id, chief_nudge_id, chief_forward_dispatch, agent_session, fleet_action_id, session_wake_id)
-		VALUES (`+ownerSQL(11)+`, $1, $2, $3, $4, $5, $6, nullif($7, ''), $8, $9, nullif($10, ''), $12, $13) RETURNING `+cols,
-		it.Target.Host, it.Target.Session, it.Target.Window, text, it.StepUpAt, max(it.AfterSince, 0), it.RouteID, nudge, forward, it.AgentSession, it.Target.Owner, fleet, wake))
+	out, err := scanItem(tx.QueryRow(ctx, `INSERT INTO send_queue (owner_id, mirror_host, mirror_session, mirror_window, body, stepup_at, after_since, route_id, chief_nudge_id, chief_forward_dispatch, agent_session, session_wake_id, chief_forward_request_message, managed_round_id)
+		VALUES (`+ownerSQL(11)+`, $1, $2, $3, $4, $5, $6, nullif($7, ''), $8, $9, nullif($10, ''), $12, $13, $14) RETURNING `+cols,
+		it.Target.Host, it.Target.Session, it.Target.Window, text, it.StepUpAt, max(it.AfterSince, 0), it.RouteID, nudge, forward, it.AgentSession, it.Target.Owner, wake,
+		request, round))
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == "23505" && pg.ConstraintName == requestForwardIndex {
+		return Item{}, ErrRequestForwarded
+	}
+	if errors.As(err, &pg) && pg.Code == "23505" && pg.ConstraintName == managedRoundIndex {
+		return Item{}, ErrRoundQueued
+	}
 	if err != nil {
 		return Item{}, fmt.Errorf("sendqueue: enqueue: %w", err)
+	}
+	if it.ManagedRoundID > 0 {
+		// 🔴 IN THE INSERT'S OWN TRANSACTION: a round that names no message never
+		// had one, so a message that is gone (cancelled and deleted, pruned) can
+		// never be mistaken for one never written, and queued again.
+		if _, err := tx.Exec(ctx, `UPDATE managed_rounds SET send_queue_id = $2 WHERE id = $1`, it.ManagedRoundID, out.ID); err != nil {
+			return Item{}, fmt.Errorf("sendqueue: record the round's message: %w", err)
+		}
 	}
 	where, wargs := targetWhere(it.Target, 1)
 	var n int
@@ -471,7 +514,7 @@ func (s *PGStore) Retry(ctx context.Context, id int64, stepUpAt time.Time, after
 		if old.RouteID != "" {
 			return ErrRoutedNotRetryable
 		}
-		if old.ChiefNudgeID != 0 || old.ChiefForwardDispatch != 0 || old.FleetActionID != 0 {
+		if old.ChiefNudgeID != 0 || old.ChiefForwardDispatch != 0 || old.ManagedRoundID != 0 {
 			return ErrNudgeNotRetryable
 		}
 		// The same queue it failed in: a team's row is retried into the
@@ -540,6 +583,27 @@ func (s *PGStore) List(ctx context.Context, t Target) ([]Item, error) {
 		done[i], done[j] = done[j], done[i]
 	}
 	return append(open, done...), nil
+}
+
+// OpenTargets is every window of the caller's OWN with a message still to be
+// sent or being sent (State.Open), in one read: for a caller that asks about
+// many windows and would otherwise List each.
+func (s *PGStore) OpenTargets(ctx context.Context) (map[Target]bool, error) {
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT mirror_host, mirror_session, mirror_window FROM send_queue
+		WHERE state IN ('queued', 'sending') AND owner_id = nullif(current_setting('muster.uid', true), '')::bigint`)
+	if err != nil {
+		return nil, fmt.Errorf("sendqueue: open targets: %w", err)
+	}
+	defer rows.Close()
+	out := map[Target]bool{}
+	for rows.Next() {
+		var t Target
+		if err := rows.Scan(&t.Host, &t.Session, &t.Window); err != nil {
+			return nil, fmt.Errorf("sendqueue: open targets: %w", err)
+		}
+		out[t] = true
+	}
+	return out, rows.Err()
 }
 
 // Get is the caller's message id.
@@ -659,11 +723,11 @@ type SentBody struct {
 	ChiefNudgeID int64
 	// ChiefForwardDispatch is the host dispatch a chief forward was for.
 	ChiefForwardDispatch int64
-	// FleetActionID is the fleet action that sent it (an approved card).
-	FleetActionID int64
 	// SessionWakeID is the session wake it carried (muster's line telling
 	// the session what its owner decided).
 	SessionWakeID int64
+	// ManagedRoundID is the managed round whose saved prompt it was.
+	ManagedRoundID int64
 }
 
 // SentBodies is every message the caller's send queue SENT into window t (or
@@ -675,7 +739,7 @@ func (s *PGStore) SentBodies(ctx context.Context, t Target, since time.Time, lim
 	if err := t.Valid(); err != nil {
 		return nil, err
 	}
-	rows, err := s.pool.Query(ctx, `SELECT body, coalesce(route_id, ''), coalesce(chief_nudge_id, 0), coalesce(chief_forward_dispatch, 0), coalesce(fleet_action_id, 0), coalesce(session_wake_id, 0) FROM send_queue
+	rows, err := s.pool.Query(ctx, `SELECT body, coalesce(route_id, ''), coalesce(chief_nudge_id, 0), coalesce(chief_forward_dispatch, 0), coalesce(session_wake_id, 0), coalesce(managed_round_id, 0) FROM send_queue
 		WHERE state = 'sent' AND mirror_host = $1 AND mirror_session = $2 AND (mirror_window = $3 OR mirror_window = '')
 		AND created_at >= $4 AND owner_id = `+ownerSQL(6)+` ORDER BY id DESC LIMIT $5`, t.Host, t.Session, t.Window, since, limit, t.Owner)
 	if err != nil {
@@ -685,7 +749,7 @@ func (s *PGStore) SentBodies(ctx context.Context, t Target, since time.Time, lim
 	var out []SentBody
 	for rows.Next() {
 		var b SentBody
-		if err := rows.Scan(&b.Body, &b.RouteID, &b.ChiefNudgeID, &b.ChiefForwardDispatch, &b.FleetActionID, &b.SessionWakeID); err != nil {
+		if err := rows.Scan(&b.Body, &b.RouteID, &b.ChiefNudgeID, &b.ChiefForwardDispatch, &b.SessionWakeID, &b.ManagedRoundID); err != nil {
 			return nil, err
 		}
 		out = append(out, b)
@@ -961,6 +1025,12 @@ type Outcome struct {
 	// 0, for a row whose session state could not be read (SendQueueNudgeWait).
 	Superseded bool
 	AfterSince int64
+	// KeepQueued: with Superseded, the row goes back to queued even from a
+	// person's Send now (Dispatcher.SendNow), which otherwise never requeues.
+	// For a delivery gate that pasted nothing and will be asked again on a
+	// later pass (internal/api's call-invite HQ check while HQ cannot be
+	// reached), so the row is not spent on one tap.
+	KeepQueued bool
 	// Pasted: the text was pasted into the agent's input box and Enter
 	// withheld (the Claude prompt guard): not submitted, and not to be resent
 	// blindly.
@@ -1051,6 +1121,17 @@ func (s *PGStore) Reject(ctx context.Context, id int64, detail string) (bool, er
 	return tag.RowsAffected() == 1, nil
 }
 
+// ForManagedRound is the caller's message that carries managed round id
+// (migration 0272), ok false when none was queued: how a round interrupted
+// between its record and its message is told from one whose message exists.
+func (s *PGStore) ForManagedRound(ctx context.Context, id int64) (Item, bool, error) {
+	it, err := scanItem(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM send_queue WHERE managed_round_id = $1`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Item{}, false, nil
+	}
+	return it, err == nil, err
+}
+
 // Retention is how long a finished message is kept (a person's own failure is
 // listed under the composer, List) before Prune deletes it.
 const Retention = 7 * 24 * time.Hour
@@ -1067,7 +1148,7 @@ func (s *PGStore) Prune(ctx context.Context, before time.Time) (int, error) {
 // musterOriginSQL is MusterOrigin in SQL: a row of muster's own (a route, a
 // chief nudge, a chief forward). THE one SQL statement of it, for every query
 // that tells muster's messages from a person's.
-const musterOriginSQL = `(route_id IS NOT NULL OR chief_nudge_id IS NOT NULL OR chief_forward_dispatch IS NOT NULL OR fleet_action_id IS NOT NULL OR session_wake_id IS NOT NULL)`
+const musterOriginSQL = `(route_id IS NOT NULL OR chief_nudge_id IS NOT NULL OR chief_forward_dispatch IS NOT NULL OR session_wake_id IS NOT NULL OR managed_round_id IS NOT NULL)`
 
 // MusterOrigins is how many of muster's own origins it carries (a route, a
 // chief nudge, a chief forward): 0 for a person's message. THE predicate every
@@ -1075,6 +1156,9 @@ const musterOriginSQL = `(route_id IS NOT NULL OR chief_nudge_id IS NOT NULL OR 
 // be missed at one of them.
 func (it Item) MusterOrigins() int {
 	n := 0
+	if it.ManagedRoundID != 0 {
+		n++
+	}
 	if it.RouteID != "" {
 		n++
 	}
@@ -1082,9 +1166,6 @@ func (it Item) MusterOrigins() int {
 		n++
 	}
 	if it.ChiefForwardDispatch != 0 {
-		n++
-	}
-	if it.FleetActionID != 0 {
 		n++
 	}
 	if it.SessionWakeID != 0 {

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
+	"github.com/ZacxDev/muster/internal/officers/metrics"
 	"github.com/ZacxDev/muster/internal/users"
 )
 
@@ -26,7 +28,7 @@ import (
 // docs/officers-builtin.md "Declared in the database")
 //
 //	GET    /api/officers/declared                    the caller's officers: DB-declared, and env ones (read-only)
-//	POST   /api/officers/declared                    create: the type, the def and the runtime declaration, in one transaction
+//	POST   /api/officers/declared                    create: the type, the def and the runtime declaration, in one transaction (policy.starter_prompts required)
 //	GET    /api/officers/declared/{officer}
 //	PUT    /api/officers/declared/{officer}          replace (env-declared: 409, read-only)
 //	DELETE /api/officers/declared/{officer}          delete it, its queue, schedules and contacts; tear its instances down
@@ -134,8 +136,10 @@ func (s *Server) loadDeclaredRoster(ctx context.Context) ([]officers.Officer, er
 	// runs this every DefaultRefreshEvery; while the last load found no
 	// DB-declared officer, one index probe (AnyDeclared) stands in for the
 	// list, the resolution and the swap.
+	// …and while it holds no model chosen on an env officer's page
+	// (modelSets): the probe (AnyDeclared) asks for those too.
 	rt.declMu.Lock()
-	idle := rt.loaded && len(rt.declared) == 0
+	idle := rt.loaded && len(rt.declared) == 0 && len(rt.modelSets) == 0
 	rt.declMu.Unlock()
 	if idle {
 		any, err := rt.store.AnyDeclared(authz.System(ctx))
@@ -147,11 +151,25 @@ func (s *Server) loadDeclaredRoster(ctx context.Context) ([]officers.Officer, er
 	if err != nil {
 		return nil, err
 	}
+	// 🔴 AN ENV OFFICER RUNS THE MODEL CHOSEN ON ITS PAGE (officer_defs.
+	// model_set, 0256): the roster the pods are built from
+	// (OfficerClaudeCodeSession reads o.Model from it) carries it, through the
+	// one rule the page reads too (officers.Officer.WithModelSet).
+	sets, err := rt.store.ModelSets(authz.System(ctx))
+	if err != nil {
+		return nil, err
+	}
 	envSlugs := map[string]string{}
 	for _, o := range rt.env {
 		envSlugs[o.AgentSlug()] = o.ID
 	}
-	list := append([]officers.Officer(nil), rt.env...)
+	list := make([]officers.Officer, 0, len(rt.env)+len(rows))
+	for _, o := range rt.env {
+		if m, ok := sets[builtin.OfficerRef{Owner: o.Owner, Officer: o.ID}]; ok {
+			o = o.WithModelSet(m)
+		}
+		list = append(list, o)
+	}
 	states := make(map[string]declaredState, len(rows))
 	for _, r := range rows {
 		st := declaredState{row: r}
@@ -173,6 +191,10 @@ func (s *Server) loadDeclaredRoster(ctx context.Context) ([]officers.Officer, er
 	var moved []officers.Officer
 	for _, o := range old {
 		n, ok := now[o.Key()]
+		// A DB-declared officer whose declaration changed has its cached
+		// backend dropped. An env officer's never is: the only thing a load
+		// changes in one is its model chosen on its page (WithModelSet), which
+		// no backend reads — the pod spec takes it from the roster.
 		if o.FromDB() && (!ok || !reflect.DeepEqual(n, o)) {
 			rt.hq.Forget(o.Key())
 		}
@@ -184,11 +206,39 @@ func (s *Server) loadDeclaredRoster(ctx context.Context) ([]officers.Officer, er
 	// (Backends.Retain): the cache holds the live roster's, no more.
 	rt.hq.Retain(list)
 	rt.declMu.Lock()
-	prev := rt.declared
-	rt.declared, rt.loaded = states, true
+	prev, prevSets, wasLoaded := rt.declared, rt.modelSets, rt.loaded
+	rt.declared, rt.modelSets, rt.loaded = states, sets, true
 	rt.declMu.Unlock()
 	s.logDeclaredChanges(prev, states)
+	for _, l := range modelSetLogLines(rt.env, prevSets, sets, wasLoaded) {
+		s.logger.Print(l)
+	}
 	return moved, nil
+}
+
+// modelSetLogLines is one log line per env officer whose model chosen on its
+// page (now) overrides its declared one — every such officer on the first
+// load (wasLoaded false: the boot), then each one that starts, changes or
+// stops overriding it (against prev) — so the operator sees outside the page
+// that an edit of `model` in the server's settings is not what runs.
+func modelSetLogLines(env []officers.Officer, prev, now map[builtin.OfficerRef]string, wasLoaded bool) []string {
+	var out []string
+	for _, o := range env {
+		if !o.ModelSettable() {
+			continue
+		}
+		ref := builtin.OfficerRef{Owner: o.Owner, Officer: o.ID}
+		m, set := now[ref]
+		p, had := prev[ref]
+		switch {
+		case set && (!wasLoaded || !had || p != m):
+			out = append(out, fmt.Sprintf("officers: %s (owner %d) runs model %q, chosen on its page, over its declared model %q (MUSTER_OFFICERS) until it is cleared there",
+				o.ID, o.Owner, o.WithModelSet(m).Model, o.Model))
+		case !set && had && wasLoaded:
+			out = append(out, fmt.Sprintf("officers: %s (owner %d): the model chosen on its page was cleared; it runs its declared model %q", o.ID, o.Owner, o.Model))
+		}
+	}
+	return out
 }
 
 // logDeclaredChanges logs each DB-declared officer that appeared, went, or
@@ -211,7 +261,7 @@ func (s *Server) logDeclaredChanges(prev, now map[string]declaredState) {
 		}
 		where := "in pods"
 		if st.officer.OnHost() {
-			where = "on host " + st.officer.Host
+			where = "on host " + st.officer.Host + " as " + hostRuntimeName(st.officer.CLI())
 		}
 		s.logger.Printf("officers: %s on: %s, instances %s..%s", who, where, st.officer.InstanceName(1), st.officer.InstanceName(st.officer.MaxInstances))
 	}
@@ -267,6 +317,11 @@ func (s *Server) resolveRuntime(ctx context.Context, d officers.Declaration, sto
 		if r := s.podRuntimeRefusal(); r != "" {
 			return "", "", "it runs in pods, and " + r
 		}
+		if mirror.SpawnRuntimeOr(d.AgentCLI) == mirror.SpawnRuntimeCodex {
+			if r := s.codexRefusal(d.Owner); r != "" {
+				return "", "", "it runs in Codex on muster's servers, and " + r
+			}
+		}
 		return officers.RuntimePod, "", ""
 	case officers.RuntimeHost:
 		if r := s.hostRuntimeRefusal(); r != "" {
@@ -276,6 +331,11 @@ func (s *Server) resolveRuntime(ctx context.Context, d officers.Declaration, sto
 	}
 	_, podInvalid := d.Officer(officers.RuntimePod, "", s.ext.AgentNamespacePrefix)
 	podWhy := s.podRuntimeRefusal()
+	if mirror.SpawnRuntimeOr(d.AgentCLI) == mirror.SpawnRuntimeCodex {
+		// 🔴 NEVER CHOSEN FOR A PERSON: Codex is billed by use there, and by their own
+		// sign-in on a machine. They say so by choosing muster's servers.
+		podWhy = "Codex there is billed by use, so it is used only when you choose muster's servers"
+	}
 	if podWhy == "" && podInvalid == nil {
 		return officers.RuntimePod, "", ""
 	}
@@ -340,7 +400,7 @@ type autoPlacement struct {
 // yet (an officer placed before this) is taken from the host its instance
 // agent rows run on, and stored.
 func (s *Server) autoHostFor(ctx context.Context, d officers.Declaration, stored autoPlacement) (string, string) {
-	opts := s.ownerHostOptions(ctx, d.Owner, d.Repo)
+	opts := s.ownerHostOptions(ctx, d.Owner, mirror.SpawnRuntimeOr(d.AgentCLI), d.Repo)
 	qualifies := func(host string) bool {
 		return slices.ContainsFunc(opts, func(h hostOption) bool { return h.Host == host && h.Qualifies })
 	}
@@ -467,8 +527,10 @@ func (s *Server) hostRuntimeRefusal() string {
 type hostOption struct {
 	Host   string `json:"host"`
 	Online bool   `json:"online"`
-	// Spawnable: it starts Claude Code agents now (hostSpawnable).
+	// Spawnable: it starts agents of the CLI asked about now (hostSpawnable).
 	Spawnable bool `json:"spawnable"`
+	// AgentCLIs is what an officer can run as there now (agent_cli), Claude Code first.
+	AgentCLIs []string `json:"agent_clis,omitempty"`
 	// Closable: it ends an agent window on muster's request (AgentClose), so
 	// muster can scale the officer to zero.
 	Closable bool `json:"closable"`
@@ -487,32 +549,37 @@ type hostOption struct {
 }
 
 // ownerHostOptions is owner's hosts, sorted, each with whether a host officer
-// of repo ("" for none: a scratch directory) could run there and why not.
+// that runs as cli, of repo ("" for none: a scratch directory) could run there and why not.
 // The signals are the ones the host fleet itself refuses a start on
 // (officerFleet.hostStart: online, spawnable, closable), and the host's spawn
 // readiness (hostReadyRefusal: the allow-list, scratch spawns, claude found
 // and logged in) — so auto placement never picks a host whose window would
 // sit at Claude Code's login screen.
-func (s *Server) ownerHostOptions(ctx context.Context, owner int64, repo string) []hostOption {
+func (s *Server) ownerHostOptions(ctx context.Context, owner int64, cli, repo string) []hostOption {
 	if s.ext.Mirror == nil {
 		return nil
 	}
 	repo = strings.TrimSpace(repo)
 	var out []hostOption
 	for _, v := range s.ext.Mirror.Hosts(s.officerPrincipal(ctx, owner)) {
-		h := hostOption{Host: v.Host, Online: v.Online, Spawnable: hostSpawnable(v, mirror.SpawnRuntimeClaude), Closable: v.AgentClose,
+		h := hostOption{Host: v.Host, Online: v.Online, Spawnable: hostSpawnable(v, cli), Closable: v.AgentClose,
 			RepoAllowed: hostRepoAllowed(v, repo)}
 		if r := v.SpawnReady; r != nil {
 			h.Scratch, h.Claude, h.Login = r.Scratch, r.Claude, r.Login
 		}
-		ready := hostReadyRefusal(v, repo, true)
+		for _, as := range mirror.StandingRuntimes(mirror.SpawnKindOfficer) {
+			if hostRunsAs(v, as) {
+				h.AgentCLIs = append(h.AgentCLIs, as)
+			}
+		}
+		ready := hostReadyRefusal(v, cli, repo, true)
 		switch {
 		case !v.Online:
 			h.Reason = "not connected"
 		case !h.Spawnable && ready != "":
 			h.Reason = ready
 		case !h.Spawnable:
-			h.Reason = "it does not start Claude Code agents (it needs a current muster-mirror with -interactive and -agent-spawn)"
+			h.Reason = "it does not start " + hostRuntimeName(cli) + " agents (it needs a current muster-mirror with -interactive and -agent-spawn)"
 		case !h.Closable:
 			h.Reason = "it does not close windows (an older muster-mirror), so muster could never scale an officer there to zero"
 		case ready != "":
@@ -532,7 +599,9 @@ type runtimeOptions struct {
 		Available bool   `json:"available"`
 		Reason    string `json:"reason,omitempty"`
 	} `json:"pod"`
-	Hosts []hostOption `json:"hosts"`
+	// PodCodex: on muster's servers it may run in Codex, billed by use (codexRefusal).
+	PodCodex bool         `json:"pod_codex,omitempty"`
+	Hosts    []hostOption `json:"hosts"`
 	// HostReason is why no host officer can run on this server at all.
 	HostReason string `json:"host_reason,omitempty"`
 	// Auto is what "runtime": "auto" resolves to now, for an officer of repo.
@@ -548,18 +617,19 @@ type runtimeOptions struct {
 // rule remembers nothing for it.
 const runtimeProbeSlug = "probe-probe"
 
-func (s *Server) runtimeOptionsFor(ctx context.Context, owner int64, repo string) runtimeOptions {
+func (s *Server) runtimeOptionsFor(ctx context.Context, owner int64, cli, repo string) runtimeOptions {
 	var out runtimeOptions
 	out.Pod.Reason = s.podRuntimeRefusal()
 	out.Pod.Available = out.Pod.Reason == ""
+	out.PodCodex = out.Pod.Available && s.codexRefusal(owner) == ""
 	out.HostReason = s.hostRuntimeRefusal()
-	out.Hosts = s.ownerHostOptions(ctx, owner, repo)
+	out.Hosts = s.ownerHostOptions(ctx, owner, mirror.SpawnRuntimeOr(cli), repo)
 	if out.Hosts == nil {
 		out.Hosts = []hostOption{}
 	}
 	// 🔴 THE ONE AUTO RULE: what the wake loop's roster load resolves a stored
 	// "auto" to (resolveRuntime), asked of a probe declaration of repo.
-	probe := officers.Declaration{ID: "probe:probe", Owner: owner, Runtime: officers.RuntimeAuto, Repo: strings.TrimSpace(repo), InstanceSlug: runtimeProbeSlug}
+	probe := officers.Declaration{ID: "probe:probe", Owner: owner, Runtime: officers.RuntimeAuto, AgentCLI: cli, Repo: strings.TrimSpace(repo), InstanceSlug: runtimeProbeSlug}
 	out.Auto.Runtime, out.Auto.Host, out.Auto.Reason = s.resolveRuntime(ctx, probe, autoPlacement{})
 	return out
 }
@@ -568,7 +638,7 @@ func (s *Server) handleOfficerRuntimeOptions(w http.ResponseWriter, r *http.Requ
 	if !s.requireDeclared(w) {
 		return
 	}
-	s.writeJSON(w, http.StatusOK, s.runtimeOptionsFor(r.Context(), adminOwner(r), r.URL.Query().Get("repo")))
+	s.writeJSON(w, http.StatusOK, s.runtimeOptionsFor(r.Context(), adminOwner(r), strings.TrimSpace(r.URL.Query().Get("agent_cli")), r.URL.Query().Get("repo")))
 }
 
 // --- the views ----------------------------------------------------------------
@@ -585,10 +655,12 @@ type declaredOfficerView struct {
 	Backend   string `json:"backend"`
 	// Runtime is what is declared (pod, host or auto); RunsOn is where it
 	// runs now ("" when it does not, Reason says why).
-	Runtime      string   `json:"runtime"`
-	Host         string   `json:"host,omitempty"`
-	RunsOn       string   `json:"runs_on,omitempty"`
-	RunsOnHost   string   `json:"runs_on_host,omitempty"`
+	Runtime    string `json:"runtime"`
+	Host       string `json:"host,omitempty"`
+	RunsOn     string `json:"runs_on,omitempty"`
+	RunsOnHost string `json:"runs_on_host,omitempty"`
+	// AgentCLI is what its instances run as on a machine: "claude" or "codex".
+	AgentCLI     string   `json:"agent_cli"`
 	Running      bool     `json:"running"`
 	Reason       string   `json:"reason,omitempty"`
 	Repo         string   `json:"repo,omitempty"`
@@ -598,6 +670,16 @@ type declaredOfficerView struct {
 	IdleAfter    string   `json:"idle_scale_to_zero_after"`
 	PollInterval string   `json:"poll_interval"`
 	Model        string   `json:"model,omitempty"`
+	// ModelChosen: Model is the one chosen on the page of an officer this
+	// server's settings declare (officer_defs.model_set), over its declared
+	// DeclaredModel. ModelSettable: its model can be chosen on its page at all
+	// (officers.Officer.ModelSettable). The page reads them.
+	ModelChosen   bool   `json:"model_chosen,omitempty"`
+	DeclaredModel string `json:"-"`
+	ModelSettable bool   `json:"-"`
+	// noRecord: an env officer with no def in the store, so nothing on its
+	// page can hold a chosen model (Change model is not offered).
+	noRecord     bool
 	InstanceSlug string   `json:"instance_slug"`
 	Instances    []string `json:"instances"`
 	// Paused, Mode and EscalateTo are its def's (nil Paused: an env officer
@@ -630,9 +712,12 @@ func viewOfDeclared(st declaredState) declaredOfficerView {
 	f := st.row.Fields
 	paused := !st.row.Enabled
 	v := declaredOfficerView{ID: st.row.Officer, Owner: st.row.Owner, ManagedBy: officers.ManagedByDB, Name: st.row.TypeName,
-		Backend: officers.BackendBuiltin, Runtime: f.Runtime, Host: f.Host, Reason: st.reason, Repo: f.Repo,
-		Connectors: noneIfNil(f.Connectors), ReadRepos: noneIfNil(f.ReadRepos), MaxInstances: f.MaxInstances, Model: f.Model,
-		InstanceSlug: f.InstanceSlug, Paused: &paused, Mode: st.row.Mode, EscalateTo: st.row.EscalateTo, Instances: []string{}}
+		Backend: officers.BackendBuiltin, Runtime: f.Runtime, Host: f.Host, AgentCLI: mirror.SpawnRuntimeOr(f.AgentCLI), Reason: st.reason, Repo: f.Repo,
+		Connectors: noneIfNil(f.Connectors), ReadRepos: noneIfNil(f.ReadRepos), MaxInstances: f.MaxInstances, Model: cmp.Or(officers.ContainerCodexModel(f.Runtime, f.AgentCLI, f.Model), f.Model),
+		InstanceSlug: f.InstanceSlug, Paused: &paused, Mode: st.row.Mode, EscalateTo: st.row.EscalateTo, Instances: []string{},
+		// A declared officer's model is its declaration's, which runs on one
+		// model unless it runs on a machine (its own default).
+		ModelSettable: f.Runtime != officers.RuntimeHost}
 	v.IdleAfter, v.PollInterval = officers.DefaultIdleAfter.String(), officers.DefaultPollInterval.String()
 	if f.MaxInstances == 0 {
 		v.MaxInstances = officers.DefaultMaxInstances
@@ -650,12 +735,18 @@ func viewOfDeclared(st declaredState) declaredOfficerView {
 }
 
 // viewOfEnv is env officer o, read-only; d is its def when the built-in store
-// has one (its switch).
+// has one (its switch, and the model chosen on its page: WithModelSet, the
+// rule the roster applies too).
 func viewOfEnv(o officers.Officer, d *builtin.DefInfo) declaredOfficerView {
-	v := declaredOfficerView{ID: o.ID, Owner: o.Owner, ManagedBy: officers.ManagedByEnv, ReadOnly: true, Backend: o.BackendKind(),
-		Runtime: o.RuntimeKind(), Host: o.Host, RunsOn: o.RuntimeKind(), RunsOnHost: o.Host, Running: true, Repo: o.Repo,
+	declared := o.Model
+	chosen := false
+	if d != nil && d.ModelSet != nil && o.ModelSettable() {
+		o, chosen = o.WithModelSet(*d.ModelSet), true
+	}
+	v := declaredOfficerView{ModelChosen: chosen, DeclaredModel: declared, ModelSettable: o.ModelSettable(), noRecord: d == nil, ID: o.ID, Owner: o.Owner, ManagedBy: officers.ManagedByEnv, ReadOnly: true, Backend: o.BackendKind(),
+		Runtime: o.RuntimeKind(), Host: o.Host, AgentCLI: o.CLI(), RunsOn: o.RuntimeKind(), RunsOnHost: o.Host, Running: true, Repo: o.Repo,
 		Connectors: noneIfNil(o.Connectors), ReadRepos: noneIfNil(o.ReadRepos), MaxInstances: o.MaxInstances, IdleAfter: o.IdleAfter.String(),
-		PollInterval: o.PollInterval.String(), Model: o.Model, InstanceSlug: o.AgentSlug(), Instances: instanceNames(o)}
+		PollInterval: o.PollInterval.String(), Model: cmp.Or(o.CodexModel(), o.Model), InstanceSlug: o.AgentSlug(), Instances: instanceNames(o)}
 	if d != nil {
 		paused := !d.Enabled
 		v.Paused, v.Mode, v.EscalateTo = &paused, d.Mode, d.EscalateTo
@@ -784,6 +875,7 @@ type declaredIn struct {
 	Policy       json.RawMessage `json:"policy"`
 	Runtime      string          `json:"runtime"`
 	Host         string          `json:"host"`
+	AgentCLI     string          `json:"agent_cli"`
 	Repo         string          `json:"repo"`
 	Connectors   []string        `json:"connectors"`
 	ReadRepos    []string        `json:"read_repos"`
@@ -851,11 +943,43 @@ func minderTeamRefusal(team bool, policy json.RawMessage) error {
 	return fieldError("policy", "a team's officer cannot mind sessions: only a person's stopped sessions are minded (the session_minder permission does nothing on a team officer)")
 }
 
+// starterPromptsRefusal refuses a declared officer's policy without its
+// starter prompts (builtin.CheckStarterPrompts), as a field error of
+// builtin.PolicyStarterPrompts. A create always writes its type's policy, so
+// it always needs them; a replace only when it carries a policy — one without
+// keeps the stored policy (putTypeTx), and a type stored before starter
+// prompts existed keeps running. Every door that writes a declared officer
+// asks this (createDeclared, updateDeclared).
+func starterPromptsRefusal(policy json.RawMessage, create bool) error {
+	if !create && len(policy) == 0 {
+		return nil
+	}
+	if err := builtin.CheckStarterPrompts(policy); err != nil {
+		return fieldError(builtin.PolicyStarterPrompts, err.Error())
+	}
+	return nil
+}
+
+// typePolicyRefusal is every refusal of a declared officer's type policy:
+// its starter prompts (starterPromptsRefusal), then its kpis
+// (metrics.CheckKPIs: at most metrics.MaxKPIs registry names, an unknown
+// name refused), as a field error of metrics.PolicyKPIs. Every door that
+// writes a declared officer asks this (createDeclared, updateDeclared).
+func typePolicyRefusal(policy json.RawMessage, create bool) error {
+	if err := starterPromptsRefusal(policy, create); err != nil {
+		return err
+	}
+	if err := metrics.CheckKPIs(policy); err != nil {
+		return fieldError(metrics.PolicyKPIs, err.Error())
+	}
+	return nil
+}
+
 // declaration is in as owner's declaration of id with slug (the durations
 // parsed, the runtime defaulted to auto), or the field it refuses.
 func (in declaredIn) declaration(owner int64, id, slug string) (officers.Declaration, error) {
 	d := officers.Declaration{ID: strings.TrimSpace(id), Owner: owner, Runtime: strings.TrimSpace(in.Runtime), Host: strings.TrimSpace(in.Host),
-		Repo: strings.TrimSpace(in.Repo), Connectors: in.Connectors, ReadRepos: in.ReadRepos, MaxInstances: in.MaxInstances,
+		AgentCLI: mirror.SpawnRuntimeOr(strings.TrimSpace(in.AgentCLI)), Repo: strings.TrimSpace(in.Repo), Connectors: in.Connectors, ReadRepos: in.ReadRepos, MaxInstances: in.MaxInstances,
 		Model: strings.TrimSpace(in.Model), InstanceSlug: slug}
 	if d.Runtime == "" {
 		d.Runtime = officers.RuntimeAuto
@@ -1303,6 +1427,9 @@ func (s *Server) createDeclared(ctx context.Context, owner int64, team bool, in 
 	if err := minderTeamRefusal(team, in.Policy); err != nil {
 		return builtin.DeclaredRow{}, declaredInvalid{err}
 	}
+	if err := typePolicyRefusal(in.Policy, true); err != nil {
+		return builtin.DeclaredRow{}, declaredInvalid{err}
+	}
 	row, err := s.officerStore.CreateDeclared(ctx, owner, s.declaredWriteOf(in, d), slugs)
 	if err != nil {
 		return builtin.DeclaredRow{}, err
@@ -1391,6 +1518,9 @@ func (s *Server) updateDeclared(ctx context.Context, owner int64, team bool, id 
 		return refused(err)
 	}
 	if err := minderTeamRefusal(team, in.Policy); err != nil {
+		return declaredInvalid{err}
+	}
+	if err := typePolicyRefusal(in.Policy, false); err != nil {
 		return declaredInvalid{err}
 	}
 	before, _ := s.officerRT.declaredView(owner, id)

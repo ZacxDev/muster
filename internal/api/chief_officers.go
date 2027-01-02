@@ -35,6 +35,10 @@ import (
 //	chief_officer_confirm_card  ACT: a confirm card in the owner's chat — the
 //	                            ONLY way the chief reaches an approval
 //
+// The set is chiefOfficerTools, and isChiefOfficerTool is the one test of it
+// (dispatchAgentTool routes through it; TestTheChiefOfficerToolSetIsOneSet
+// pins it to chiefOfficerToolDefs).
+//
 // Operator decision: the chief gets full control of its owner's officers —
 // but an approval of outbound work is never the chief's to make.
 //
@@ -72,7 +76,7 @@ import (
 // — a held officer still answers.
 // ---------------------------------------------------------------------------
 
-// The chief's officer tools.
+// The chief's officer tools (the set: chiefOfficerTools).
 const (
 	chiefOfficersListTool    = "chief_officers_list"
 	chiefOfficerReadTool     = "chief_officer_read"
@@ -295,14 +299,13 @@ func chiefOfficerToolDefs() []agents.ToolDef {
 	}
 }
 
-// isChiefOfficerTool reports whether name is one of the chief's officer tools.
-func isChiefOfficerTool(name string) bool {
-	switch name {
-	case chiefOfficersListTool, chiefOfficerReadTool, chiefOfficerMessageTool, chiefOfficerControlTool, chiefOfficerScheduleTool, chiefOfficerCardTool:
-		return true
-	}
-	return false
-}
+// chiefOfficerTools are the chief's officer tools: THE set.
+// isChiefOfficerTool is the one test of it (dispatchAgentTool asks it), and
+// TestTheChiefOfficerToolSetIsOneSet pins it to chiefOfficerToolDefs.
+var chiefOfficerTools = []string{chiefOfficersListTool, chiefOfficerReadTool, chiefOfficerMessageTool, chiefOfficerControlTool, chiefOfficerScheduleTool, chiefOfficerCardTool}
+
+// isChiefOfficerTool reports whether name is one of chiefOfficerTools.
+func isChiefOfficerTool(name string) bool { return slices.Contains(chiefOfficerTools, name) }
 
 // dispatchChiefOfficerTool runs chief officer tool name for the chief a.
 // dispatchAgentTool, its one caller, has re-checked a is the acting chief and
@@ -617,7 +620,7 @@ func (s *Server) toolChiefOfficerControl(ctx context.Context, a agents.Agent, in
 		// cap holds it even if the budget is spent while it waits — and the
 		// owner's page Run now keeps getting past the cap.
 		now := s.officerNow()
-		if budget, _ := s.officerBudgetOf(t.octx, t.sc.Owner, t.view.ID, now); budget > 0 {
+		if budget := s.officerBudgetOf(t.octx, t.sc.Owner, t.view.ID, now).today; budget > 0 {
 			if spent, read := s.officerSpentToday(t.octx, t.sc.Owner, t.view.ID, now); !read || spent >= budget {
 				return toolErr("its daily budget is spent ($%.2f of $%.2f), so you cannot run it now: your owner can, or can raise its cap for today, on the officer's page", spent, budget)
 			}
@@ -886,17 +889,17 @@ func chiefActionWords(e users.AuditEntry) string {
 
 // chiefActionEntryHTML is one chief act's timeline entry: what it did in
 // words, a message's text (cut), and the record behind an ⓘ.
-func chiefActionEntryHTML(e users.AuditEntry, fresh bool) string {
+func chiefActionEntryHTML(e users.AuditEntry, fresh bool, now time.Time) string {
 	esc := html.EscapeString
 	id := strconv.FormatInt(e.ID, 10)
-	var b strings.Builder
-	b.WriteString(`<li class="flex flex-col gap-1 py-3" data-timeline-entry="chief" data-timeline-chief="` + esc(strings.TrimPrefix(e.Action, users.ChiefOfficerActionPrefix)) + `">` +
-		entryHead(chiefActionWords(e), e.At, fresh))
+	c := activityCard{id: "chief-" + id, attrs: `data-timeline-entry="chief" data-timeline-chief="` + esc(strings.TrimPrefix(e.Action, users.ChiefOfficerActionPrefix)) + `"`,
+		kind: "Chief", title: chiefActionWords(e), at: e.At, fresh: fresh, now: now}
 	if text, _ := e.Detail["text"].(string); text != "" {
-		b.WriteString(`<p class="whitespace-pre-wrap break-words text-sm text-fg2" data-timeline-body>` + esc(text) + `</p>`)
+		c.summary = text
+		c.detail = `<p class="whitespace-pre-wrap break-words text-sm text-fg" data-timeline-body>` + esc(text) + `</p>`
 	}
 	agent, _ := e.Detail["chief_agent"].(string)
-	b.WriteString(`<div class="flex justify-end">` + ui.InfoSheetHTML(ui.InfoSheet{ID: "timeline-chief-" + id + "-info", Label: "Details of this entry", Heading: "Details",
-		Lead: "What muster records for it:", Code: e.Action + " · audit " + id + " · agent " + agent + " · via " + e.Via}) + `</div></li>`)
-	return b.String()
+	c.sheet = ui.InfoSheet{ID: "timeline-chief-" + id + "-info", Label: "Details of this entry", Heading: "Details",
+		Lead: "What muster records for it:", Code: e.Action + " · audit " + id + " · agent " + agent + " · via " + e.Via}
+	return activityCardHTML(c)
 }

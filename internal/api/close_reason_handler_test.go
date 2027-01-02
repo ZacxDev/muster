@@ -112,14 +112,8 @@ func (l smallListener) Accept() (net.Conn, error) {
 	return c, err
 }
 
-// streamServer is a server over m whose log the test reads, with the page
-// write timeout shortened to 300 ms and small socket buffers.
-func streamServer(t *testing.T, m Mirror) (*Server, *httptest.Server, *lockedLog) {
-	t.Helper()
-	return streamServerWith(t, m, nil)
-}
-
-// streamServerWith is streamServer whose every request carries set
+// streamServerWith is a server over m whose log the test reads, with small
+// socket buffers, whose every request carries set
 // (withSocketSettings), with a 300 ms write bound unless set names one: every
 // socket and write its handlers make — a beat included — use it, and no socket
 // from any other test's server can.

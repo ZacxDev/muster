@@ -280,6 +280,47 @@ func TestTheOwnersResponsesHaveALinksLimits(t *testing.T) {
 	}
 }
 
+// TestTheOwnerAnswersPastEveryLinkCap: the OWNER's own view, through its real
+// routes and store, takes 300 submits in a minute and refuses the 301st (429,
+// spoken to the owner, never "through this link"), and no lifetime cap holds
+// it: with a link's caps lowered to 2 responses and 1 file, the owner records
+// 300 responses and 2 files, while a share link of the same page is still
+// refused at its 3rd response (409).
+func TestTheOwnerAnswersPastEveryLinkCap(t *testing.T) {
+	defer func(a, u int) { pages.MaxResponsesPerLink, pages.MaxUploadsPerLink = a, u }(pages.MaxResponsesPerLink, pages.MaxUploadsPerLink)
+	pages.MaxResponsesPerLink, pages.MaxUploadsPerLink = 2, 1
+	f := newPageFixture(t)
+	id := f.create(t, f.agent, "Fast answers", formBlocks)
+	for i := 1; i <= 300; i++ {
+		if w := f.ownerSubmit(t, id, 1, "q1", `{"answer":"a"}`, f.ownerHdr()); w.Code != http.StatusOK {
+			t.Fatalf("the owner's submit %d of 300 within the minute: %d %s", i, w.Code, w.Body.String())
+		}
+	}
+	w := f.ownerSubmit(t, id, 1, "q1", `{"answer":"a"}`, f.ownerHdr())
+	if w.Code != http.StatusTooManyRequests || strings.Contains(w.Body.String(), "link") {
+		t.Fatalf("the owner's 301st submit within the minute: %d %s; want 429 not naming a link", w.Code, w.Body.String())
+	}
+	for i := 1; i <= 2; i++ {
+		if w := f.ownerUpload(t, id, 1, "u1", "mine.txt", []byte("owner file"), f.ownerHdr()); w.Code != http.StatusOK {
+			t.Fatalf("the owner's file %d, past a link's 1: %d %s", i, w.Code, w.Body.String())
+		}
+	}
+	rs, err := f.pages.Responses(f.as(f.owner, authz.ViaSession), id, 0, 500)
+	if err != nil || len(rs) != 302 {
+		t.Fatalf("%d responses stored (%v); want the owner's 300 submits and 2 files", len(rs), err)
+	}
+	// The control: a share link of the same page keeps every cap.
+	l := f.liveLink(t, f.owner, id)
+	for i := 1; i <= 2; i++ {
+		if w := f.submit(t, l.Token, "q1", `{"answer":"a"}`); w.Code != http.StatusOK {
+			t.Fatalf("the link's submit %d under its cap: %d %s", i, w.Code, w.Body.String())
+		}
+	}
+	if w := f.submit(t, l.Token, "q1", `{"answer":"a"}`); w.Code != http.StatusConflict {
+		t.Fatalf("the link's 3rd submit, past its cap of 2: %d %s; want 409", w.Code, w.Body.String())
+	}
+}
+
 // TestAnOldVersionsSubmitAnswersThatVersion: the owner viewing ?v=1 of a page
 // whose current version is 2 sends against version 1 — checked against ITS
 // components and recorded with its number (the old-version rule: record, as
@@ -384,7 +425,7 @@ func TestNothingTheOwnerSeesSaysPreview(t *testing.T) {
 }
 
 // TestTheOwnersHeaderHasCrumbsTheTitlePopoverAndShare: the owner's view of
-// their own page draws "Pages ›" (a link to /pages) before the title, the
+// their own page draws "Pages ›" (the page switcher's button) before the title, the
 // title as its popover's button — the whole title, "Page #<id> · v<n> ·
 // updated …" and Copy ID — and Share at the header's end; a link's viewer
 // gets the brand and the title, none of them.
@@ -395,11 +436,15 @@ func TestTheOwnersHeaderHasCrumbsTheTitlePopoverAndShare(t *testing.T) {
 	sid := strconv.FormatInt(id, 10)
 	view := f.get(t, "/pages/"+sid+"/view", f.ownerHdr()).Body.String()
 	for _, want := range []string{
-		`<nav class="crumbs" aria-label="Breadcrumb" data-page-crumbs><a class="cr" href="/pages" data-page-crumb>Pages</a><span class="sep" aria-hidden="true">›</span></nav>` +
+		`<nav class="crumbs" aria-label="Breadcrumb" data-page-crumbs>` +
+			`<button type="button" class="cr psw-btn" data-page-crumb data-page-switcher-open aria-haspopup="dialog" aria-expanded="false" aria-controls="page-switcher" aria-label="Pages: switch to another page" title="Switch page" aria-keyshortcuts="Control+K Meta+K">Pages<svg class="cv" viewBox="0 0 12 12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>` +
+			`<span class="sep" aria-hidden="true">›</span></nav>` +
 			`<button type="button" class="t" data-page-title title="` + title + `" aria-haspopup="dialog" aria-expanded="false" aria-controls="page-about">` + title + `</button>`,
 		`<p class="ft" data-page-about-title>` + title + `</p><p class="meta" data-page-about-meta>Page #` + sid + ` · v1 · updated <time data-plain-when="`,
 		`<button type="button" data-copy-page-id="` + sid + `">Copy ID</button>`,
 		`<form method="POST" action="/pages/` + sid + `/share" class="contents"><button type="submit" data-page-share="" data-page-id="` + sid + `"`,
+		`aria-label="Share “` + title + `”" title="Share. Posted in a chat, the link shows the page&#39;s title on a plain card." data-share-shows="Posted in a chat, the link shows the page&#39;s title on a plain card."><svg `,
+		`<a class="psw-all" href="/pages" data-page-switcher-all>All pages</a>`,
 	} {
 		if !strings.Contains(view, want) {
 			t.Errorf("the owner's view lacks %q", want)
@@ -444,7 +489,7 @@ func TestTheChipIsTheOwnersAndListsTheVersions(t *testing.T) {
 		t.Errorf("the version popover spells a UTC clock")
 	}
 	for _, want := range []string{
-		`aria-label="Version 2: show versions">v2 <span aria-hidden="true">▾</span></button>`,
+		`aria-label="Version 2: show versions">v2<svg class="cv" viewBox="0 0 12 12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>`,
 		`<li><a href="/pages/` + sid + `/view?v=2" data-version-link="2" aria-current="page">Version 2<span class="w">current · ` + made[2] + `</span></a></li>` +
 			`<li><a href="/pages/` + sid + `/view?v=1" data-version-link="1">Version 1<span class="w">` + made[1] + `</span></a></li></ul>`,
 		`<a href="/pages/` + sid + `" data-page-details>Page details</a>`,
@@ -457,7 +502,7 @@ func TestTheChipIsTheOwnersAndListsTheVersions(t *testing.T) {
 	}
 	old := f.get(t, "/pages/"+sid+"/view?v=1", f.ownerHdr()).Body.String()
 	for _, want := range []string{
-		`aria-label="Version 1: show versions">v1 <span`,
+		`aria-label="Version 1: show versions">v1<svg `,
 		`<li><a href="/pages/` + sid + `/view?v=2" data-version-link="2">Version 2<span class="w">current · `,
 		`<li><a href="/pages/` + sid + `/view?v=1" data-version-link="1" aria-current="page">Version 1<span`,
 		`src="/pages/` + sid + `/versions/1/content"`, `base="/pages/` + sid + `/versions/1"`,

@@ -288,7 +288,7 @@ func TestNoTopLayerOfAChatSpellsMustersPlumbing(t *testing.T) {
 	t.Run("claude code session", func(t *testing.T) {
 		task, reqR := msg, req
 		task.RouteID, reqR.RouteID = "rt_8f51ffceb101b6c0faaf3b9c", "rt_8f51ffceb101b6c0faaf3b9d"
-		reqText, msgText, taskText := renderRoutedRequest(reqR, owner, nonce), renderRoutedMessageBy(routedByChief, msg, p, m, nonce), renderRoutedTask(routedByChief, task, n, nonce)
+		reqText, msgText, taskText := renderRoutedRequest(reqR, owner, nil, nonce), renderRoutedMessageBy(routedByChief, msg, p, m, nonce), renderRoutedTask(routedByChief, task, n, nonce)
 		_, onRecord := pastedRoutes(map[string]plugins.Route{reqText: reqR, msgText: msg, taskText: task})
 		page := mirrorChatHTMLWith(onRecord, []cctranscript.Event{
 			{Kind: cctranscript.KindPrompt, Line: 3, Text: reqText},
@@ -383,7 +383,7 @@ func TestARoutedBlockReadsBackWhatTheRendererWrote(t *testing.T) {
 		text string
 		want plugins.RoutedBlock
 	}{
-		"request":         {renderRoutedRequest(req, owner, nonce), plugins.RoutedBlock{Via: plugins.RoutedViaChief, RouteID: id, Kind: plugins.RoutedKindRequest, Body: "Please also log each retry.", OwnerTyped: "ask heron to log each retry"}},
+		"request":         {renderRoutedRequest(req, owner, nil, nonce), plugins.RoutedBlock{Via: plugins.RoutedViaChief, RouteID: id, Kind: plugins.RoutedKindRequest, Body: "Please also log each retry.", OwnerTyped: "ask heron to log each retry"}},
 		"message, chief":  {renderRoutedMessageBy(routedByChief, msg, p, m, nonce), msgWant(plugins.RoutedViaChief)},
 		"message, owner":  {renderRoutedMessageBy(routedByOwner, msg, p, m, nonce), msgWant(plugins.RoutedViaOwner)},
 		"message, thread": {renderRoutedMessageBy(routedByThread, msg, p, m, nonce), msgWant(plugins.RoutedViaThread)},
@@ -522,7 +522,7 @@ func TestARoutedPasteIsACardOnlyWhenOnRecord(t *testing.T) {
 	}
 	// The one wiring: the view's check is the server's, and the server's ends
 	// in routedPasteMatches.
-	assertCallers(t, ".", "routedPasteOnRecord", []string{"mirror_view.go:handleMirrorViewWS"})
+	assertCallers(t, ".", "routedPasteOnRecord", []string{"mirror_view.go:serveMirrorViewStream"})
 	assertCallers(t, ".", "routedPasteMatches", []string{"route_answer_cards.go:routedPasteOnRecord"})
 }
 
@@ -547,7 +547,7 @@ func TestAPluginCannotNameItselfAsMuster(t *testing.T) {
 // other, so the card shows both.
 func TestARequestCardShowsWhatTheOwnerTypedAndWhatTheChiefRelayed(t *testing.T) {
 	req, _, _, _, _, owner := chatFixtureRoute()
-	text := renderRoutedRequest(req, owner, "0123456789abcdef")
+	text := renderRoutedRequest(req, owner, nil, "0123456789abcdef")
 	_, onRecord := pastedRoutes(map[string]plugins.Route{text: req})
 	page := mirrorChatHTMLWith(onRecord, []cctranscript.Event{{Kind: cctranscript.KindPrompt, Line: 2, Text: text}})
 	for _, want := range []string{
@@ -755,5 +755,5 @@ func TestAResumedViewStillDrawsAReplayAsABubble(t *testing.T) {
 	if !strings.Contains(draw(bare, fixturePromptAt.Add(time.Hour)), `data-routed-card="prompt"`) {
 		t.Error("CONTROL: with nothing restored the replay is not a card — the test cannot see the checkpoint")
 	}
-	assertCallers(t, ".", "RestoreRoutedSeen", []string{"mirror_view.go:handleMirrorViewWS"})
+	assertCallers(t, ".", "RestoreRoutedSeen", []string{"mirror_view.go:serveMirrorViewStream"})
 }

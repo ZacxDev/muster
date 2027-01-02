@@ -169,7 +169,7 @@ const CredentialsTitle = "Your AI accounts"
 
 func (s *Server) renderCredentials(w http.ResponseWriter, r *http.Request, code int, notice, problem string) {
 	var b strings.Builder
-	b.WriteString(`<div class="flex flex-col gap-4" data-credentials-page>`)
+	b.WriteString(`<div class="flex min-w-0 flex-col gap-4" data-credentials-page><div class="` + ui.NavCardGridClass + `">`)
 	b.WriteString(`<section ` + credCard + `><h1 class="text-balance text-base font-semibold text-fg">` + CredentialsTitle + `</h1>`)
 	if notice != "" {
 		b.WriteString(`<p role="status" class="text-sm text-fg">` + html.EscapeString(notice) + `</p>`)
@@ -190,13 +190,13 @@ func (s *Server) renderCredentials(w http.ResponseWriter, r *http.Request, code 
 			ui.InfoSheetHTML(ui.SetupSheet("credentials-setup", "How to turn on saving AI accounts",
 				"Set this in the server's .env and restart muster:", credentialStoreVariable(s), admin)) + `</div>` + link + `</section>`)
 	case s.ext.Credentials.UsesEnvironment(r.Context(), callerID(r.Context())):
-		b.WriteString(`<p class="text-sm text-fg2" data-credentials-environment>Your agents use the credentials this server is configured with (its Claude accounts and OpenRouter key). There is nothing to add here.</p></section>`)
+		b.WriteString(`<p class="text-sm text-fg2" data-credentials-environment>Your agents use this server's own AI accounts, so there is nothing to add here.</p></section>`)
 	default:
 		b.WriteString(`<p class="text-sm text-fg2">Your agents run only on the credentials you add here. Each is stored encrypted and is never shown again.</p></section>`)
 		s.writeCredentialSections(&b, r)
 	}
 	s.writeCCUsageSection(&b, r)
-	b.WriteString(`<a href="/account" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to account</a></div>`)
+	b.WriteString(`</div><a href="/account" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to account</a></div>`)
 	s.writeNavDocument(w, r, code, CredentialsTitle, ui.NavAccount, true, b.String())
 }
 

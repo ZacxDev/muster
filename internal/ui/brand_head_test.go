@@ -59,15 +59,22 @@ func brandedDocuments(b Brand) map[string]func(io.Writer) error {
 		"AppPage": func(w io.Writer) error {
 			return AppPage(sampleAppPageView(NavChrome{Feat: feat})).Render(w)
 		},
+		"SessionLinkPage": func(w io.Writer) error {
+			return SessionLinkPage(SessionLinkView{Brand: b, Self: "/w/x", TerminalWS: "/w/x/terminal/ws"}).Render(w)
+		},
 		"StepUpFormPage": func(w io.Writer) error {
 			return StepUpFormPage(StepUpFormView{Action: "/mirror/confirm-send", BackHref: "/agents", Window: "12 hours", Brand: b}).Render(w)
 		},
 		"SendQueueRetryConfirmPage": func(w io.Writer) error {
 			return SendQueueRetryConfirmPage("/send-queue/7/retry", "confirm", "Again?", "/agents", b).Render(w)
 		},
+		"PreviewChatPage": func(w io.Writer) error {
+			return PreviewChatPage(PreviewChatView{Origin: "https://p-aaaaaaaaaaaaaaaaaaaaaaaaaa.preview.example.net", SetUp: true, Brand: b}).Render(w)
+		},
 		"SendAgainPage": func(w io.Writer) error {
 			return SendAgainPage(SendAgainView{Action: "/send-queue/7/send-now", Button: "Send it now anyway", BackHref: "/agents", Brand: b}).Render(w)
 		},
+		"NavFramePage": func(w io.Writer) error { return RenderNavFrame(w, feat, NavPages) },
 		"NavDocument": func(w io.Writer) error {
 			return RenderNavDocument(w, NavDocumentView{Title: "Plugins", Feat: feat, Main: `<section><h1>Plugins</h1></section>`})
 		},
@@ -199,8 +206,8 @@ func TestDocumentHeadsHaveOneSpelling(t *testing.T) {
 	want := []string{
 		// DocHeadHTML: internal/api's hand-written documents (writeAuthDocument),
 		// held from that side by TestEveryHandWrittenDocumentDrawsDocHead.
-		"AgentDetailPage", "AgentTerminalPage", "AppPage", "DocHeadHTML", "MirrorViewPage", "NavDocument", "SendAgainPage",
-		"SendQueueRetryConfirmPage", "StepUpFormPage", "TaskDetailPage", "TaskNotFoundPage", "shell",
+		"AgentDetailPage", "AgentTerminalPage", "AppPage", "DocHeadHTML", "MirrorViewPage", "NavDocument", "NavFramePage", "PreviewChatPage", "SendAgainPage",
+		"SendQueueRetryConfirmPage", "SessionLinkPage", "StepUpFormPage", "TaskDetailPage", "TaskNotFoundPage", "shell",
 	}
 	if got := callersOf(t, ".", "docHead"); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("docHead is called from %v, want %v", got, want)

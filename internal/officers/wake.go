@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/llmproxy"
 	"github.com/ZacxDev/muster/internal/metrics"
 	"github.com/ZacxDev/muster/internal/provision"
 )
@@ -302,13 +303,30 @@ type Observation struct {
 	BudgetRead bool
 	// Spent is the officer's spend today in USD, when BudgetRead.
 	Spent float64
-	// Budget is the daily budget the pass held it to, in USD: the declared
-	// daily_budget_usd, or its owner's raise for today
-	// (Officer.WithRaisedCap). 0 with no budget.
+	// Budget is the daily budget the pass held it to, in USD
+	// (Officer.DailyBudget: the limit set on its page, else the declared
+	// daily_budget_usd, raised by its owner's raise for today). 0 with no
+	// budget.
 	Budget float64
 	// SpendUnreadable: the officer has a daily budget and its spend could not
 	// be read this pass (then OverBudget, fail closed).
 	SpendUnreadable bool
+	// LLMOverBudget: the POOL is on the LLM proxy (Officer.PoolLLM) and its
+	// spend today, as the proxy's store books it, has reached the block's
+	// daily_budget_usd (llmproxy.BudgetSpent, the rule the proxy refuses on),
+	// or could not be read (LLMSpendUnreadable: fail closed, this pool only).
+	// Then NO item is work for the pool, not even one that bypasses the
+	// officer's own budget: the proxy refuses every request of the pool,
+	// whatever item it is for, so a woken instance could do nothing.
+	LLMOverBudget bool
+	// LLMSpendRead: the pool's proxy spend was read (LLMSpent is it).
+	LLMSpendRead bool
+	// LLMSpent and LLMBudget are the pool's proxy spend today and its block's
+	// daily_budget_usd, in USD, when LLMSpendRead.
+	LLMSpent, LLMBudget float64
+	// LLMSpendUnreadable: the pool is on the proxy and its spend could not be
+	// read this pass (then LLMOverBudget).
+	LLMSpendUnreadable bool
 	// Chats: the officer's backend serves chats and muster runs them
 	// (ChatRunner.On). Only then is a chat item set apart from queue work; a
 	// muster that runs no chats sees every item as before.
@@ -371,8 +389,9 @@ type Decision struct {
 	// judgement session cap (obs.Capped): work held back by the cap.
 	CapWaiting int
 	// BudgetWaiting is how many items would be Claimable but for the
-	// officer's spent daily budget (obs.OverBudget). An item held back by
-	// both caps counts here, not in CapWaiting.
+	// officer's spent daily budget (obs.OverBudget) or the pool's spent LLM
+	// proxy budget (obs.LLMOverBudget). An item held back by both a budget
+	// and the session cap counts here, not in CapWaiting.
 	BudgetWaiting int
 	// Held is how many live claims its instances hold.
 	Held int
@@ -459,8 +478,10 @@ func Decide(o Officer, obs Observation, idleSince, now time.Time, promptedAt map
 	chatItem := func(it Item) bool { return obs.Chats && it.IsChat() }
 	workable := func(it Item) bool { return !chatItem(it) && !it.Blocked && o.worksItem(it) && it.Due(now) }
 	// Over its daily budget, the officer may claim only what bypasses it
-	// (its owner's own, non-routine items): the claim refuses any other.
-	inBudget := func(it Item) bool { return !obs.OverBudget || o.BypassesBudget(it) }
+	// (its owner's own, non-routine items): the claim refuses any other. Over
+	// the POOL's LLM proxy budget nothing bypasses it (obs.LLMOverBudget): the
+	// proxy refuses every request the pool makes.
+	inBudget := func(it Item) bool { return !obs.LLMOverBudget && (!obs.OverBudget || o.BypassesBudget(it)) }
 	claimable := func(it Item) bool {
 		return workable(it) && (!obs.Capped || obs.Counted[it.ID]) && inBudget(it)
 	}
@@ -880,6 +901,9 @@ type officerState struct {
 	// cannot be read (BudgetAlert.Unreadable): once per (officer, UTC day)
 	// per process, like budgetAlertDay.
 	budgetUnreadableDay string
+	// llmBudgetLoggedDay is the UTC day each pool's spent LLM proxy budget
+	// was last logged, by Officer.Tier: once per (pool, UTC day) per process.
+	llmBudgetLoggedDay map[string]string
 	// lateLogged: this officer was more than its poll interval late — a pass
 	// started that late (notePassLag), or Run saw it due that long without a
 	// free pass slot (noteWaiting) — and that was logged. Cleared by the next
@@ -945,6 +969,9 @@ type Reconciler struct {
 	restartContext func(ctx context.Context, o Officer) context.Context
 	// budgetAlert is Config.BudgetAlert (nil: none).
 	budgetAlert func(o Officer, a BudgetAlert)
+	// poolLLMSpent is Config.PoolLLMSpent (nil: no pool's proxy spend is read).
+	poolLLMSpent func(ctx context.Context, pool Officer, day time.Time) (float64, error)
+	codexSpent   func(ctx context.Context, o Officer, day time.Time) (float64, float64, error)
 	// chats is Config.Chats (nil: no chat turns are run).
 	chats *ChatRunner
 	// kickoff is Config.Kickoff (never nil: KickoffText by default).
@@ -1001,6 +1028,18 @@ type Config struct {
 	// how the owner learns the officer stopped being woken. Called outside
 	// the loop's lock, from the pass; it must not block.
 	BudgetAlert func(o Officer, a BudgetAlert)
+	// PoolLLMSpent, when set, reads a pool's LLM proxy spend on a UTC day:
+	// the proxy store's SpentToday(officer id, pool tier, day), the very
+	// figure the proxy refuses on (internal/api wires it, under the
+	// officer's owner). A pool on the proxy (Officer.PoolLLM) whose spend has
+	// reached its block's daily_budget_usd is not started or re-prompted for
+	// new work until the next UTC midnight (Observation.LLMOverBudget); an
+	// unreadable spend holds that pool alone for the pass. nil reads none.
+	PoolLLMSpent func(ctx context.Context, pool Officer, day time.Time) (float64, error)
+	// CodexSpent, when set, is the same for an officer whose containers run Codex
+	// (Officer.CodexModel): what everything on its owner's OpenAI key spent that day, and
+	// the limit it shares.
+	CodexSpent func(ctx context.Context, o Officer, day time.Time) (spent, limit float64, err error)
 	// Kickoff is the first message instance n of officer o starts with: nil
 	// is KickoffText. internal/api reads a builtin officer's type grants into
 	// it (KickoffTextWith), so a granted tool is listed.
@@ -1056,7 +1095,7 @@ func NewReconciler(cfg Config) (*Reconciler, error) {
 		cfg.Kickoff = func(_ context.Context, o Officer, n int) string { return KickoffText(o, n) }
 	}
 	return &Reconciler{kickoff: cfg.Kickoff, reg: cfg.Registry, hq: cfg.HQ, fleet: cfg.Fleet, log: cfg.Logger, now: cfg.Now, observed: cfg.Observed,
-		judgement: cfg.Judgement, capHold: cfg.CapHold, budgetAlert: cfg.BudgetAlert, autoRestart: cfg.AutoRestart, restartNotice: cfg.AutoRestartNotice,
+		judgement: cfg.Judgement, capHold: cfg.CapHold, budgetAlert: cfg.BudgetAlert, poolLLMSpent: cfg.PoolLLMSpent, codexSpent: cfg.CodexSpent, autoRestart: cfg.AutoRestart, restartNotice: cfg.AutoRestartNotice,
 		restartStore: cfg.Restarts, restartContext: cfg.RestartContext, refresh: cfg.Refresh, refreshEvery: cfg.RefreshEvery, chats: cfg.Chats,
 		state: map[string]*officerState{}, passing: map[string]bool{}, done: make(chan struct{})}, nil
 }
@@ -1075,7 +1114,7 @@ func (r *Reconciler) st(key string) *officerState {
 	s, ok := r.state[key]
 	if !ok {
 		s = &officerState{idleSince: map[string]time.Time{}, promptedAt: map[string]time.Time{}, errored: map[string]erroredSlot{},
-			capRefused: map[ItemID]refusedCap{}}
+			capRefused: map[ItemID]refusedCap{}, llmBudgetLoggedDay: map[string]string{}}
 		r.state[key] = s
 	}
 	return s
@@ -1340,7 +1379,7 @@ func (r *Reconciler) Check(ctx context.Context, key string, force bool) PassResu
 		for _, d := range ds {
 			waiting += d.BudgetWaiting
 		}
-		alert = &BudgetAlert{Unreadable: true, Budget: o.Budget.DailyUSD, Waiting: waiting}
+		alert = &BudgetAlert{Unreadable: true, Budget: obs[0].Budget, Waiting: waiting}
 	}
 	if obs[0].BudgetRead && obs[0].OverBudget {
 		if day := utcDay(now); s.budgetAlertDay != day {
@@ -1350,6 +1389,19 @@ func (r *Reconciler) Check(ctx context.Context, key string, force bool) PassResu
 				waiting += d.BudgetWaiting
 			}
 			alert = &BudgetAlert{Spent: obs[0].Spent, Budget: obs[0].Budget, Waiting: waiting, ResetAt: CapResetAt(now)}
+		}
+	}
+	// Each pool's spent LLM proxy budget: logged once per (pool, UTC day), on
+	// a pass that READ the spend at or over it.
+	var llmLines []string
+	for i, p := range pools {
+		if !obs[i].LLMSpendRead || !obs[i].LLMOverBudget {
+			continue
+		}
+		if day := utcDay(now); s.llmBudgetLoggedDay[p.Tier] != day {
+			s.llmBudgetLoggedDay[p.Tier] = day
+			llmLines = append(llmLines, fmt.Sprintf("officers: %s: its LLM budget is spent ($%.2f of $%.2f, UTC day %s); not waking it for new work until %s; %d item(s) held back (logged once per UTC day)",
+				p.label(), obs[i].LLMSpent, obs[i].LLMBudget, day, CapResetAt(now).Format(time.RFC3339), ds[i].BudgetWaiting))
 		}
 	}
 	var ended []refusedCap
@@ -1375,6 +1427,9 @@ func (r *Reconciler) Check(ctx context.Context, key string, force bool) PassResu
 	r.mu.Unlock()
 	r.publish()
 	for _, l := range capLines {
+		r.log.Print(l)
+	}
+	for _, l := range llmLines {
 		r.log.Print(l)
 	}
 	if alert != nil && alert.Unreadable {
@@ -1579,32 +1634,44 @@ func (r *Reconciler) observe(ctx context.Context, pools []Officer) ([]Observatio
 		return nil, err
 	}
 	// The daily budget is the OFFICER's, every pool's spend together: read
-	// once. An unreadable spend holds new work back for the pass (fail
-	// closed), as an unreadable session ledger does.
+	// once. Its cap is Officer.DailyBudget over what its owner stored (the
+	// limit set on its page, today's raise: DailyCapToday) — THE accessor, so
+	// a limit set on the page is the one this pass holds it to. An unreadable
+	// spend holds new work back for the pass (fail closed), as an unreadable
+	// session ledger does.
+	//
+	// 🔴 AN UNREADABLE STORED CAP HOLDS ONLY AN OFFICER DECLARED WITH A BUDGET
+	// (unreadableCapHolds, the claim's rule too): a limit lower than the
+	// declared one may be in it, so that officer is held (fail closed). An
+	// officer declared with NO budget is not: holding every officer whenever
+	// the read fails would stop work no budget was ever set for. The cost,
+	// accepted: a limit set on the page of an officer declared with none is
+	// not enforced for the passes its read fails.
 	var over, read, unreadable bool
 	var spent float64
-	budget := o.Budget.DailyUSD
-	if o.Budget.DailyUSD > 0 {
+	var stored DailyCap
+	if cr, ok := r.hq.(dailyCapReader); ok {
+		c, err := cr.DailyCapToday(ctx, o, r.now())
+		switch {
+		case err != nil && o.UnreadableCapHolds():
+			r.log.Printf("officers: %s: reading its daily limit and today's raise: %v — not waking it for new work this pass", o.ID, err)
+			over, unreadable = true, true
+		case err != nil:
+			r.log.Printf("officers: %s: reading its daily limit and today's raise: %v — it is declared with no budget, so it is not held", o.ID, err)
+		default:
+			stored = c
+		}
+	}
+	budget := o.DailyBudget(stored)
+	if budget > 0 && !unreadable {
 		if sr, ok := r.hq.(spendReader); ok {
 			v, served, err := sr.SpentToday(ctx, o, r.now())
 			switch {
 			case err != nil:
-				r.log.Printf("officers: %s: reading its spend for daily_budget_usd: %v — not waking it for new work this pass", o.ID, err)
+				r.log.Printf("officers: %s: reading its spend for its daily budget: %v — not waking it for new work this pass", o.ID, err)
 				over, unreadable = true, true
 			case served:
-				// The owner's raise for today, when there is one
-				// (Officer.WithRaisedCap). An unreadable raise is the
-				// declared budget: the lower cap, so fail closed.
-				ob := o
-				if rr, ok := r.hq.(raisedCapReader); ok {
-					if c, err := rr.RaisedCapToday(ctx, o, r.now()); err != nil {
-						r.log.Printf("officers: %s: reading today's raised cap: %v — holding it to its declared daily_budget_usd this pass", o.ID, err)
-					} else {
-						ob = o.WithRaisedCap(c)
-					}
-				}
-				budget = ob.Budget.DailyUSD
-				spent, read, over = v, true, ob.OverBudget(v)
+				spent, read, over = v, true, o.OverBudget(stored, v)
 			}
 		}
 	}
@@ -1632,10 +1699,38 @@ func (r *Reconciler) observe(ctx context.Context, pools []Officer) ([]Observatio
 		}
 		out[i] = Observation{Open: open, Claimed: claimed, Instances: insts, Capped: capped, Counted: counted, Used: used,
 			OverBudget: over, BudgetRead: read, Spent: spent, Budget: budget, SpendUnreadable: unreadable}
+		r.observePoolLLM(ctx, p, &out[i])
 		out[i].Chats = r.chats.On(p)
 		out[i].ChatPlan, out[i].ChatHeldBack = r.chats.Want(ctx, p, out[i], r.now())
 	}
 	return out, nil
+}
+
+// observePoolLLM reads pool p's LLM proxy spend into obs (Config.PoolLLMSpent):
+// only for a pool on the proxy, and only when the reader is set. The spend is
+// the store's for today's UTC day (llmproxy.Day), held to the pool's block by
+// llmproxy.BudgetSpent: the proxy's own figure and rule, so the loop stops
+// waking a pool exactly when the proxy starts refusing it. An unreadable
+// spend holds this pool alone (fail closed), logged every pass it fails.
+func (r *Reconciler) observePoolLLM(ctx context.Context, p Officer, obs *Observation) {
+	var spent, limit float64
+	var err error
+	switch l := p.PoolLLM(); {
+	case p.CodexModel() != "" && r.codexSpent != nil:
+		spent, limit, err = r.codexSpent(ctx, p, llmproxy.Day(r.now()))
+	case l != nil && r.poolLLMSpent != nil:
+		limit = l.DailyBudgetUSD
+		spent, err = r.poolLLMSpent(ctx, p, llmproxy.Day(r.now()))
+	default:
+		return
+	}
+	if err != nil {
+		r.log.Printf("officers: %s: reading its LLM proxy spend: %v — not waking it for new work this pass", p.label(), err)
+		obs.LLMOverBudget, obs.LLMSpendUnreadable = true, true
+		return
+	}
+	obs.LLMSpendRead, obs.LLMSpent, obs.LLMBudget = true, spent, limit
+	obs.LLMOverBudget = llmproxy.BudgetSpent(spent, limit)
 }
 
 // act moves pool o's instances as d says.
@@ -1737,15 +1832,12 @@ func (r *Reconciler) stopOverrun(ctx context.Context, o Officer, ov Overrun, wai
 	}
 	inv := OverrunInvestigation(o)
 	done := Completion{Outcome: StatusEscalated, Summary: OverrunSummary(o, ov), Investigation: &inv}
-	err := r.hq.Complete(ctx, o, ov.Item.ID, ov.Item.ClaimedBy, done)
-	if hqStatus(err) == http.StatusBadRequest {
-		done.Investigation = nil
-		if err2 := r.hq.Complete(ctx, o, ov.Item.ID, ov.Item.ClaimedBy, done); err2 == nil || hqStatus(err2) == http.StatusConflict {
-			err = err2
-		} else {
-			err = fmt.Errorf("%w; without the investigation block: %v", err, err2)
-		}
+	if o.IsBuiltin() {
+		// muster's own escalation asks its question too (EscalationAsk):
+		// the item's card is headed by it, never by the summary.
+		done.Escalation = OverrunEscalation(o, ov.Item)
 	}
+	err := EscalateHeld(func(d Completion) error { return r.hq.Complete(ctx, o, ov.Item.ID, ov.Item.ClaimedBy, d) }, done)
 	if err == nil {
 		r.log.Printf("officers: %s: escalated item %s: held by %s past the wall-time cap", o.label(), ov.Item.ID, ov.Item.ClaimedBy)
 		r.forgetCapRefusal(o, ov.Item.ID)
@@ -1788,6 +1880,96 @@ func (r *Reconciler) stopOverrun(ctx context.Context, o Officer, ov Overrun, wai
 		r.log.Printf("officers: %s: HQ refused the wall-time cap's escalation of item %s: %v; %s", o.label(), ov.Item.ID, err, held)
 	}
 	return errs
+}
+
+// EscalateHeld is THE escalation muster makes on its own of an item an
+// instance holds: done (outcome escalated, with a low-confidence
+// investigation block) sent through complete, as the holder. A 400 is
+// retried once without the block: an HQ from before it refuses it as an
+// unknown field. The wall-time cap (stopOverrun) and the attempt cap
+// (internal/api officer_claim, AttemptCap) both go through it.
+func EscalateHeld(complete func(Completion) error, done Completion) error {
+	err := complete(done)
+	if hqStatus(err) != http.StatusBadRequest {
+		return err
+	}
+	done.Investigation = nil
+	err2 := complete(done)
+	if err2 == nil || hqStatus(err2) == http.StatusConflict {
+		return err2
+	}
+	return fmt.Errorf("%w; without the investigation block: %v", err, err2)
+}
+
+// CountedClaims is THE count max_attempts_per_item holds an item to: HQ's
+// `attempts` (every claim of it), less the claims HQ's claim answer shows
+// were not a failed try — one per ask on the item (each ask ends the lease
+// and the item is claimed again once it is answered; a claimable item's asks
+// are all answered or withdrawn), and the routine claim before a hand-on to
+// judgement (the answer carries its routine_summary). Never below 1 for a
+// claim (attempts >= 1). A re-claim after a RELEASE is still counted: HQ's
+// answer does not say how many releases an item had.
+func CountedClaims(attempts, asks int, handedOn bool) int {
+	n := attempts - asks
+	if handedOn {
+		n--
+	}
+	if n < 1 && attempts >= 1 {
+		n = 1
+	}
+	return n
+}
+
+// AttemptCapInvestigation is the investigation block of an item escalated
+// at its pool's claim cap: low confidence, nothing concluded.
+func AttemptCapInvestigation(o Officer, claims int) Investigation {
+	return Investigation{
+		Hypotheses: []string{fmt.Sprintf("Not reached: the item was claimed %d times, over its cap of %d claims, so muster did not hand it out again.", claims, o.AttemptCap())},
+		Eliminated: []InvestigationRule{},
+		RootCause:  fmt.Sprintf("Not reached: escalated by muster at the cap of %d claims (tiers.judgement.max_attempts_per_item); no conclusion.", o.AttemptCap()),
+		Confidence: ConfidenceLow,
+		Fix: InvestigationFix{OperatorSteps: []string{
+			fmt.Sprintf("Look at this item by hand: it was claimed %d times without being finished.", claims),
+		}},
+		NotChecked: []string{},
+	}
+}
+
+// AttemptCapSummary is the escalation summary of an item escalated at its
+// pool's claim cap: claimed claims times by its counting (CountedClaims) of
+// attempts HQ claims in all.
+func AttemptCapSummary(o Officer, instance string, claims, attempts int) string {
+	counted := ""
+	if claims != attempts {
+		counted = fmt.Sprintf(" (%d claims in all; claims after an answered ask and a routine claim before a hand-on are not counted)", attempts)
+	}
+	return fmt.Sprintf("Escalated by muster at the claim cap: the item has been claimed %d times%s, over its cap of %d claims "+
+		"(tiers.judgement.max_attempts_per_item), so it was not handed to %s. It was not finished and nothing was concluded; "+
+		"a human should pick it up.", claims, counted, o.AttemptCap(), instance)
+}
+
+// ItemUSDCapInvestigation is the investigation block of an item escalated
+// at its pool's per-item USD cap (max_usd_per_item): low confidence, nothing
+// concluded.
+func ItemUSDCapInvestigation(spent, limit float64) Investigation {
+	return Investigation{
+		Hypotheses: []string{fmt.Sprintf("Not reached: the pool spent $%.2f on this item, its per-item cap is $%.2f, so muster stopped the work.", spent, limit)},
+		Eliminated: []InvestigationRule{},
+		RootCause:  fmt.Sprintf("Not reached: escalated by muster at the per-item spend cap of $%.2f (max_usd_per_item); no conclusion.", limit),
+		Confidence: ConfidenceLow,
+		Fix: InvestigationFix{OperatorSteps: []string{
+			fmt.Sprintf("Look at this item by hand: $%.2f of model spend did not finish it.", spent),
+		}},
+		NotChecked: []string{},
+	}
+}
+
+// ItemUSDCapSummary is the escalation summary of an item escalated at its
+// pool's per-item USD cap, held by instance.
+func ItemUSDCapSummary(instance string, spent, limit float64) string {
+	return fmt.Sprintf("Escalated by muster at the per-item spend cap: the pool spent $%.2f of its $%.2f per-item cap "+
+		"(max_usd_per_item) on this item, over all its claims, so it was not worked further (held by %s). "+
+		"The work did not finish and nothing was concluded; a human should pick it up.", spent, limit, instance)
 }
 
 // forgetCapRefusal drops capped item id's refused escalation, if any, and

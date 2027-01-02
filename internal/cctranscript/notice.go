@@ -56,6 +56,9 @@ const (
 	// person did not type (a synthetic or system message, a shell job, a
 	// compaction, …), named in Text (internal/opencodehost's Render).
 	NoticeOpenCode = "opencode"
+	// NoticeCodex: a line about a Codex session (a turn interrupted, its
+	// context compacted), internal/codexhost's.
+	NoticeCodex = "codex"
 )
 
 // noticeTags maps a leading tag to its source.
@@ -141,9 +144,13 @@ func firstLine(s string) string {
 	return ""
 }
 
+// first is s's first non-blank line within MaxText. The whole is shortened
+// first: a secret can go on past the line it begins on.
+func (c Shortener) first(s string) string { return firstLine(c.Text(strings.TrimSpace(s), MaxText)) }
+
 // noticeOf is r's notice event, and whether r is a notice at all (see the
 // comment at the top of this file). text is r's PromptText.
-func noticeOf(r Record, text string) (Event, bool) {
+func (c Shortener) noticeOf(r Record, text string) (Event, bool) {
 	blocks, whole := tagBlocks(text)
 	src := ""
 	// 🔴 Never by its tags when the CLI says the human wrote it.
@@ -152,7 +159,7 @@ func noticeOf(r Record, text string) (Event, bool) {
 	}
 	if src == "" && r.Origin.Kind == "task-notification" {
 		// A tagless task notification ("Background agent … was stopped").
-		return Event{Kind: KindNotice, Notice: NoticeTask, Text: Cap(firstLine(text), MaxText), Output: Cap(text, MaxOutput)}, true
+		return Event{Kind: KindNotice, Notice: NoticeTask, Text: c.first(text), Output: c.Text(text, MaxOutput)}, true
 	}
 	switch src {
 	case NoticeTask:
@@ -161,19 +168,19 @@ func noticeOf(r Record, text string) (Event, bool) {
 		if detail == "" {
 			detail = innerTag(body, "event")
 		}
-		summary := innerTag(body, "summary")
+		summary := c.Text(innerTag(body, "summary"), MaxText)
 		if summary == "" {
-			summary = firstLine(detail)
+			summary = c.first(detail)
 		}
 		return Event{Kind: KindNotice, Notice: NoticeTask, Status: innerTag(body, "status"),
-			Text: Cap(summary, MaxText), Output: Cap(detail, MaxOutput),
+			Text: summary, Output: c.Text(detail, MaxOutput),
 			TaskToolID: innerTag(body, "tool-use-id"), At: r.Time()}, true
 	case NoticeCommandOutput:
 		if bashTags[blocks[0][0]] {
-			return bashNotice(blocks), true
+			return c.bashNotice(blocks), true
 		}
 		out := strings.TrimSpace(ansi.ReplaceAllString(blocks[0][1], ""))
-		return Event{Kind: KindNotice, Notice: NoticeCommandOutput, Text: Cap(firstLine(out), MaxText), Output: Cap(out, MaxOutput)}, true
+		return Event{Kind: KindNotice, Notice: NoticeCommandOutput, Text: c.first(out), Output: c.Text(out, MaxOutput)}, true
 	}
 	return Event{}, false
 }
@@ -221,7 +228,7 @@ func slashCommand(text string) (string, bool) {
 // ("!cmd"), or its output's first line when the record holds no input; its
 // output what the command printed (stdout, then stderr; any other block in
 // the record is appended too, so nothing it holds is hidden).
-func bashNotice(blocks [][2]string) Event {
+func (c Shortener) bashNotice(blocks [][2]string) Event {
 	var input string
 	var outs []string
 	for _, b := range blocks {
@@ -236,9 +243,10 @@ func bashNotice(blocks [][2]string) Event {
 		}
 	}
 	out := strings.Join(outs, "\n")
-	text := firstLine(out)
+	text := c.first(out)
 	if input != "" {
-		text = "!" + firstLine(input)
+		// The "!" is not the command's: in front of a secret it hides it.
+		text = Cap("!"+c.first(input), MaxText)
 	}
-	return Event{Kind: KindNotice, Notice: NoticeCommandOutput, Text: Cap(text, MaxText), Output: Cap(out, MaxOutput)}
+	return Event{Kind: KindNotice, Notice: NoticeCommandOutput, Text: text, Output: c.Text(out, MaxOutput)}
 }

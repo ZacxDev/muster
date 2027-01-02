@@ -36,18 +36,30 @@ const (
 )
 
 var officerTemplates = []officerTemplate{
-	{Key: templateBlank, Name: "Blank officer", Summary: "Start from nothing: you write its instructions."},
+	{Key: templateBlank, Name: "Blank officer", Summary: "Start from nothing: you write its instructions.",
+		Values: formValues{Starters: blankStarters}},
 	{Key: templateSessionMinder, Name: "Session minder",
 		Summary: "Minds your stopped sessions: muster queues each stalled session as one item, and it asks you about the ones that look like they need you. Every stop still sends you its own notification; this adds judgement on top, it silences nothing. While it is switched on and running, your chief stops nudging you about them.",
 		Values: formValues{Name: "Session minder", Charter: sessionMinderCharter, Runtime: "auto", Wake: "manual",
-			Caps: []string{builtin.CapSessionMinder}}},
+			Caps: []string{builtin.CapSessionMinder}, Starters: sessionMinderStarters}},
 	{Key: templateMarketing, Name: "Marketing (you post by hand)",
 		Summary: "Drafts posts for you to publish yourself. It never posts: every draft comes to you as a question, and you post it by hand.",
-		Values:  formValues{Name: "Marketing", Charter: marketingManualCharter, Runtime: "auto", Wake: "schedule", Preset: "weekly"}},
+		Values: formValues{Name: "Marketing", Charter: marketingManualCharter, Runtime: "auto", Wake: "schedule", Preset: "weekly",
+			Starters: marketingStarters}},
 	{Key: templateQA, Name: "QA",
 		Summary: "Tests recent changes in a repository you give it and reports what it found, with the steps to reproduce. It never pushes or merges.",
-		Values:  formValues{Name: "QA", Charter: qaCharter, Runtime: "auto", Wake: "schedule", Preset: "weekdays"}},
+		Values: formValues{Name: "QA", Charter: qaCharter, Runtime: "auto", Wake: "schedule", Preset: "weekdays",
+			Starters: qaStarters}},
 }
+
+// Each template's starter prompts (builtin.PolicyStarterPrompts): what its
+// empty chat offers to ask. 🔴 PUBLIC TEXT, as the charters.
+var (
+	blankStarters         = []string{"What are you working on?", "What is waiting on me?", "What did you do since we last talked?"}
+	sessionMinderStarters = []string{"Which sessions need me right now?", "Which sessions have been stuck the longest?", "What did you decide about the last stop?"}
+	marketingStarters     = []string{"What are you drafting this week?", "Which drafts are waiting for me?", "Draft a post about our latest change.", "What did we post recently?"}
+	qaStarters            = []string{"What did you test last?", "Did you find any bugs?", "Test the most recent change.", "What is blocking you?"}
+)
 
 // templateNamed is the template keyed key (the first when key is unknown).
 func templateNamed(key string) officerTemplate {

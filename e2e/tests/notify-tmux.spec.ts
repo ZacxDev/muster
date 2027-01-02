@@ -313,8 +313,12 @@ for (const vp of [
       await expect(line).toBeVisible();
       await expect(sideRow(w)).toHaveAttribute('data-switcher-tmux', place);
       await expect(sideRow(w), 'the place is part of the row\'s accessible name').toHaveAccessibleName(new RegExp(place));
-      const nb = (await sideRow(w).locator('[data-nav-name]').boundingBox())!, lb = (await line.boundingBox())!;
-      expect(lb.y, 'the line is under the name').toBeGreaterThanOrEqual(nb.y + nb.height - 0.5);
+      // Polled: a live refresh can redraw the row between two reads, and a
+      // box read off the replaced node is null.
+      await expect.poll(async () => {
+        const nb = await sideRow(w).locator('[data-nav-name]').boundingBox(), lb = await line.boundingBox();
+        return nb && lb ? lb.y - (nb.y + nb.height) : -Infinity;
+      }, { message: 'the line is under the name' }).toBeGreaterThanOrEqual(-0.5);
       await expect(list.locator('[data-nav-tmux]'), 'only the named windows').toHaveCount(2);
       await expect(list.locator('a[data-switcher-tmux]')).toHaveCount(2);
       await expect(sideRow(3).locator('[data-nav-tmux]'), 'an unnamed row draws no place').toHaveCount(0);
@@ -453,12 +457,12 @@ for (const vp of [
       await page.goto(origin + '/account');
       await expect(page.locator('[data-testid="notify-tmux"]')).toHaveAttribute('data-state', 'off');
       await expect(page.locator('[data-testid="notify-tmux"]')).toContainText('Show technical session names');
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       await expect(askRow(page, w)).toHaveText(name);
 
       // 2. On: persists, and the row names where the session is.
       await setSwitch(page, true);
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       await expect(askRow(page, w)).toHaveText(`${name} · cobalt:${w} @ ${host}`);
 
       // A LIVE refresh keeps it: another window starts waiting, the server's
@@ -481,7 +485,7 @@ for (const vp of [
 
       // 3. Off again: exactly the name again.
       await setSwitch(page, false);
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       await expect(askRow(page, w)).toHaveText(name);
     });
 
@@ -515,14 +519,16 @@ for (const vp of [
         await expect(sw).toContainText('Start notifications with the computer and session name: Off.');
         // The example is in the switch's ⓘ, not its words (the jargon audit's F084).
         await expect(sw.locator('[data-info-code]')).toHaveText('mango:1@laptop');
-        await expect(button).toHaveText('Turn on: Start notifications with the computer and session name');
+        await expect(button).toHaveText('Turn on');
+        await expect(button).toHaveAccessibleName('Turn on: Start notifications with the computer and session name');
         expect((await button.boundingBox())!.height, 'a 44px target').toBeGreaterThanOrEqual(44);
         const o = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
         expect(o.sw, 'the Account page does not scroll sideways').toBeLessThanOrEqual(o.cw);
 
         await flip(true);
-        await expect(button).toHaveText('Turn off: Start notifications with the computer and session name');
-        await page.goto(origin + '/attention');
+        await expect(button).toHaveText('Turn off');
+        await expect(button).toHaveAccessibleName('Turn off: Start notifications with the computer and session name');
+        await page.goto(origin + '/asks');
         await expect(askRow(page, w), 'a list is not a push title: exactly the name').toHaveText(name);
 
         await flip(false);
@@ -561,7 +567,7 @@ test.describe('phone 390×844 touch: plain session names', () => {
     await rig.waitListed(page, `cobalt:${windows.phone}`);
 
     // THE ASKS CARD.
-    await page.goto(origin + '/attention');
+    await page.goto(origin + '/asks');
     const card = page.locator('[data-attention-item][data-kind="session"]', { has: page.locator('[data-attention-name]', { hasText: names.phone }) });
     await expect(card).toBeVisible();
     await shot(page, 'asks-card');
@@ -611,5 +617,20 @@ test.describe('phone 390×844 touch: plain session names', () => {
     await shot(page, 'session-header-info');
     await page.keyboard.press('Escape');
     await expect(hsheet).toBeHidden();
+    // THE ⓘ'S THUMB TARGET IS 44px, NOT ITS 20px GLYPH ROW (InfoSheet.Inline's
+    // ::before, raised over the title's own hit area). A tap 18px above or below
+    // the glyph's centre — outside its 20px box, inside the 44px one — is the
+    // ⓘ's and opens the sheet; the title's popover does not open instead.
+    const hb = (await hinfo.boundingBox())!;
+    expect(hb.height, 'the glyph row itself stays 20px (the header does not grow)').toBeLessThan(24);
+    for (const dy of [-18, 18]) {
+      const [x, y] = [hb.x + hb.width / 2, hb.y + hb.height / 2 + dy];
+      expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('#mv-place-open'), [x, y]), `the point ${dy}px from the ⓘ's centre is the ⓘ's`).toBe(true);
+      await page.touchscreen.tap(x, y);
+      await expect(hsheet, `a tap ${dy}px from the ⓘ's centre opens its sheet`).toBeVisible();
+      await expect(page.locator('#mv-title-full'), 'not the title popover').toBeHidden();
+      await page.keyboard.press('Escape');
+      await expect(hsheet).toBeHidden();
+    }
   });
 });

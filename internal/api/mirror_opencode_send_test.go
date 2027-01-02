@@ -41,7 +41,7 @@ func composerTag(t *testing.T, page string) string {
 }
 
 // TestABoundOpenCodeWindowOnAnOptedInHostCanBeSentTo: the composer is
-// enabled and names opencode; no suggested replies (Claude Code's). Its queue
+// enabled and names opencode. Its queue
 // is mirrorQueueOff's (TestTheQueueIsOpenForASendableOpenCodeWindowOnly).
 func TestABoundOpenCodeWindowOnAnOptedInHostCanBeSentTo(t *testing.T) {
 	fm := &fakeMirror{online: true, interactive: true, v2: &fakeMirrorV2{}, windows: ocWindows(), statusReport: true, openCodeSend: true}
@@ -136,10 +136,10 @@ func TestAnOpenCodeRefusalSaysItsOwnWords(t *testing.T) {
 		err  error
 		want string
 	}{
-		{&mirror.OpenCodeNotIdleError{Status: mirror.StatusBusy}, mirror.PasteRefusedOpenCodeBusyText},
+		{&mirror.GatedNotIdleError{Runtime: mirror.RuntimeOpenCode, Status: mirror.StatusBusy}, mirror.PasteRefusedOpenCodeBusyText},
 		// Wrapped with the hub's context: still its own plain words, never the
 		// wrapped text (the jargon audit's "no raw error on the line").
-		{fmt.Errorf("%w (host %q, window %q)", &mirror.OpenCodeNotIdleError{Status: mirror.StatusWaiting}, "ws", "@1"), mirror.PasteRefusedOpenCodeWaitingText},
+		{fmt.Errorf("%w (host %q, window %q)", &mirror.GatedNotIdleError{Runtime: mirror.RuntimeOpenCode, Status: mirror.StatusWaiting}, "ws", "@1"), mirror.PasteRefusedOpenCodeWaitingText},
 		{&mirror.PasteRefusedError{Why: mirror.PasteRefusedOpenCodeSlashText, Refusal: mirror.PasteRefusalOpenCodeSlash}, mirror.PasteRefusedOpenCodeSlashText},
 		{&mirror.PasteRefusedError{Why: mirror.PasteRefusedOpenCodeUnboundText, Refusal: mirror.PasteRefusalOpenCodeUnbound, Cause: mirror.ErrOpenCodeUnbound}, mirror.PasteRefusedOpenCodeUnboundText},
 		{&mirror.PasteRefusedError{Why: mirror.PasteRefusedOpenCodeGoneText, Refusal: mirror.PasteRefusalOpenCodeGone}, mirror.PasteRefusedOpenCodeGoneText},

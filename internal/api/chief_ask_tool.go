@@ -13,6 +13,7 @@ import (
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/fence"
+	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/plugins"
 )
 
@@ -85,7 +86,7 @@ func chiefAskToolDef() agents.ToolDef {
 func answerSessionQuestionToolDef() agents.ToolDef {
 	id := intProp("The question's id, as the session question block names it.", 1, 1<<53)
 	return agents.ToolDef{Type: "function", Name: answerSessionQuestionTool,
-		Description: "Answer a question one of your owner's mirrored Claude Code sessions asked you (chief_ask). The session gets your answer " +
+		Description: "Answer a question one of your owner's mirrored sessions asked you (chief_ask). The session gets your answer " +
 			"as yours (answered_by chief). Only a question put to you, once, while it is open. If only your owner can answer, ask them with " +
 			"attention_ask, then pass their answer on here.",
 		Parameters: objSchema(map[string]any{"id": id, "answer": strProp("Your answer: free text, or one of the question's options.")}, "id", "answer")}
@@ -107,7 +108,14 @@ func (s *Server) toolChiefAsk(ctx context.Context, c toolCaller, arguments strin
 	if in.TimeoutSeconds > 0 {
 		timeout = time.Duration(in.TimeoutSeconds) * time.Second
 	}
-	chief, err := s.chiefAgent(ctx)
+	// The chief on a host's own window has no chief above it (as before PR
+	// 5b, when it read as no chief): never its own question pasted back.
+	if _, self := s.hostChiefCaller(ctx, c.asker.MirrorHost, c); self {
+		return toolErr("your owner has no chief agent to ask; ask your owner with attention_ask")
+	}
+	// A chief on a host too (turnChief): its question is pasted into its
+	// window (putQuestionToHostChief).
+	chief, err := s.turnChief(ctx)
 	if err != nil {
 		if !errors.Is(err, ErrNoChief) {
 			s.logger.Printf("chief_ask: resolve the chief: %v", err)
@@ -116,6 +124,11 @@ func (s *Server) toolChiefAsk(ctx context.Context, c toolCaller, arguments strin
 			return toolErr("your owner turned their chief off; ask your owner with attention_ask")
 		}
 		return toolErr("your owner has no chief agent to ask; ask your owner with attention_ask")
+	}
+	// A chief on a machine that is not connected cannot be asked: today's
+	// behaviour with the chief off (the design's point 6).
+	if why := s.hostChiefAway(ctx, chief); why != "" {
+		return toolErr("%s; ask your owner with attention_ask", why)
 	}
 	if !s.ChiefTurnTools(ctx, chief).Has(answerSessionQuestionTool) {
 		// The Compose chief: it cannot answer (answer_session_question is not
@@ -134,7 +147,7 @@ func (s *Server) toolChiefAsk(ctx context.Context, c toolCaller, arguments strin
 		ToChief: true, Timeout: timeout, RouteID: in.RouteID})
 	switch {
 	case err == nil:
-	case errors.Is(err, attention.ErrInvalid), errors.Is(err, attention.ErrTooMany):
+	case errors.Is(err, attention.ErrInvalid), errors.Is(err, attention.ErrTooMany), errors.Is(err, attention.ErrTooManyForChief):
 		return toolErr("%s", strings.TrimPrefix(strings.TrimPrefix(err.Error(), attention.ErrInvalid.Error()+": "), "attention: "))
 	default:
 		s.logger.Printf("chief_ask: by %s: %v", c.askerKey(), err)
@@ -194,7 +207,12 @@ const (
 // is busy, nothing is sent: the question stays due (chief_turn_at NULL) and
 // the attention sweep retries it (putDueQuestions). It says which.
 func (s *Server) putQuestionToChief(ctx context.Context, chief agents.Agent, q attention.Ask, about *routedAbout) string {
-	text := renderChiefQuestion(q, askSource(q, s.askHosts(ctx, q)), about, fence.NewNonce())
+	where, nonce := askSource(q, s.askHosts(ctx, q)), fence.NewNonce()
+	if !chief.Provisioned() {
+		// A paste has a limit: the question is rendered within it.
+		return s.putQuestionToHostChief(ctx, chief, q, renderChiefQuestionWithin(q, where, about, nonce, mirror.MaxPaste))
+	}
+	text := renderChiefQuestion(q, where, about, nonce)
 	sess, err := s.primarySession(ctx, chief)
 	if err != nil {
 		s.logger.Printf("chief_ask: question %d: open the chief's session: %v", q.ID, err)
@@ -234,7 +252,7 @@ func (s *Server) retryQuestion(parent context.Context, owner, id int64) string {
 	if err != nil || !q.ToChief || q.Status != attention.Open {
 		return "not an open question to the chief"
 	}
-	chief, err := s.chiefAgent(ctx)
+	chief, err := s.turnChief(ctx)
 	if err != nil {
 		return "the owner has no chief"
 	}
@@ -256,47 +274,76 @@ func (s *Server) retryQuestion(parent context.Context, owner, id int64) string {
 // waits for it) and ended by EndStreams. A turn the runtime provably did not
 // take (agentgateway.Unsent) gives the question back to the sweep.
 func (s *Server) startChiefQuestionTurn(ctx context.Context, chief agents.Agent, sess agents.ChatSession, q attention.Ask, text string) bool {
+	return s.startChiefTurnOnce(ctx, chief, sess, chiefTurnOnce{
+		by: "chief-question/" + strconv.FormatInt(q.ID, 10), owner: q.Owner, what: "chief_ask: question " + strconv.FormatInt(q.ID, 10),
+		trigger: chiefusage.TriggerSessionQuestion,
+		mark:    func(ctx context.Context) (bool, error) { return s.ext.Attention.MarkQuestionTurn(ctx, q.ID) },
+		unmark:  func(ctx context.Context) error { return s.ext.Attention.UnmarkQuestionTurn(ctx, q.ID) },
+	}, text)
+}
+
+// chiefTurnOnce is one turn muster puts to the chief at most once: who holds
+// the chief's claim for it (by), whose it is, how it is named in the log, the
+// turn's trigger, and the record's own once-only stamp (mark: true when this
+// call took it) and its give-back (unmark).
+type chiefTurnOnce struct {
+	by, what string
+	owner    int64
+	trigger  string
+	mark     func(context.Context) (bool, error)
+	unmark   func(context.Context) error
+}
+
+// startChiefTurnOnce starts turn t's text in the chief's session sess in the
+// background, holding the chief's session claim and turn gate, or reports
+// false with nothing started. 🔴 EXACTLY ONCE: after the claim and the gate,
+// the turn is taken by its record's one conditional UPDATE (t.mark) — a turn
+// already put (by another pass, another process) is not put again. The turn
+// is registered with the answer deliveries' wait group (a shutdown, or a
+// test, waits for it) and ended by EndStreams. A turn the runtime provably did
+// not take (agentgateway.Unsent) is given back (t.unmark) for the sweep. A
+// session's question to the chief (startChiefQuestionTurn) and an officer's
+// task hand-off (officer_task_handoff.go) are put through it.
+func (s *Server) startChiefTurnOnce(ctx context.Context, chief agents.Agent, sess agents.ChatSession, t chiefTurnOnce, text string) bool {
 	if s.answerTurn == nil || !agentCanBeSent(chief.Status) || agents.KickoffOwed(chief) {
 		return false
 	}
-	by := "chief-question/" + strconv.FormatInt(q.ID, 10)
 	budget := agentTurnBudget(chief.Kind)
-	won, err := s.ext.Agents.ClaimKickoffForDelivery(ctx, chief.ID, by, budget+time.Minute)
+	won, err := s.ext.Agents.ClaimKickoffForDelivery(ctx, chief.ID, t.by, budget+time.Minute)
 	if err != nil || !won {
 		return false
 	}
 	release := func() {
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
-		if err := s.ext.Agents.ReleaseKickoffClaim(rctx, chief.ID, by); err != nil {
-			s.logger.Printf("chief_ask: question %d: release the chief's claim: %v", q.ID, err)
+		if err := s.ext.Agents.ReleaseKickoffClaim(rctx, chief.ID, t.by); err != nil {
+			s.logger.Printf("%s: release the chief's claim: %v", t.what, err)
 		}
 	}
 	if ok, _ := s.turns.enterIdle(chief.ID); !ok {
 		release()
 		return false
 	}
-	if marked, err := s.ext.Attention.MarkQuestionTurn(ctx, q.ID); err != nil || !marked {
+	if marked, err := t.mark(ctx); err != nil || !marked {
 		s.turns.leave(chief.ID)
 		release()
 		return false
 	}
 	sctx, scancel := s.streamContext(context.Background())
-	tctx, cancel := context.WithTimeout(s.attentionPrincipal(sctx, q.Owner), budget)
+	tctx, cancel := context.WithTimeout(s.attentionPrincipal(sctx, t.owner), budget)
 	s.attention.deliveries.Add(1)
-	safeGoDone(s.logger, "chief question turn", &s.attention.deliveries, func() {
+	safeGoDone(s.logger, "chief turn ("+t.what+")", &s.attention.deliveries, func() {
 		defer scancel()
 		defer cancel()
 		defer release()
 		defer s.turns.leave(chief.ID)
-		// A session's question to the chief (chief_usage.go): the turn's trigger.
-		parts, err := s.answerTurn(chiefusage.WithTrigger(tctx, chiefusage.Trigger{Kind: chiefusage.TriggerSessionQuestion}), chief, sess, text, nil)
+		parts, err := s.answerTurn(chiefusage.WithTrigger(tctx, chiefusage.Trigger{Kind: t.trigger}), chief, sess, text, nil)
 		bctx, bcancel := context.WithTimeout(context.WithoutCancel(tctx), 15*time.Second)
 		defer bcancel()
 		if reason := agentgateway.Unsent(err); reason != "" {
-			s.logger.Printf("chief_ask: question %d: the chief's runtime took nothing (%s); left for the sweep", q.ID, reason)
-			if err := s.ext.Attention.UnmarkQuestionTurn(bctx, q.ID); err != nil {
-				s.logger.Printf("chief_ask: question %d: give its turn back: %v", q.ID, err)
+			s.logger.Printf("%s: the chief's runtime took nothing (%s); left for the sweep", t.what, reason)
+			if err := t.unmark(bctx); err != nil {
+				s.logger.Printf("%s: give its turn back: %v", t.what, err)
 			}
 			return
 		}
@@ -321,7 +368,11 @@ func (s *Server) startChiefQuestionTurn(ctx context.Context, chief agents.Agent,
 // and the routed message's sender, subject and body.
 func renderChiefQuestion(q attention.Ask, where string, about *routedAbout, nonce string) string {
 	id := strconv.FormatInt(q.ID, 10)
-	pre := "muster: one of your owner's mirrored Claude Code sessions — host " + q.Asker.MirrorHost + ", Claude session " +
+	word, idWord := sessionRuntimeWord(q.Asker.MirrorSession), "session"
+	if word == mirror.KindClaudeCode {
+		idWord = "Claude session"
+	}
+	pre := "muster: one of your owner's mirrored " + word + " sessions — host " + q.Asker.MirrorHost + ", " + idWord + " " +
 		q.Asker.MirrorSession + " (subject mirror:" + q.Asker.MirrorSession + ") — asks you a question, session question #" + id + "."
 	if about != nil {
 		pre += " It is about route " + about.route.RouteID + ", the plugin message_id " + strconv.FormatInt(about.msg.ID, 10) +

@@ -411,3 +411,35 @@ func TestAHostLimitFollowsTheHostsSessionsMessages(t *testing.T) {
 	raw.write(t, mirror.Msg{Type: mirror.TypeSessions, Windows: statusWindows(mirror.StatusIdle, t3)})
 	eventually(t, "the host limit lifts", func() bool { return limit() == nil })
 }
+
+// TestAnAgentLimitHoldsOnlyTheWindowsThatNameIt: a Codex window named by its host's list
+// carries the limit; one that names none, one naming another runtime's, or a place the
+// list has not, does not, and Claude Code's own limit reaches neither.
+func TestAnAgentLimitHoldsOnlyTheWindowsThatNameIt(t *testing.T) {
+	r := newRig(t)
+	tok, _ := r.store.mint(t, 1, "ws")
+	win := func(id, runtime string, limit int) mirror.Window {
+		return mirror.Window{Session: "work", ID: id, Active: id == "@1", Runtime: runtime, AgentSession: "a1", Status: mirror.StatusIdle, StatusSince: t1, AgentLimit: limit}
+	}
+	claude := mirror.Window{Session: "work", ID: "@7", Claude: true, ClaudeSession: "c1", Status: mirror.StatusIdle, StatusSince: t1, AgentLimit: 1}
+	m := winHello("ws", true, win("@1", "codex", 1), win("@2", "codex", 0), win("@3", "opencode", 1), win("@4", "codex", 2), win("@5", "codex", 9), win("@6", "opencode", 2), claude)
+	m.StatusReport = true
+	m.AgentLimits = []mirror.AgentLimit{{Runtime: "codex", HostLimit: mirror.HostLimit{At: t2, ResetsAt: t3}}, {Runtime: "opencode", HostLimit: mirror.HostLimit{At: t3}}}
+	raw, err := r.rawConnect(t, tok, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.online(t, 1, "ws", "work")
+	limit := func(id string) *mirror.HostLimit { return r.svc.AgentState(asUser(1), "ws", "work", id).HostLimit }
+	for id, want := range map[string]*mirror.HostLimit{"@1": {At: t2, ResetsAt: t3}, "@2": nil, "@3": nil, "@4": nil, "@5": nil, "@6": {At: t3}, "@7": nil} {
+		if got := limit(id); (got == nil) != (want == nil) || got != nil && *got != *want {
+			t.Errorf("%s: %+v, want %+v", id, got, want)
+		}
+	}
+	// It lifts, and Claude Code's comes: that one is Claude Code's alone.
+	raw.write(t, mirror.Msg{Type: mirror.TypeSessions, Windows: []mirror.Window{win("@1", "codex", 0), claude}, HostLimit: &mirror.HostLimit{At: t3}})
+	eventually(t, "Claude Code's limit", func() bool { return limit("@7") != nil })
+	if l := limit("@1"); l != nil {
+		t.Errorf("a Codex window under Claude Code's limit: %+v", l)
+	}
+}

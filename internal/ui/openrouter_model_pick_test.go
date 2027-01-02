@@ -40,7 +40,7 @@ func TestTheOpenRouterRuntimeIsPickedBySearch(t *testing.T) {
 	}
 }
 
-// TestThePlusMenuOffersOpenRouterWhereOffered: the Sessions tab's "+" menu carries
+// TestThePlusMenuOffersOpenRouterWhereOffered: the sessions dropdown's "+" menu carries
 // an OpenRouter form (runtime=opencode, the search field, Start) posting to
 // the side chat route only when the bar says OpenRouter is offered.
 func TestThePlusMenuOffersOpenRouterWhereOffered(t *testing.T) {
@@ -83,20 +83,6 @@ func TestTheSearchDrawsTapTargets(t *testing.T) {
 	}
 	if html := renderString(t, OpenRouterModelOptions(nil, " ")); html != "" {
 		t.Errorf("an empty query drew %q", html)
-	}
-}
-
-// TestAnOpenRouterChipNamesItsModel: a row's model tag is the model's own
-// name (the catalogue id's last part), its title the catalogue id; a Claude
-// model's tag is unchanged.
-func TestAnOpenRouterChipNamesItsModel(t *testing.T) {
-	sess := SessionView{ID: 3, Runtime: "opencode", RuntimeLabel: "OpenRouter", Model: "openrouter/deepseek/deepseek-v4.1-flash"}
-	tag := renderString(t, chiefChipModelTag(sess))
-	if !strings.Contains(tag, ">deepseek-v4.1-flash<") || !strings.Contains(tag, `title="Model: deepseek/deepseek-v4.1-flash"`) {
-		t.Errorf("the chip tag: %s", tag)
-	}
-	if tag := renderString(t, chiefChipModelTag(SessionView{Model: "sonnet"})); !strings.Contains(tag, ">sonnet<") {
-		t.Errorf("a Claude tag: %s", tag)
 	}
 }
 

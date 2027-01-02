@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/agentgateway"
 	"github.com/ZacxDev/muster/internal/agents"
@@ -118,7 +119,11 @@ func TestMustersChatPersistsTheCLIsToolCallsAsRowsAndNeverDispatchesThem(t *test
 	gw := mustersGateway(t, gatewayServer(t, srv).URL)
 
 	dispatched := 0
-	pc := &agents.PartCollector{}
+	// The collector's clock never moves: the row's time must come from the
+	// transcript (the call's record at :09, its result's at :11), not from
+	// the stream, which ccd writes at the turn's end.
+	still := time.Unix(1_000_000, 0)
+	pc := &agents.PartCollector{Now: func() time.Time { return still }}
 	reply, err := gw.ChatWithTools(context.Background(), contractAgent, "s", "", "list the workspace",
 		[]agents.ToolDef{{Type: "function", Name: "Bash"}},
 		func(name, args string) string { dispatched++; return "{}" }, pc.Observe)
@@ -136,7 +141,7 @@ func TestMustersChatPersistsTheCLIsToolCallsAsRowsAndNeverDispatchesThem(t *test
 	wantParts := []agents.TurnPart{
 		{Kind: "text", Content: "First segment: I will list the workspace."},
 		{Kind: "tool_call", ToolID: "toolu_fixture1", ToolName: "Bash", Content: `{"command":"ls","description":"List files"}`},
-		{Kind: "tool_result", ToolID: "toolu_fixture1", ToolName: "Bash", ToolOK: true, Content: "file-a\nfile-b"},
+		{Kind: "tool_result", ToolID: "toolu_fixture1", ToolName: "Bash", ToolOK: true, Content: "file-a\nfile-b", ToolMS: 2000},
 		{Kind: "text", Content: "Second segment: the workspace holds file-a and file-b."},
 	}
 	if len(parts) != len(wantParts) {

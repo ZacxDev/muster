@@ -61,6 +61,10 @@ func (l officerPluginLink) Defined(ctx context.Context, owner int64, officer str
 	return l.store.Defined(ctx, owner, officer)
 }
 
+func (l officerPluginLink) ShadowTx(ctx context.Context, tx pgx.Tx, owner int64, officer string) (bool, error) {
+	return l.store.ShadowTx(ctx, tx, owner, officer)
+}
+
 func (l officerPluginLink) EnqueueTx(ctx context.Context, tx pgx.Tx, owner int64, it plugins.OfficerItem) (int64, error) {
 	id, err := l.store.EnqueueTx(ctx, tx, owner, builtin.NewItem{Officer: it.Officer, Kind: it.Kind, SubjectKey: it.SubjectKey,
 		Payload: it.Payload}, l.clock())
@@ -255,6 +259,12 @@ func (s *Server) handlePluginDraftMedia(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	p := pluginFromContext(r.Context())
+	// A task media ref (officer_task_media.go): the bytes must be the task's
+	// file's own, by SHA-256 — never other bytes under its ref.
+	if why := s.taskMediaUploadRefusal(r.Context(), p.ID, id, ref, want); why != "" {
+		s.writeJSON(w, http.StatusConflict, map[string]any{"error": why})
+		return
+	}
 	key, err := mediaObjectKey(id)
 	if err != nil {
 		s.writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "the medium could not be stored"})
@@ -266,8 +276,12 @@ func (s *Server) handlePluginDraftMedia(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	width, height, _ := plugins.ImageSize(body) // 0, 0 for a video or a WebP: only a venue that needs them refuses
+	var duration time.Duration
+	if ctype == "video/mp4" {
+		width, height, duration, _ = plugins.VideoInfo(body) // 0s when unreadable: only a venue that needs them refuses
+	}
 	m, fresh, err := s.ext.Plugins.UploadDraftMedia(r.Context(), p.ID, id, plugins.DraftMedia{Ref: ref, SHA256: want,
-		ContentType: ctype, Size: int64(len(body)), Key: key, Width: width, Height: height})
+		ContentType: ctype, Size: int64(len(body)), Key: key, Width: width, Height: height, Duration: duration})
 	if err != nil || !fresh {
 		// not recorded (refused, or these bytes were already stored): the new
 		// object is nobody's
@@ -419,11 +433,17 @@ func postDraftToolDef() agents.ToolDef {
 			"contact": strProp("For a like or a reply whose target is not one of the person's recorded engagements: the person's handle."),
 			"reason":  strProp("Your one-line reason (at most 200 characters): required for a follow and a like, shown on your owner's outreach batch."),
 			"media": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": plugins.MaxMediaRefsWidest,
-				"description": fmt.Sprintf("Optional: media refs as <angle>/<id>, which the plugin resolves on its machine. At most %d (%d on venues %s and %s).",
+				"description": fmt.Sprintf("Optional: media refs as <angle>/<id>, which the plugin resolves on its machine — or, for an image or video attached to a task YOU filed, task-<task id>/<attachment id> (its task.done item lists them), which muster serves to the plugin. At most %d (%d on venues %s and %s).",
 					plugins.MaxMediaRefs, plugins.MaxMediaRefsWidest, plugins.VenueInstagram, plugins.VenueFacebook)},
 			"item_id": strProp("Optional: the id of an item you hold that this draft is for."),
 			"content_entry": intProp("Optional, a post only: the content_entry officer_content_due listed, when this post IS that entry "+
 				"(its body exactly as listed). It is then approved with no click if every rule of its owner-approved set holds.", 1, 1<<53),
+			"template": objSchema(map[string]any{
+				"id": intProp("The template's id (template), as officer_content_due lists it.", 1, 1<<53),
+				"vars": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"},
+					"description": "A value for EVERY slot of the template, by slot name. A max_len slot takes plain text of at most that many characters: " +
+						"letters, digits, single spaces and ' . , - & ! ? only (no link, handle, hashtag or other symbol); a one_of slot takes exactly one of its values."},
+			}, "id", "vars"),
 			"project": strProp("Optional: the project this draft belongs to, as your plugin names it — 1-64 lower-case letters, digits and '-', " +
 				"starting with a letter or digit (\"example-launch\"). The plugin is told it with the draft; anything else is refused. Omit it for none."),
 			"context": replyContextSchema(map[string]any{
@@ -494,11 +514,13 @@ func (s *Server) officerPostDraft(ctx context.Context, a agents.Agent, o officer
 		Context json.RawMessage `json:"context"`
 		// The content entry a post is filed for (content_sets.go).
 		ContentEntry int64 `json:"content_entry"`
+		// The content template a dm is filed from (content_templates.go).
+		Template *plugins.TemplateUse `json:"template"`
 		// The project the draft belongs to (plugins NewOutbound.Project).
 		Project string `json:"project"`
 	}
 	if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &in); err != nil {
-		return toolErr("arguments are {plugin, venue, target: {kind, ref?, handle?}, body?, media?, item_id?, because_ref?, contact?, reason?, context?, project?}: %v", err)
+		return toolErr("arguments are {plugin, venue, target: {kind, ref?, handle?}, body?, media?, item_id?, because_ref?, contact?, reason?, context?, content_entry?, template?, project?}: %v", err)
 	}
 	becauseRef, err := plugins.DecodeRef("because_ref", in.BecauseRef)
 	if err != nil {
@@ -508,9 +530,14 @@ func (s *Server) officerPostDraft(ctx context.Context, a agents.Agent, o officer
 	if err != nil {
 		return toolErr("%s", strings.TrimPrefix(err.Error(), plugins.ErrInvalid.Error()+": "))
 	}
+	// A task's file named as a medium (task-<task>/<attachment>) must be an
+	// image or video on a task THIS officer filed (officer_task_media.go).
+	if why := s.officerTaskMediaRefusal(s.officerPrincipal(ctx, o.Owner), o, in.Media); why != "" {
+		return toolErr("%s", why)
+	}
 	n := plugins.NewOutbound{Officer: o.ID, Plugin: in.Plugin, Venue: in.Venue, Target: in.Target, Body: in.Body, Media: in.Media,
 		PublicLinks: officerPublicLinks(o), BecauseRef: becauseRef, Contact: in.Contact, Reason: in.Reason, Context: replyContext,
-		ContentEntry: in.ContentEntry, Project: in.Project}
+		ContentEntry: in.ContentEntry, Template: in.Template, Project: in.Project}
 	if named := strings.TrimSpace(string(in.ItemID)); named != "" {
 		// Whether this instance holds it is decided in the filing's
 		// transaction, under the item's row lock (plugins.FileOutbound).
@@ -540,6 +567,12 @@ func (s *Server) officerPostDraft(ctx context.Context, a agents.Agent, o officer
 	}
 	s.logger.Printf("officers: %s filed outbound draft %d (%s %s on %s)", a.Name, d.ID, d.Target().Kind, d.VenueText(), in.Plugin)
 	s.draftStatusMoved(o.Owner, d.ID)
+	if d.Status == plugins.DraftShadow {
+		// 🔴 SHADOW MODE: recorded, never checked, approved or sent.
+		return toolJSON(map[string]any{"draft_id": d.ID, "status": d.Status,
+			"note": "your officer is in SHADOW mode: this draft is recorded as what you would have sent, and NOTHING is sent or shown " +
+				"to your owner for approval. Do not say it was sent. An item you named does not wait on it: finish it yourself."})
+	}
 	out := map[string]any{"draft_id": d.ID, "status": d.Status, "check": d.CheckState,
 		"note": "filed, NOT sent: the plugin checks it and uploads its media, then your owner decides. Do not say it was posted."}
 	if n.ItemID != nil {
@@ -550,6 +583,14 @@ func (s *Server) officerPostDraft(ctx context.Context, a agents.Agent, o officer
 		out["content_entry"] = *d.ContentEntryID
 		out["content_set"] = "filed for a content entry: once its plugin checks it and uploads its media, muster approves it with no click " +
 			"if every rule of its approved set holds; otherwise it waits for your owner like any draft."
+	}
+	if d.ContentTemplateID != nil {
+		out["template"] = *d.ContentTemplateID
+		out["body"] = d.Body
+		out["content_set"] = "filed from an approved template: once its plugin checks it, muster approves it with no click if its set and the " +
+			"template are live, it is the right step for this person (step 1: their first DM; step N: they answered your step N-1), that step " +
+			"never went to them before, and the set's daily cap allows; otherwise it waits for your owner like any draft. " +
+			"A conversation past the set's steps is your owner's: hand it over."
 	}
 	if plugins.IsBatchKind(d.Target().Kind) {
 		out["batch"] = plugins.BatchID(o.Owner, o.ID, d.CreatedAt.UTC().Format("2006-01-02"))
@@ -627,6 +668,12 @@ func draftEndFor(d plugins.Draft, officer string, how plugins.OutboundEnd, by, d
 		// The person was marked after the approval: the draft is not to be
 		// redrafted either, so the item is finished quietly.
 		e.Ended = "draft " + id + " was withdrawn at its claim, not sent: its person may no longer be contacted."
+		e.Quiet = true
+		return e
+	case plugins.OutboundShadowed:
+		// Its officer is in shadow mode: nothing to redraft, the item is
+		// finished quietly.
+		e.Ended = "draft " + id + " was held at its claim, not sent: its officer is in shadow mode (it would have been sent)."
 		e.Quiet = true
 		return e
 	case "":
@@ -929,21 +976,26 @@ func (s *Server) withRetryOpen(ctx context.Context, cards []plugins.DraftCard) {
 		if !draftRetryBase(d, now) {
 			continue
 		}
-		if s.officerStore == nil || d.Officer == nil {
-			cards[i].RetryOpen = true // no officer: nothing was handed back
-			continue
-		}
-		var item int64
-		if d.OfficerItemID != nil {
-			item = *d.OfficerItemID
-		}
-		taken, err := s.officerStore.RetryRedraftedNow(ctx, d.OwnerID, d.ChainRoot(), item)
+		taken, err := s.officerTookDraftBack(ctx, d)
 		if err != nil {
 			s.logger.Printf("plugins: draft %d: whether its officer took up its hand-back: %v", d.ID, err)
 			continue
 		}
 		cards[i].RetryOpen = !taken
 	}
+}
+
+// officerTookDraftBack reports whether d's officer has taken up its chain's
+// hand-back; false for a draft of no officer (nothing was handed back).
+func (s *Server) officerTookDraftBack(ctx context.Context, d plugins.Draft) (bool, error) {
+	if s.officerStore == nil || d.Officer == nil {
+		return false, nil
+	}
+	var item int64
+	if d.OfficerItemID != nil {
+		item = *d.OfficerItemID
+	}
+	return s.officerStore.RetryRedraftedNow(ctx, d.OwnerID, d.ChainRoot(), item)
 }
 
 // withDraftOfficerNames sets each officer card's OfficerDisplay

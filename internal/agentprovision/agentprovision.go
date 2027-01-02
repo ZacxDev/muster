@@ -416,6 +416,9 @@ type Adapter struct {
 	// GitHub (connectors.GitHubGrantLookup); set by UseGitHubGrants. nil is
 	// UNKNOWN, and vetoes job-lane bypass (jobBypassVeto).
 	githubGrant func(ctx context.Context, agentID int64) (string, error)
+	// gitEmail answers a claude-code pod's git author email; set by
+	// UseGitAuthorEmail. nil (or "") = none, ccd's fallback.
+	gitEmail func() string
 	// ccSession answers a claude-code agent's per-agent session settings (the
 	// officer runtime's pre-allowed tools, model and permission bypass); nil =
 	// none for anyone.
@@ -429,6 +432,11 @@ type Adapter struct {
 	// pluginSections reads an owner's approved plugin instruction sections
 	// (UseChiefPluginSections). nil = none for anyone.
 	pluginSections func(ctx context.Context, owner int64) ([]agentspec.PluginSection, error)
+	// pullHeads reads a pull request's head from GitHub's API (UsePullHeads),
+	// asked only when a job's pull ref does not reach its commit
+	// (jobworkspace.go, "THE LAGGING PULL REF"). nil = never asked: such a job
+	// is refused as it always was.
+	pullHeads PullHeadReader
 	// lifecycle serialises Start, Stop, Destroy and Rebind per agent in this
 	// process (lockAgent), so an account failover cannot race a Stop or a
 	// Destroy into bringing a stopped agent back or re-creating a deleted one.
@@ -464,6 +472,21 @@ func (a *Adapter) UseClaudeCodeSession(f func(agents.Agent) (agentspec.ClaudeCod
 	a.ccSession = f
 }
 
+// OfficerReachesPublicAddresses reports whether the officer instances this
+// adapter builds may reach an arbitrary public address
+// (agentspec.OfficerReachesPublicAddresses over the adapter's own spec
+// config: the network their pods are built with).
+func (a *Adapter) OfficerReachesPublicAddresses() bool {
+	return agentspec.OfficerReachesPublicAddresses(a.spec)
+}
+
+// OfficerReachesConnectSurface reports whether the officer instances this
+// adapter builds reach muster's connect surface and are told where it is
+// (agentspec.OfficerReachesConnectSurface over the adapter's own spec config).
+func (a *Adapter) OfficerReachesConnectSurface() bool {
+	return agentspec.OfficerReachesConnectSurface(a.spec)
+}
+
 // UseBeforeStop installs f, handed the agent's row on every Stop and Destroy
 // BEFORE the driver scales the instance to zero or removes it — while its pod
 // can still answer. internal/api's consumer usage collector is the one caller
@@ -491,11 +514,44 @@ func (a *Adapter) UseChiefPluginSections(f func(ctx context.Context, owner int64
 	a.pluginSections = f
 }
 
+// UsePullHeads wires the GitHub API read a job's worktree asks when its pull
+// request's refs/pull/<n>/head lags the pull request (jobworkspace.go, "THE
+// LAGGING PULL REF"). Without it such a job is refused, as before.
+func (a *Adapter) UsePullHeads(f PullHeadReader) {
+	a.pullHeads = f
+}
+
 // UseGitHubGrants wires the lookup jobBypassVeto asks. Call it before the
 // adapter serves; without it every agent in a bypass-listed pool is started
 // WITHOUT bypass (fail closed).
 func (a *Adapter) UseGitHubGrants(f func(ctx context.Context, agentID int64) (string, error)) {
 	a.githubGrant = f
+}
+
+// PoolEgressLocked reports whether ag's pod is built egress-locked because of
+// its worker pool (agentspec.PoolEgressLocked over the deployment's spec
+// configuration: a deploy-key pool, or one MUSTER_AGENT_CC_EGRESS_LOCKED_POOLS
+// lists). Such a pod reaches nothing public, so what it is told must not
+// assume it does (internal/api's toolchain note).
+func (a *Adapter) PoolEgressLocked(ag agents.Agent) bool {
+	return agentspec.PoolEgressLocked(ag, a.spec)
+}
+
+// UseGitAuthorEmail wires where a claude-code pod's git author email comes
+// from (agentspec.Options.GitAuthorEmail): asked each time a spec is built, so
+// a value learnt after boot reaches the next pod started. Without it, or while
+// it answers "", the spec carries none and ccd uses its own fallback under a
+// reserved domain (cmd/ccd/gitidentity.go). Call it before the adapter serves.
+func (a *Adapter) UseGitAuthorEmail(f func() string) {
+	a.gitEmail = f
+}
+
+// gitAuthorEmail is UseGitAuthorEmail's answer, "" with none wired.
+func (a *Adapter) gitAuthorEmail() string {
+	if a.gitEmail == nil {
+		return ""
+	}
+	return a.gitEmail()
 }
 
 // jobBypassVeto is why ag's job lanes must not run with permissions bypassed
@@ -997,6 +1053,36 @@ func (a *Adapter) Destroy(ctx context.Context, agentID int64) error {
 			"was not deleted: %w", ag.ID, ag.Name, err)
 	}
 	return nil
+}
+
+// RetireInstance removes the instance and KEEPS the stored row, stopped: the
+// first half of the chief's move from its pod to a machine (internal/api
+// chief_host_move.go), whose second half replaces the row in one transaction.
+// Destroy's rule on what counts as removed holds: nil and provision.ErrNotFound
+// (already gone: a retry) are removed; anything else is returned with the row
+// untouched but marked, as Destroy marks it.
+func (a *Adapter) RetireInstance(ctx context.Context, agentID int64) error {
+	ctx, cancel := a.opCtx(ctx)
+	defer cancel()
+	defer a.lockAgent(agentID)()
+
+	ag, err := a.store.Get(ctx, agentID)
+	if err != nil {
+		return fmt.Errorf("agentprovision: retire agent %d: load row: %w", agentID, err)
+	}
+	if err := refuseHostRow(ag, "retire"); err != nil {
+		return err
+	}
+	if a.beforeStop != nil {
+		a.beforeStop(ctx, ag)
+	}
+	if err := a.driver.Destroy(ctx, agents.RefOf(ag)); err != nil && !errors.Is(err, provision.ErrNotFound) {
+		return a.fail(ctx, ag, StepDestroyInstance+" (the stored row was KEPT because the instance was not removed)", err)
+	}
+	if err := a.clearKickoffDelivery(ctx, ag); err != nil {
+		a.log.Printf("agentprovision: retire %s: clear kickoff delivery: %v", ag.Name, err)
+	}
+	return a.setStatus(ctx, ag.ID, agents.StatusStopped)
 }
 
 // deleteRow removes the stored agent on the bookkeeping budget. See bookkeepingCtx.
@@ -1506,6 +1592,20 @@ func (a *Adapter) buildClaudeCodeSpec(ag agents.Agent, cfg agentspec.Config, job
 		if !officer && agentspec.TaskBypassEligible(ag, cfg) {
 			opts.ClaudeCodeSession.TaskBypass = true
 		}
+		// Model: a dispatched agent pinned to a Claude model (the dispatch
+		// card's "Claude Opus 5.5 (Claude pool)", or a model the owner named;
+		// internal/api claudeCodeModelRefusal allowed it at the create) runs
+		// its pod's primary session on it (podagent.EnvModel). With none on
+		// the row the spec is the one it always was: the account's default.
+		// An officer's model is its session source's.
+		switch {
+		case officer:
+		case agents.RunsCodex(ag.Kind, ag.Model):
+			opts.ClaudeCodeSession.CodexModel = ag.Model
+		case ag.Model != "":
+			opts.ClaudeCodeSession.Model = ag.Model
+		}
+		opts.GitAuthorEmail = a.gitAuthorEmail()
 		return agentspec.Build(ag, cfg, opts)
 	}
 	if !cfg.ClaudeCodeMCPOffered() {
@@ -1540,7 +1640,7 @@ func (a *Adapter) buildClaudeCodeSpec(ag agents.Agent, cfg agentspec.Config, job
 	} else {
 		instructions = agentspec.ChiefInstructionsClaudeCode(cfg.Plugins, cfg.SessionRouting, team, sections)
 	}
-	return agentspec.Build(ag, cfg, agentspec.Options{Instructions: instructions,
+	return agentspec.Build(ag, cfg, agentspec.Options{Instructions: instructions, GitAuthorEmail: a.gitAuthorEmail(),
 		ClaudeCodeSession: agentspec.ClaudeCodeSession{HQMCP: !cfg.ComposeContainer, ChiefBypass: !cfg.ComposeContainer,
 			LLMRoute: route}})
 }

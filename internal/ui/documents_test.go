@@ -165,6 +165,18 @@ var standaloneDocuments = []documentRenderer{
 		},
 	},
 	{
+		// The page a session share link's holder opens: the transcript of a
+		// window with a rendered view, or the screen of one without.
+		fn: "SessionLinkPage", label: "a session share link's page (/w/{token})",
+		render: func(w io.Writer) error {
+			return SessionLinkPage(SessionLinkView{Title: "Fix the login page", Self: "/w/x", ViewWS: "/w/x/ws", SubagentSrc: "/w/x/subagent",
+				Until: time.Date(2000, 1, 2, 3, 4, 0, 0, time.UTC)}).Render(w)
+		},
+		renderEmpty: func(w io.Writer) error {
+			return SessionLinkPage(SessionLinkView{Self: "/w/x", TerminalWS: "/w/x/terminal/ws", Offline: true}).Render(w)
+		},
+	},
+	{
 		// The send queue's Retry of a message that may already have been sent,
 		// asked once when the browser posted it with no script.
 		fn: "SendQueueRetryConfirmPage", label: "the send queue's retry confirm page (no script)",
@@ -174,6 +186,17 @@ var standaloneDocuments = []documentRenderer{
 		},
 		renderEmpty: func(w io.Writer) error {
 			return SendQueueRetryConfirmPage("/send-queue/7/retry", "confirm", "", "/agents", Brand{}).Render(w)
+		},
+	},
+	{
+		// The preview chat's frame (preview_chat.go): framed by a preview page,
+		// its conversation drawn by its script from the server's HTML.
+		fn: "PreviewChatPage", label: "the preview chat's frame (/embed/preview-chat)",
+		render: func(w io.Writer) error {
+			return PreviewChatPage(PreviewChatView{Origin: "https://p-aaaaaaaaaaaaaaaaaaaaaaaaaa.preview.example.net", SetUp: true}).Render(w)
+		},
+		renderEmpty: func(w io.Writer) error {
+			return PreviewChatPage(PreviewChatView{Origin: "https://p-aaaaaaaaaaaaaaaaaaaaaaaaaa.preview.example.net"}).Render(w)
 		},
 	},
 	{
@@ -205,7 +228,7 @@ var standaloneDocuments = []documentRenderer{
 		// Account, Plugins, …) is this document around its own markup. The full
 		// render is the Attention page's shape: its entry marked, a list in the
 		// content; the empty one belongs to no entry (Plugins, Browser flows).
-		fn: "NavDocument", label: "a server-authored signed-in page (/attention, /account, /plugins, …)",
+		fn: "NavDocument", label: "a server-authored signed-in page (/asks, /account, /plugins, …)",
 		render: func(w io.Writer) error {
 			return RenderNavDocument(w, NavDocumentView{Title: "Attention", Entry: NavAttention, Feat: featuresAllOn,
 				Main: `<section data-testid="attention-page"><h1>Attention</h1><ul><li>Asked: <b>which</b> branch?</li><li>Waiting at a prompt</li></ul></section>`})
@@ -213,6 +236,11 @@ var standaloneDocuments = []documentRenderer{
 		renderEmpty: func(w io.Writer) error {
 			return RenderNavDocument(w, NavDocumentView{Title: "Plugins", Feat: Features{}, Main: `<section><h1>Plugins</h1></section>`})
 		},
+	},
+	{
+		fn: "NavFramePage", label: "the sidebar's own document (/ui/nav/frame, framed by a page's view)",
+		render:      func(w io.Writer) error { return RenderNavFrame(w, featuresAllOn, NavPages) },
+		renderEmpty: func(w io.Writer) error { return RenderNavFrame(w, Features{}, "") },
 	},
 }
 
@@ -290,7 +318,7 @@ func allDocumentsFrom(rows []documentRenderer) []namedDoc {
 func sampleAppScreen() NavDocumentView {
 	return NavDocumentView{Title: "Question", Entry: NavAttention, Feat: featuresAllOn,
 		Main: `<section data-testid="ask-page"><p>Deploy the importer?</p><button type="submit" form="f">deploy</button></section>`,
-		App: &NavApp{Back: "/attention", BackLabel: "Back to Asks", Heading: "worker-7 is asking"}}
+		App:  &NavApp{Back: "/asks", BackLabel: "Back to Asks", Heading: "worker-7 is asking"}}
 }
 
 // featuresAllOn is the widest shell: every optional subsystem wired.
@@ -300,32 +328,6 @@ func sampleAppScreen() NavDocumentView {
 // written out eight times would default to false at all eight, silently removing
 // whatever it gates from every document-level guard in this package.
 var featuresAllOn = Features{Connectors: true}
-
-// listFragments is every LIST/CARD partial the shell lazy-loads over htmx rather
-// than rendering inline. They are unreachable from Page() at ANY fixture — every
-// panel ships a skeleton and hx-gets its rows — so a page-only sweep can never
-// see a task card or an agent card.
-func listFragments() []namedDoc {
-	return []namedDoc{
-		// The agent page's status strip refresh (agent_actions.go): its strip,
-		// ⋯ menu and notices, for a card with every notice drawn.
-		{"agent-header", g.Group{agentStripBody(sampleHeaderCard()), agentActionsMenu(sampleHeaderCard()), agentNoticesBody(sampleHeaderCard())}},
-		{"tasks-list", NotesCards(sampleTasksView())},
-		{"notes-edit-modal", NotesEditModalBody(sampleNoteEditView())},
-		// The sidebar's agent list (nav_agents.go), one agent marked current.
-		{"nav-agents", NavAgentsList(sampleAgentCards(), navMirrorFixture(), "/agents/"+sampleAgentCards()[0].Name, time.Now())},
-	}
-}
-
-// allRenderables is allDocuments PLUS the lazy-loaded fragments. Use it for
-// every assertion about an ELEMENT; those rules do not care whether the markup
-// arrived as a full document or as an htmx swap body, and the fragments are
-// where most measured defects actually lived. Use allDocuments for assertions
-// about a DOCUMENT (exactly one <h1>, a body-attribute ledger): a fragment
-// legitimately has neither.
-func allRenderables() []namedDoc {
-	return append(allDocuments(), listFragments()...)
-}
 
 func sampleAgentDetailView() AgentDetailView {
 	return AgentDetailView{
@@ -615,27 +617,6 @@ func drawnTabKeys(html string) map[string]bool {
 	return out
 }
 
-// jsValueAfter returns the text between a `var X =` and its terminating `;`.
-//
-// ⚠ A TEXT EXTRACT, NOT A JS PARSE. It is adequate because every value it reads
-// is emitted by navRegistryJS as a single-line JSON literal containing no
-// semicolon; a value that stops being emitted that way makes the extract short
-// or empty, and the caller's positive control fails rather than the assertions
-// silently passing against "".
-func jsValueAfter(t *testing.T, js, decl string) string {
-	t.Helper()
-	i := strings.Index(js, decl)
-	if i < 0 {
-		return ""
-	}
-	rest := js[i+len(decl):]
-	j := strings.Index(rest, ";")
-	if j < 0 {
-		return ""
-	}
-	return strings.TrimSpace(rest[:j])
-}
-
 // TestTheWordmarkIsTheLockup pins the WHOLE rendered wordmark: ONE element
 // (both sites hold it in an `inline-flex … gap-2` box, where anything but one
 // element is split by the gap on screen — the old two-node wordmark read
@@ -746,15 +727,4 @@ func TestTheShellCarriesNoPermissionRouterSurface(t *testing.T) {
 				"value that never changes.", s)
 		}
 	}
-}
-
-// sampleHeaderCard is an agent card with every line its page draws: the owed
-// badge is exclusive with the failed one, so this one has failed, awaits its
-// github grant, has a GitHub problem and has work running.
-func sampleHeaderCard() AgentCardView {
-	a := sampleAgentCards()[0]
-	a.KickoffFailed, a.KickoffFailure, a.Namespace = true, "the turn timed out", "ns-keen"
-	a.KickoffAwaitingGrant, a.GitHubProblem, a.AwaitingApproval = true, "the installation does not cover the repository", true
-	a.Work.Subagents = 2
-	return a
 }

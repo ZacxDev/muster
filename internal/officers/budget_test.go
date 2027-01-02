@@ -40,8 +40,8 @@ func parseBudgetOfficer(t *testing.T, raw string) officers.Officer {
 
 func TestTheBudgetSettingsParse(t *testing.T) {
 	o := parseBudgetOfficer(t, budgetDecl)
-	if o.Budget.DailyUSD != 10 {
-		t.Fatalf("DailyUSD = %v, want 10", o.Budget.DailyUSD)
+	if o.Budget.DeclaredUSD != 10 || o.DailyBudget(officers.DailyCap{}) != 10 {
+		t.Fatalf("DeclaredUSD = %v, DailyBudget %v; want 10", o.Budget.DeclaredUSD, o.DailyBudget(officers.DailyCap{}))
 	}
 	if got := strings.Join(o.Budget.RoutineKinds, ","); got != "plugin.note,plugin.snapshot" {
 		t.Fatalf("RoutineKinds = %q, want sorted plugin.note,plugin.snapshot", got)
@@ -51,7 +51,7 @@ func TestTheBudgetSettingsParse(t *testing.T) {
 	}
 	// No budget fields: the zero Budget, which caps and batches nothing.
 	plain := parseBudgetOfficer(t, `[{"id": "marketing:demo", "backend": "builtin"}]`)
-	if plain.Budget.DailyUSD != 0 || len(plain.Budget.RoutineKinds) != 0 || plain.OverBudget(1e6) || plain.IsRoutineKind("plugin.note") {
+	if plain.Budget.DeclaredUSD != 0 || len(plain.Budget.RoutineKinds) != 0 || plain.OverBudget(officers.DailyCap{}, 1e6) || plain.IsRoutineKind("plugin.note") {
 		t.Fatalf("an officer with no budget settings caps or batches: %+v", plain.Budget)
 	}
 }
@@ -90,8 +90,8 @@ func TestBadBudgetSettingsAreRefusedAtBoot(t *testing.T) {
 // above is the budget's, not something else about the declaration.
 func TestAHostOfficerWithoutABudgetStillParses(t *testing.T) {
 	o := parseBudgetOfficer(t, `[{"id": "marketing:demo", "backend": "builtin", "runtime": "host", "host": "host-alpha", "repo": "example-org/example-site"}]`)
-	if !o.OnHost() || o.Budget.DailyUSD != 0 {
-		t.Fatalf("host officer without a budget: OnHost %v, budget %v", o.OnHost(), o.Budget.DailyUSD)
+	if !o.OnHost() || o.Budget.DeclaredUSD != 0 {
+		t.Fatalf("host officer without a budget: OnHost %v, budget %v", o.OnHost(), o.Budget.DeclaredUSD)
 	}
 }
 
@@ -134,7 +134,7 @@ func TestTheBudgetBoundary(t *testing.T) {
 		spent float64
 		want  bool
 	}{{0, false}, {9.99, false}, {10, true}, {10.49, true}} {
-		if got := o.OverBudget(tc.spent); got != tc.want {
+		if got := o.OverBudget(officers.DailyCap{}, tc.spent); got != tc.want {
 			t.Errorf("OverBudget(%v) with a $10 budget = %v, want %v", tc.spent, got, tc.want)
 		}
 	}
@@ -145,7 +145,7 @@ func TestTheBudgetBoundary(t *testing.T) {
 		spent float64
 		want  bool
 	}{{10.49, false}, {25.49, false}, {25.99, true}} {
-		if got := o25.OverBudget(tc.spent); got != tc.want {
+		if got := o25.OverBudget(officers.DailyCap{}, tc.spent); got != tc.want {
 			t.Errorf("OverBudget(%v) with a $25.50 budget = %v, want %v", tc.spent, got, tc.want)
 		}
 	}

@@ -108,7 +108,7 @@ func TestAMirroredSessionGetsTheAllAgentsToolsAndNothingElse(t *testing.T) {
 	for _, tl := range res.Tools {
 		names = append(names, tl.Name)
 	}
-	want := "attention_ask attention_wait attention_cancel tasks_list task_get task_comment task_set_status attention_answer agent_destroy chief_ask agents_list connector_requests_list connector_request_decide plugin_drafts_list plugin_draft_decide plugin_draft_retry plugin_outbound_batch_get plugin_outbound_batch_decide plugin_requests_list plugin_request_decide plugin_content_sets_get plugin_content_set_decide plugin_content_entry_veto plugin_content_set_suspend notify_owner muster_help"
+	want := "attention_ask attention_wait attention_cancel tasks_list task_get task_comment task_set_status attention_answer agent_destroy task_attach chief_ask agents_list fleet_view fleet_search fleet_focus_history connector_requests_list connector_request_decide plugin_drafts_list plugin_draft_decide plugin_draft_retry plugin_outbound_batch_get plugin_outbound_batch_decide plugin_requests_list plugin_request_decide plugin_content_sets_get plugin_content_set_decide plugin_content_entry_veto plugin_content_set_suspend plugin_content_template_suspend notify_owner muster_help"
 	if strings.Join(names, " ") != want {
 		t.Fatalf("tools = %v, want %s", names, want)
 	}
@@ -121,6 +121,46 @@ func TestAMirroredSessionGetsTheAllAgentsToolsAndNothingElse(t *testing.T) {
 	_, r, _ = f.mirrorRPC(t, mirrorAs(ws, focusSID), `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
 	if !strings.Contains(string(r.Result), "call attention_ask") {
 		t.Fatalf("initialize: %s", r.Result)
+	}
+}
+
+// TestAHostOfficersSessionIsToldToAskAsItsKickoffSays: a session whose host
+// passed on the officer spawn marker (mirror.MCPSpawnKindHeader: officer) is
+// told, in initialize's instructions, the officer paragraph — pinned whole —
+// and not the general one that sends an owner's decision to AskUserQuestion,
+// nor to track a task. Control: the same session without the marker, or with
+// another value, gets the general paragraph.
+func TestAHostOfficersSessionIsToldToAskAsItsKickoffSays(t *testing.T) {
+	f, ws, _, _ := newMirrorMCPFixture(t)
+	const officerPara = "You are a muster officer instance: your kickoff and charter say how you reach a person — " +
+		"officer_ask_person or an escalation (officer_complete with outcome \"escalated\"). " +
+		"Do not ask with AskUserQuestion or attention_ask unless your charter says to: on an officer they may reach nobody."
+	initBody := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`
+	instr := func(kind string) string {
+		h := mirrorAs(ws, focusSID)
+		if kind != "" {
+			h["X-Muster-Spawn-Kind"] = kind
+		}
+		_, r, body := f.mirrorRPC(t, h, initBody)
+		if r == nil || r.Error != nil {
+			t.Fatalf("initialize (%q): %s", kind, body)
+		}
+		var res struct {
+			Instructions string `json:"instructions"`
+		}
+		if err := json.Unmarshal(r.Result, &res); err != nil {
+			t.Fatal(err)
+		}
+		return res.Instructions
+	}
+	got := instr("officer")
+	if !strings.Contains(got, officerPara) || strings.Contains(got, "AskUserQuestion tool") || strings.Contains(got, "track_task") {
+		t.Fatalf("an officer's instructions:\n%s", got)
+	}
+	for _, kind := range []string{"", "chief"} {
+		if ctl := instr(kind); strings.Contains(ctl, officerPara) || !strings.Contains(ctl, "ask it with your AskUserQuestion tool") {
+			t.Fatalf("control (%q): %s", kind, ctl)
+		}
 	}
 }
 
@@ -144,11 +184,11 @@ func TestAMirroredSessionAsksAndItsWaitReturnsTheAnswer(t *testing.T) {
 	if err != nil || a.Asker.MirrorHost != "ws" || a.Asker.MirrorSession != focusSID || a.Asker.AgentID != 0 || !strings.HasSuffix(a.Asker.Label, " @ ws") {
 		t.Fatalf("%v %+v", err, a)
 	}
-	if !strings.Contains(f.page(t, "/attention"), "Keep the old schema?") {
+	if !strings.Contains(f.page(t, "/asks"), "Keep the old schema?") {
 		t.Fatal("the session's ask is not on the view")
 	}
 	rd, hdr := form(url.Values{"option": {"drop"}})
-	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(out.ID, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
+	if w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(out.ID, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
 		t.Fatalf("answer: %d", w.Code)
 	}
 	_, r, _ = f.mirrorRPC(t, mirrorAs(ws, focusSID), mcpToolCall(attentionWaitTool, map[string]any{"id": out.ID, "wait_seconds": 5}))
@@ -280,13 +320,15 @@ func TestASessionInANonActivePaneIsItsHosts(t *testing.T) {
 	}
 }
 
-// TestAMirroredSessionWorksOnlyTheTasksItCreated: the task tools act on the
-// tasks THIS session created (its task_sessions link of role "created") and
-// nothing else — the owner's other task, a task another session created and
-// another owner's task each answer exactly what a missing task answers; no
-// move into or out of complete.
-func TestAMirroredSessionWorksOnlyTheTasksItCreated(t *testing.T) {
+// TestAMirroredSessionWorksItsOwnersWholeBoard: the task tools act on the
+// OWNER's whole board — a task the session created, one it only touched, one
+// another session created, one no session touched — with the owner's chief
+// on and off; another owner's task and a missing one each answer exactly what
+// a missing task answers; no move into or out of complete.
+func TestAMirroredSessionWorksItsOwnersWholeBoard(t *testing.T) {
 	f, ws, _, _ := newMirrorMCPFixture(t)
+	prefs := &memChiefPrefs{}
+	f.srv.ext.ChiefPrefs = prefs
 	mk := func(uid int64, title string) notes.Note {
 		n, err := f.notes.Create(asUser(uid), notes.Note{Title: title, Body: title + " body", Status: notes.StatusOpen})
 		if err != nil {
@@ -308,6 +350,7 @@ func TestAMirroredSessionWorksOnlyTheTasksItCreated(t *testing.T) {
 	link(1, worked, focusSID, notes.RoleWorked)
 	other := mk(1, "mirror-mcp other session's")
 	link(1, other, secondSID, notes.RoleCreated)
+	plain := mk(1, "mirror-mcp no session's") // filed in the browser, say
 	theirs := mk(f.member, "mirror-mcp theirs")
 	call := func(name string, args map[string]any) string {
 		_, r, body := f.mirrorRPC(t, mirrorAs(ws, focusSID), mcpToolCall(name, args))
@@ -317,22 +360,49 @@ func TestAMirroredSessionWorksOnlyTheTasksItCreated(t *testing.T) {
 		text, _ := toolText(t, r)
 		return text
 	}
-	var list struct{ Tasks []struct{ ID int64 } }
-	if err := json.Unmarshal([]byte(call(tasksListTool, map[string]any{})), &list); err != nil || len(list.Tasks) != 1 || list.Tasks[0].ID != created.ID {
-		t.Fatalf("list: %+v %v", list, err)
-	}
-	if text := call(taskCommentTool, map[string]any{"id": created.ID, "body": "from the session"}); !strings.Contains(text, `"body":"from the session"`) || !strings.Contains(text, " @ ws") {
-		t.Fatalf("comment: %s", text)
-	}
-	for _, n := range []int64{worked.ID, other.ID, theirs.ID, 9_000_000_321} {
-		for _, name := range []string{taskGetTool, taskCommentTool, taskSetStatusTool} {
-			if text := call(name, map[string]any{"id": n, "body": "x", "status": "in_progress"}); text != `{"error":"no such task: `+strconv.FormatInt(n, 10)+`"}` {
-				t.Fatalf("%s on %d: %s", name, n, text)
+	mine := []int64{created.ID, worked.ID, other.ID, plain.ID}
+	for _, on := range []bool{true, false} {
+		_ = prefs.SetEnabled(context.Background(), 1, on)
+		var list struct{ Tasks []struct{ ID int64 } }
+		if err := json.Unmarshal([]byte(call(tasksListTool, map[string]any{})), &list); err != nil {
+			t.Fatalf("chief on=%v: list: %v", on, err)
+		}
+		got := map[int64]bool{}
+		for _, tk := range list.Tasks {
+			got[tk.ID] = true
+		}
+		for _, id := range mine {
+			if !got[id] {
+				t.Fatalf("chief on=%v: the owner's task %d is missing from the session's tasks_list %+v", on, id, list)
 			}
 		}
+		if got[theirs.ID] {
+			t.Fatalf("chief on=%v: another owner's task %d is in the session's tasks_list", on, theirs.ID)
+		}
+		for _, id := range mine {
+			if text := call(taskGetTool, map[string]any{"id": id}); !strings.Contains(text, `"id":`+strconv.FormatInt(id, 10)) {
+				t.Fatalf("chief on=%v: task_get %d: %s", on, id, text)
+			}
+		}
+		if text := call(taskCommentTool, map[string]any{"id": plain.ID, "body": "from the session"}); !strings.Contains(text, `"body":"from the session"`) || !strings.Contains(text, " @ ws") {
+			t.Fatalf("chief on=%v: comment: %s", on, text)
+		}
+		if text := call(taskSetStatusTool, map[string]any{"id": other.ID, "status": "in_progress"}); !strings.Contains(text, `"status":"in_progress"`) {
+			t.Fatalf("chief on=%v: set in_progress: %s", on, text)
+		}
+		for _, n := range []int64{theirs.ID, 9_000_000_321} {
+			for _, name := range []string{taskGetTool, taskCommentTool, taskSetStatusTool} {
+				if text := call(name, map[string]any{"id": n, "body": "x", "status": "in_progress"}); text != `{"error":"no such task: `+strconv.FormatInt(n, 10)+`"}` {
+					t.Fatalf("chief on=%v: %s on %d: %s", on, name, n, text)
+				}
+			}
+		}
+		if text := call(taskSetStatusTool, map[string]any{"id": plain.ID, "status": "complete"}); !strings.Contains(text, "may not set") {
+			t.Fatalf("chief on=%v: complete: %s", on, text)
+		}
 	}
-	if text := call(taskSetStatusTool, map[string]any{"id": created.ID, "status": "complete"}); !strings.Contains(text, "may not set") {
-		t.Fatalf("complete: %s", text)
+	if n, err := f.notes.Get(asUser(f.member), theirs.ID); err != nil || len(n.Comments) != 0 || n.Status != notes.StatusOpen {
+		t.Fatalf("another owner's task was touched: %v %+v", err, n)
 	}
 	if _, err := f.notes.SetStatus(asUser(1), created.ID, notes.StatusComplete); err != nil {
 		t.Fatal(err)

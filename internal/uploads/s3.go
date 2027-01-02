@@ -36,6 +36,10 @@ type ObjectStore interface {
 	Put(ctx context.Context, key string, r io.Reader, size int64, contentType string) error
 	// Get opens key. The caller closes the body. A missing key is ErrNotFound.
 	Get(ctx context.Context, key string) (body io.ReadCloser, size int64, err error)
+	// GetRange opens n bytes of key from byte off (0 <= off, 1 <= n, within
+	// the object: the caller knows its size). The caller closes the body. A
+	// missing key is ErrNotFound.
+	GetRange(ctx context.Context, key string, off, n int64) (io.ReadCloser, error)
 	// Stat is key's size, without its body. A missing key is ErrNotFound.
 	Stat(ctx context.Context, key string) (size int64, err error)
 	Delete(ctx context.Context, key string) error
@@ -65,6 +69,11 @@ type LifecycleCoverage struct {
 	// start with, or one under pages/. Every one of them is a mistake — those
 	// files are kept until their page is deleted.
 	PagesExpire int
+	// ContentExpire counts the enabled rules that would EXPIRE an approved
+	// content set's media (ContentMediaPrefix), by the same reading as
+	// PagesExpire. Every one of them is a mistake: those media wait up to the
+	// set's 180 days for their post, and muster deletes them itself.
+	ContentExpire int
 }
 
 // ErrLifecycleUnreadable is a lifecycle configuration the credential may not
@@ -213,6 +222,27 @@ func (c *S3) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) 
 	return obj, st.Size, nil
 }
 
+// GetRange opens bytes off to off+n-1 of key: one ranged GET, made (and its
+// status known) before this returns.
+func (c *S3) GetRange(ctx context.Context, key string, off, n int64) (io.ReadCloser, error) {
+	if off < 0 || n < 1 {
+		return nil, fmt.Errorf("uploads: get range: bytes %d+%d is no range", off, n)
+	}
+	var opts minio.GetObjectOptions
+	if err := opts.SetRange(off, off+n-1); err != nil {
+		return nil, fmt.Errorf("uploads: get range: %w", err)
+	}
+	obj, err := c.mc.GetObject(ctx, c.cfg.Bucket, key, opts)
+	if err != nil {
+		return nil, mapErr("get", err)
+	}
+	if _, err := obj.Stat(); err != nil {
+		obj.Close()
+		return nil, mapErr("get", err)
+	}
+	return obj, nil
+}
+
 // Stat is HEAD on key.
 func (c *S3) Stat(ctx context.Context, key string) (int64, error) {
 	st, err := c.mc.StatObject(ctx, c.cfg.Bucket, key, minio.StatObjectOptions{})
@@ -315,8 +345,11 @@ func Coverage(cfg *lifecycle.Configuration) LifecycleCoverage {
 		} else if r.RuleFilter.And.Prefix != "" {
 			prefix = r.RuleFilter.And.Prefix
 		}
-		if !r.Expiration.IsNull() && (strings.HasPrefix(PagePrefix, prefix) || strings.HasPrefix(prefix, PagePrefix)) {
+		if !r.Expiration.IsNull() && overlaps(prefix, PagePrefix) {
 			out.PagesExpire++
+		}
+		if !r.Expiration.IsNull() && overlaps(prefix, ContentMediaPrefix) {
+			out.ContentExpire++
 		}
 		if !strings.HasPrefix(objectKeyPrefix, prefix) {
 			continue
@@ -329,4 +362,10 @@ func Coverage(cfg *lifecycle.Configuration) LifecycleCoverage {
 		}
 	}
 	return out
+}
+
+// overlaps reports whether a rule on prefix (none: the whole bucket) reaches
+// any object under keys: keys start with it, or it lies under keys.
+func overlaps(prefix, keys string) bool {
+	return strings.HasPrefix(keys, prefix) || strings.HasPrefix(prefix, keys)
 }

@@ -53,11 +53,17 @@ func TestNoWriterPutsTheKickoffInTheAsk(t *testing.T) {
 	// agent_dispatch's APPROVAL card (dispatch_approval.go) is raised by
 	// raiseHeldCard (PR #682 round 1: with its hold, in one transaction):
 	// unnotified like a proposal's, then notified with no answer actions
-	// (proposalCardFiled). Its question is approvalQuestion over the
+	// (proposalCardFiled). Its question is approvalQuestionFor over the
 	// dispatch's own arguments: no succession, so no kickoff.
 	assertCallers(t, ".", "raiseProposalCard", []string{"chief_proposal.go:fileProposal", "routing_rules.go:toolRoutingRulePropose"})
 	assertCallers(t, ".", "raiseHeldCard", []string{"host_dispatch.go:fileHeldDispatch"})
-	assertCallers(t, ".", "raiseCard", []string{"owner_ask.go:raiseHeldCard", "owner_ask.go:raiseOwnerCard", "owner_ask.go:raiseProposalCard"})
+	// ask_owner raises its card with what it proposes (ask_answer_authority.go):
+	// its question is proposalLine over the stored proposal, then the chief's
+	// own question — no succession, so no kickoff.
+	// call_invite's card for an ask HQ does not confirm as the owner's (call_invite.go): its question
+	// is the constant callInviteCardQuestion — no succession, so no kickoff.
+	assertCallers(t, ".", "raiseCard", []string{"call_invite.go:raiseCallInviteCard", "owner_ask.go:raiseHeldCard", "owner_ask.go:raiseOwnerCard",
+		"owner_ask.go:raiseProposalCard", "owner_ask.go:toolAskOwner"})
 
 	pkg := typedAPI(t)
 	tainted := pkg.kickoffTaint()

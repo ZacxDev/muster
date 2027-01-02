@@ -66,8 +66,10 @@ func TestSendIsTheFaceAndQueueIsBehindTheCaret(t *testing.T) {
 	}
 }
 
-// TestNoQueueNoCaret: without a queue (no database) and on a read-only host,
-// Send is the whole control, as before: no caret, no menu, no Queue.
+// TestNoQueueNoCaret: without a queue (no database) Send is the whole
+// control, as before: no caret, no menu, no Queue. A read-only host draws none
+// of the three either — nor any Send (composerCannotSend, pinned by
+// TestAComposerThatCannotSendDrawsNoSendAndNoNotice).
 func TestNoQueueNoCaret(t *testing.T) {
 	for name, page := range map[string]string{
 		"no queue":  renderedView(t, nil, true),
@@ -77,6 +79,9 @@ func TestNoQueueNoCaret(t *testing.T) {
 			if strings.Contains(page, `id="`+id+`"`) {
 				t.Errorf("%s: carries %s", name, id)
 			}
+		}
+		if name == "read-only" {
+			continue
 		}
 		if !strings.Contains(elem(t, page, "mv-send"), `class="`+composerSendIconClass+`"`) {
 			t.Errorf("%s: Send is not the plain one: %s", name, elem(t, page, "mv-send"))
@@ -143,7 +148,6 @@ func TestSendIsAPaperPlane(t *testing.T) {
 	pages := map[string][2]string{
 		"plain (no queue)":  {renderedView(t, nil, true), "mv-send"},
 		"split (queue)":     {renderedView(t, &ComposerQueue{Src: SendQueuePath + "?host=host-a"}, true), "mv-send"},
-		"read-only":         {renderedView(t, &ComposerQueue{Src: SendQueuePath}, false), "mv-send"},
 		"agent chat page":   {renderString(t, agentChatPane(agent)), "chat-send"},
 		"agent chief panel": {renderString(t, agentChatPane(panel)), "chat-send"},
 	}

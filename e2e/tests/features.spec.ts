@@ -100,8 +100,11 @@ for (const size of [
       const chief = row(page, 'chief');
       await expect(chief).toHaveAttribute('data-state', 'off');
       await expect(chief.locator('[data-feature-kubernetes]')).toHaveCount(0);
-      await expect(chief.locator('[data-info-code]')).toContainText('COMPOSE_PROFILES=chief');
-      await expect(chief.locator('[data-info-code]')).toContainText('MUSTER_CHIEF_RUNTIME=compose');
+      // Three components PR 5c: no line turns the chief on (it is the
+      // default on a machine with no provisioner); the container is the
+      // add-on, which the note names.
+      await expect(chief.locator('[data-feature-note]')).toContainText('COMPOSE_FILE=docker-compose.yml:addons/chief-container.yml');
+      await expect(chief.locator('[data-feature-note]')).toContainText('MUSTER_CHIEF_RUNTIME=none');
       // A Kubernetes-only feature that is off here (no MUSTER_AGENT_GATEWAY;
       // dispatch itself is on, over the rig's noop provisioner): its sheet
       // says the Compose stack cannot run it, and gives the lines for a
@@ -159,6 +162,14 @@ test.describe('phone 390×844 touch: the Features page reads plainly', () => {
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
     await rig.login(page);
     await page.goto(origin + '/account/features');
+    // What is off is grouped under a disclosure that starts shut (On first,
+    // open); opening it shows every row in it.
+    const offGroup = page.locator('#features-off');
+    await expect(offGroup).not.toHaveAttribute('open', /.*/);
+    await expect(row(page, 'dictation')).toBeHidden();
+    await expect(page.locator('#features-on section[data-feature]').first()).toBeVisible();
+    await offGroup.locator('summary').click();
+    await expect(offGroup).toHaveAttribute('open', /.*/);
     await expect(row(page, 'dictation')).toBeVisible();
     await shot(page, 'features-admin-list');
     // Nothing a person reads without opening an ⓘ spells setup.
@@ -173,7 +184,7 @@ test.describe('phone 390×844 touch: the Features page reads plainly', () => {
     await expect(dictation.locator('[data-feature-name]')).toHaveText('Voice typing');
     await expect(dictation.locator('[data-feature-oneline]')).toHaveText('Speak into any message box and your words are typed for you.');
     await expect(dictation.locator('[data-feature-state]')).toHaveText('Off');
-    await expect(dictation.locator('[data-feature-next]')).toHaveText('To turn it on, open its ⓘ.');
+    await expect(dictation.locator('[data-feature-next]')).toHaveText('Tap ⓘ above to see how to turn it on.');
     await expect(row(page, 'mirror').locator('[data-feature-state]')).toHaveText('On');
 
     const info = page.locator('#dictation-setup-open');

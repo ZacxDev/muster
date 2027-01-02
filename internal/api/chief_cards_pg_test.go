@@ -38,8 +38,11 @@ func TestAskOwnerIsTheChiefsOverMCPAndOffersItsSchema(t *testing.T) {
 	}
 	def := askOwnerToolDef()
 	req, _ := def.Parameters["required"].([]string)
-	if strings.Join(req, ",") != "question,options" {
-		t.Errorf("required = %v, want [question options]", def.Parameters["required"])
+	// options is not in the schema's required list since a question that
+	// proposes a route takes muster's buttons instead (proposes); DecodeOwnerAsk
+	// still refuses a call with neither (below).
+	if strings.Join(req, ",") != "question" {
+		t.Errorf("required = %v, want [question]", def.Parameters["required"])
 	}
 	props := def.Parameters["properties"].(map[string]any)
 	items := props["options"].(map[string]any)["items"].(map[string]any)

@@ -80,7 +80,7 @@ func (s *Server) handleSessionTagsList(w http.ResponseWriter, r *http.Request) {
 	}
 	t, _, err := sessionTagTarget(r.URL.Query().Get)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		s.refuseSessionLink(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
 	tags, err := s.ext.SessionTags.For(r.Context(), t)
@@ -113,7 +113,7 @@ func (s *Server) handleSessionTagWrite(w http.ResponseWriter, r *http.Request, a
 	}
 	t, window, err := sessionTagTarget(r.PostFormValue)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		s.refuseSessionLink(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
 	ctx := r.Context()

@@ -223,3 +223,27 @@ func TestNewContentEntryValidate(t *testing.T) {
 		}
 	}
 }
+
+// TestIsContentMediaKey: a bound medium's key is under plugin-content/ (where
+// new binds write, outside the expiring uploads/ prefix) or the legacy
+// uploads/plugin-content/ rows still name; nothing else, and never the bare
+// prefix. The prefixes are pinned as literals, not read from the constants.
+func TestIsContentMediaKey(t *testing.T) {
+	for key, want := range map[string]bool{
+		"plugin-content/12/AAAAAAAAAAAAAAAAAAAAAA":         true,
+		"uploads/plugin-content/12/AAAAAAAAAAAAAAAAAAAAAA": true,
+		"plugin-content/":                  false,
+		"uploads/plugin-content/":          false,
+		"uploads/AAAAAAAAAAAAAAAAAAAAAA":   false,
+		"pages/12/AAAAAAAAAAAAAAAAAAAAAA":  false,
+		"plugin-contents/12/AAAAAAAAAAAAA": false,
+		"":                                 false,
+	} {
+		if got := IsContentMediaKey(key); got != want {
+			t.Errorf("IsContentMediaKey(%q) = %v; want %v", key, got, want)
+		}
+	}
+	if ContentMediaKeyPrefix != "plugin-content/" {
+		t.Errorf("new binds write under %q; want plugin-content/ (outside uploads/, which the lifecycle rule expires)", ContentMediaKeyPrefix)
+	}
+}

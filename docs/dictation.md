@@ -1,10 +1,29 @@
 # Dictation
 
 Every message box can carry a microphone: a mirrored window's Rendered and
-Terminal views, a dispatched agent's chat and Terminal views, and the chief
+Terminal views, a dispatched agent's chat and Terminal views, an officer's
+Chat tab ([Chat with it](officers-builtin.md#chat-with-it)), and the chief
 panel. So does every answer box of the [Asks](attention.md) queue: the
-question's own page (`/attention/asks/<id>`), each question on the Asks list,
-and the questions shown on a session's page.
+question's own page (`/asks/asks/<id>`), each question on the Asks list,
+and the questions shown on a session's page. In your own view of a
+[page](pages.md#dictating-an-answer) with no `html` block, so does every text
+box of the page's own components (a chat's Feedback note, a form's textarea,
+an approval's comment). There
+the box's own send button reads **Transcribe & send** while the mic records,
+in place of the ↑ ([Pages](pages.md#dictating-an-answer)).
+
+So does every box on a question card for an answer of your own: each
+**Other** box of a mirrored session's question card in its Rendered view
+(Claude Code's own questions, [Mirroring](mirroring.md)), the **Other** box of
+the chief's question card in its chat ([Chief](chief.md)), and the answer box
+of an [ask card in a chat](attention.md#asks-in-the-chat) (an agent's chat,
+the chief's, a mirrored session's Rendered view). There the ↑ stands in for
+the card's own **Submit** or **Send**, so a spoken answer is sent exactly as a
+typed one; on a mirrored session's card, words in an **Other** box choose
+**Other**, as typing does. While dictation is off these card boxes draw no
+mic at all. An officer's ask cards in its Chat tab have no answer box (a
+question with no options is answered on its own page), so no microphone; its
+message box has one.
 
 To use it, tap the mic and speak. While it records, the box is replaced by a
 **live waveform** of your microphone, the time recorded so far, and a **×**.
@@ -32,7 +51,11 @@ The mic turns into a **✓** and Send into a **↑**. Then:
 - **× (Discard recording)**: the recording is thrown away. Nothing is
   transcribed and the box is left as it was.
 
-A recording also stops by itself after two minutes, and is then transcribed
+One microphone records at a time. Tapping another mic on the same screen
+while one records stops the first and throws its recording away, and the
+first one says so (*Stopped: another mic started, so this recording was not
+transcribed.*). A second tap on a mic while the browser is still opening the
+microphone cancels it. A recording also stops by itself after two minutes, and is then transcribed
 and inserted as with ✓. Every way a recording ends releases the microphone.
 With your system's "reduce motion" setting, the waveform is a calm level
 meter instead.

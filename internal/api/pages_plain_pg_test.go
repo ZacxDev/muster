@@ -243,7 +243,7 @@ func TestNoTopLayerOfThePageScreensSpellsALinkAnIdOrASetting(t *testing.T) {
 				t.Errorf("the question does not name the page by its title first: %q", a.Question)
 			}
 			rec := httptest.NewRecorder()
-			f.srv.handleAttentionItems(rec, httptest.NewRequest("GET", "/attention/items", nil).WithContext(ctx))
+			f.srv.handleAttentionItems(rec, httptest.NewRequest("GET", "/asks/items", nil).WithContext(ctx))
 			feed := rec.Body.String()
 			at := strings.Index(feed, `<li id="ask-`+strconv.FormatInt(askID, 10)+`"`)
 			if at < 0 {
@@ -377,7 +377,7 @@ func TestNoTopLayerOfThePageScreensSpellsALinkAnIdOrASetting(t *testing.T) {
 				f.srv.renderPageDetail(w, r, mid, 200, "", "", "")
 			}), "page-detail")
 			assertPagePlain(t, "a mirrored session's page screen", mdetail)
-			if !strings.Contains(mdetail, "by work on atlas · v1") || !strings.Contains(mdetail, "asked for by work on atlas") {
+			if !strings.Contains(mdetail, "by work on atlas</p>") || !strings.Contains(mdetail, "asked for by work on atlas") {
 				t.Errorf("a mirrored session's page screen does not name it in words:\n%s", mdetail)
 			}
 

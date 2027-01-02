@@ -13,6 +13,7 @@ import (
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/taskstatus"
 	"github.com/ZacxDev/muster/internal/textplain"
+	"github.com/ZacxDev/muster/internal/uploads"
 )
 
 // AgentBrief is the minimal linked-agent info a task card renders: enough to
@@ -56,6 +57,23 @@ type TaskCardView struct {
 	// upstream (pending, claimed, failed), for the detail shape's thread. Nil
 	// for an ordinary task, and on the board, which does not read them.
 	RefWrites []notes.RefWrite
+
+	// CanAttach draws the detail shape's "Add file" (POST
+	// /tasks/{id}/attachments): only for a viewer the route admits (the
+	// task's owner, or an operator of its team). False on the board.
+	CanAttach bool
+
+	// StartAgent is the detail shape's "Start agent" form (task_start_agent.go):
+	// nil when it is not offered. The board does not draw it.
+	StartAgent *TaskStartAgentView
+
+	// ChiefSent is the detail shape's "Your chief sent this to …" line: nil
+	// for a task the chief never routed, and on the board.
+	ChiefSent *ChiefSentView
+
+	// StepUp is the task PAGE's "Confirm it's you" wiring, for its step-up
+	// gated form (Start agent); the card itself never reads it.
+	StepUp *StepUpView
 }
 
 // NotesPanel is the static shell for the Tasks tab. The + FAB (body-level, in
@@ -191,7 +209,7 @@ const tasksListSkeletonID = "tasks-list-skeleton"
 // TestTasksSkeletonReservesTheAlwaysRenderedChipRow pins the pairing.
 func tasksListSkeleton() g.Node {
 	bar := func(w string) g.Node {
-		return Div(Class("h-3 " + w + " animate-pulse rounded bg-s3/50"))
+		return Div(Class("h-3 " + w + " animate-pulse motion-reduce:animate-none rounded bg-s3/50"))
 	}
 	card := func() g.Node {
 		return Div(
@@ -208,7 +226,7 @@ func tasksListSkeleton() g.Node {
 	// skeleton that tracked the vocabulary exactly would be a second consumer of
 	// it for no gain, so this is deliberately approximate and says so.
 	pill := func(w string) g.Node {
-		return Div(Class("h-11 " + w + " shrink-0 animate-pulse rounded-full bg-s3/50"))
+		return Div(Class("h-11 " + w + " shrink-0 animate-pulse motion-reduce:animate-none rounded-full bg-s3/50"))
 	}
 	return Div(
 		ID(tasksListSkeletonID),
@@ -614,7 +632,10 @@ func statusFilterRow(active string) g.Node {
 		// next to it DOES. Same rule on the Project row.
 		Span(Class("shrink-0 text-xs font-medium uppercase tracking-wide text-muted"), g.Text("Status")),
 		g.Group(chips),
-	), len(chips), "mb-3")
+		// From lg up the row's fixed chips always fit (they end about 530px
+		// in, in a 704px column at 1024px), so the overflow cue chipScroller
+		// adds would point at nothing there.
+	), len(chips), "mb-3 lg:[&>[data-chip-overflow]]:hidden")
 }
 
 // tasksShowMore renders the paging control below the flat list.
@@ -1098,6 +1119,8 @@ func noteCard(v TaskCardView) g.Node {
 				taskBodyMarkdown(n.Body, n.Ref != nil),
 			),
 			g.If(len(n.Attachments) > 0, noteAttachments(n.Attachments)),
+			g.If(v.CanAttach, taskAttachForm(n.ID)),
+			chiefSentSection(v.ChiefSent),
 			taskSessionsSection(n),
 			taskRefSection(n, v.RefWrites),
 			taskLocalCommentsLabel(n),
@@ -1129,26 +1152,28 @@ func noteCard(v TaskCardView) g.Node {
 			// in the action row rather than inside the (detail-only) body.
 			g.Attr("data-task-actions", ""),
 			Class("relative z-10 flex flex-wrap items-center justify-end gap-2 border-t border-line px-4 py-2"),
-			// 🔴 DELETE IS LAST. It used to be the FIRST child here — hence the first
-			// tab stop of the action row — rendered as a bare ✕ exactly where a
-			// "dismiss this card" affordance lives, ~50px from Edit. DELETE tears down
-			// running agent pods, so it must not sit in the accidental-tap slot: it is
-			// now last in DOM/tab order, moved past the status select (so it is no
-			// longer adjacent to Edit), and draws a TRASH glyph rather than an ✕.
-			// The two-step DOM confirm is unchanged — hx-confirm must never come back
-			// (native confirm() is suppressed in the installed standalone PWA).
+			// 🔴 EDIT AND DELETE ARE IN THE CARD'S ⋯ (taskCardMenu), the row's
+			// last control: the row was Edit, the status glyph and select, a trash
+			// button and the agent's chip and Open chat — five controls of four
+			// kinds on one line. What stays in the row is the status (the card's
+			// state, changed often) and, once an agent works the task, Open chat.
+			// DELETE IS STILL LAST (in the menu, after Edit) and still two steps —
+			// hx-confirm must never come back (native confirm() is suppressed in the
+			// installed standalone PWA).
 			Div(
 				Class("mr-auto flex min-w-0 items-center gap-2"),
 				// Merge checkbox — hidden unless selection mode is on. It leads the row
 				// (a non-destructive control in the leftmost slot) so DELETE keeps its
 				// deliberate LAST position rather than being pushed around.
 				taskSelectControl(n),
-				noteEditButton(n),
 				taskStatusSelect(n.ID, n.Status),
-				noteDeleteButton(n.ID),
+				taskCardMenu(n),
 			),
 			taskActionTrailing(v),
 		),
+		// Start agent (task_start_agent.go), under the row: detail shape only,
+		// while no agent is on the task.
+		taskStartAgentBlock(v),
 	)
 }
 
@@ -1229,8 +1254,9 @@ const (
 
 // taskActionTrailing is the right-hand side of a task card's action row. With NO
 // linked agent it draws nothing: the card's Dispatch button was deleted with the
-// dispatch form (docs/design/chief-dispatch.md phase 2, D8), and the chief starts
-// an agent on a task (agent_dispatch). Once an agent is linked it is a live
+// dispatch form (docs/design/chief-dispatch.md phase 2, D8); the task's own page
+// offers Start agent under this row instead (taskStartAgentBlock), and the
+// chief or a session starts one too. Once an agent is linked it is a live
 // agent-status chip (task-facing label) plus an "Open chat" button that
 // navigates to the agent's chat/detail view, so the card reflects that the task
 // is being worked.
@@ -1249,14 +1275,18 @@ func taskActionTrailing(v TaskCardView) g.Node {
 }
 
 // agentStatusChip renders a task-facing chip for a linked agent's STORED
-// status: provisioning→"Provisioning", running→"In progress", stopped→"Done",
+// status: provisioning→"Provisioning", running→"Agent running", stopped→"Done",
 // error→"Error", pending→"Queued". Each carries the status glyph
 // (agentGlyphKind), so the state reads from the shape as well as the colour;
 // the glyph pulses while provisioning to signal in-flight work.
 func agentStatusChip(status string) g.Node {
 	label := agentTaskChipLabel(status)
+	aria := "Agent: " + label
+	if strings.HasPrefix(label, "Agent ") {
+		aria = label
+	}
 	return Span(
-		g.Attr("aria-label", "Agent: "+label),
+		g.Attr("aria-label", aria),
 		Class("inline-flex items-center gap-1.5 rounded-full bg-s2 px-2.5 py-1 text-xs font-medium text-fg2 ring-1 ring-inset ring-line"),
 		statusGlyph(agentGlyphKind(status), "h-2.5 w-2.5", status == agents.StatusProvisioning),
 		g.Text(label),
@@ -1270,9 +1300,15 @@ func agentTaskChipLabel(status string) string {
 	case agents.StatusProvisioning:
 		return "Provisioning"
 	case agents.StatusRunning:
-		return "In progress"
+		// Not "In progress": that is a TASK status, and the chip sits beside
+		// the task's own status select ("Ready for review"), so the two read as
+		// a contradiction. "running", not "working": a running agent may be
+		// idle, waiting for a message.
+		return "Agent running"
 	case agents.StatusStopped:
 		return "Done"
+	case StatusAsleep:
+		return "Agent asleep"
 	case agents.StatusError:
 		return "Error"
 	default: // pending (or any unknown) → queued
@@ -1604,6 +1640,17 @@ func plural(n int, one, many string) string {
 	return strconv.Itoa(n) + " " + many
 }
 
+// TaskStatusLabel is a task status in the words the task's own badge and
+// selector use ("Ready for review"); an unknown status is returned as it is.
+func TaskStatusLabel(status string) string {
+	for _, v := range taskStatusValues() {
+		if v[0] == status {
+			return v[1]
+		}
+	}
+	return status
+}
+
 // taskStatusValues is the ordered list of statuses with display labels, used for
 // the badge and the selector.
 func taskStatusValues() [][2]string {
@@ -1833,18 +1880,96 @@ func taskCommentForm(id int64) g.Node {
 	)
 }
 
+// taskAttachForm is the task page's "Attach a file": one or more files onto
+// the task (POST /tasks/{id}/attachments, multipart), swapping the refreshed
+// card in place as the comment form does.
+//
+// 🔴 ONE CONTROL, ONE TAP. It was the browser's own file input ("Choose
+// Files · No file chosen", unstyled) and then a second "Add file" button to
+// send what was chosen. Now the control is a styled button — a <label> for a
+// visually hidden file input — and choosing files IS the upload: the form is
+// sent on the input's change. The cap is said beside it in words.
+func taskAttachForm(id int64) g.Node {
+	ids := strconv.FormatInt(id, 10)
+	inputID := "task-attach-" + ids
+	return Form(
+		g.Attr("data-task-attach", ""),
+		hx("hx-post", "/tasks/"+ids+"/attachments"),
+		hx("hx-encoding", "multipart/form-data"),
+		// Sent when files are chosen: no second button.
+		hx("hx-trigger", "change"),
+		// Its OWN timeout: the task page's 15 s (taskDetailLive's hx-request,
+		// inherited) would abort a 10 MiB upload on a phone.
+		hx("hx-request", `{"timeout":180000}`),
+		hx("hx-target", "#task-"+ids),
+		hx("hx-swap", "morph:outerHTML"),
+		// 🔴 THE CHOICE IS CLEARED AFTER EVERY REQUEST, sent or failed: an input
+		// that keeps its files fires no `change` when the same file is chosen
+		// again, so a failed upload could not be retried with it.
+		hx("hx-on::after-request", taskAttachClearJS),
+		// The button reads "Uploading…" and takes no second tap while a
+		// request is in flight (htmx's own htmx-request class on the form).
+		Class("group/attach flex flex-wrap items-center gap-2"),
+		Label(
+			For(inputID),
+			g.Attr("data-task-attach-button", ""),
+			// focus-within: the input it labels takes the keyboard's focus.
+			Class("press inline-flex min-h-[44px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-s2 px-3 py-2 text-xs font-medium text-fg ring-1 ring-inset ring-edge transition hover:bg-s3 focus-within:ring-2 focus-within:ring-focus group-[.htmx-request]/attach:pointer-events-none group-[.htmx-request]/attach:opacity-60"),
+			g.Raw(`<svg class="h-4 w-4" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M8 11.5l4-4a2 2 0 0 0-3-3l-5 5a3.5 3.5 0 0 0 5 5l4.5-4.5"/></svg>`),
+			Span(Class("group-[.htmx-request]/attach:hidden"), g.Text(TaskAttachLabel)),
+			Span(Class("hidden group-[.htmx-request]/attach:inline"), g.Text("Uploading…")),
+			Input(
+				ID(inputID),
+				Type("file"),
+				Name("file"),
+				g.Attr("multiple", ""),
+				Class("sr-only"),
+			),
+		),
+		Span(Class("text-xs text-muted"), g.Text(TaskAttachCap)),
+	)
+}
+
+// taskAttachClearJS is the attach form's after-request (taskAttachForm): it
+// empties the file input, whatever the answer was.
+const taskAttachClearJS = `var f=this.querySelector('input[type=file]');if(f)f.value='';`
+
+// The task page's attach control's words (taskAttachForm).
+const (
+	TaskAttachLabel = "Attach a file"
+	TaskAttachCap   = "Up to 10 MB"
+)
+
 func noteAttachments(atts []notes.Attachment) g.Node {
 	return Div(
 		Class("flex flex-wrap gap-2 pt-1"),
+		g.Attr(ImageViewerGroupAttr, ""),
 		g.Map(atts, func(a notes.Attachment) g.Node {
+			href := "/tasks/" + strconv.FormatInt(a.NoteID, 10) + "/attachments/" + strconv.FormatInt(a.ID, 10)
+			if uploads.PDF(a.ContentType) {
+				// A PDF is page 1 that opens every page in the viewer (pdf_viewer.go).
+				return g.Raw(PDFItemHTML(href, a.Filename, uploads.HumanSize(a.SizeBytes), taskAttachmentChipClass, "data-task-attachment-pdf"))
+			}
+			if uploads.InlineImage(uploads.MediaType(a.ContentType)) {
+				// A raster image is a thumbnail that opens full size in the shared
+				// viewer (image_viewer.go), in the page: no target, no navigation.
+				return A(
+					Href(href),
+					hx("hx-boost", "false"),
+					g.Attr(ImageViewerAttr, ""), g.Attr("data-task-attachment-image", ""),
+					g.Attr("title", a.Filename),
+					Class("press block h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-s2 ring-1 ring-inset ring-line"),
+					Img(Src(href), Alt(a.Filename), g.Attr("loading", "lazy"), g.Attr("decoding", "async"), Class("h-full w-full object-cover")),
+				)
+			}
 			return A(
-				Href("/tasks/"+strconv.FormatInt(a.NoteID, 10)+"/attachments/"+strconv.FormatInt(a.ID, 10)),
+				Href(href),
 				g.Attr("target", "_blank"),
 				// Real load (boost off): this opens the raw attachment file in a new tab
 				// (target=_blank). It is a binary download, not an SPA partial — boosting
 				// it would try to body-swap file bytes into the document.
 				hx("hx-boost", "false"),
-				Class("inline-flex items-center gap-1.5 rounded-lg bg-s2/80 px-2.5 py-1 text-xs font-medium text-fg2 ring-1 ring-inset ring-line transition hover:bg-s3/80 hover:text-fg"),
+				Class(taskAttachmentChipClass),
 				g.Raw(`<svg class="h-3.5 w-3.5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M8 11.5l4-4a2 2 0 0 0-3-3l-5 5a3.5 3.5 0 0 0 5 5l4.5-4.5"/></svg>`),
 				g.Text(a.Filename),
 			)
@@ -1852,88 +1977,114 @@ func noteAttachments(atts []notes.Attachment) g.Node {
 	)
 }
 
-// noteDeleteButton renders an in-app, two-step delete control. The trash button
-// reveals an inline "Confirm ✓ / Cancel ✕" pair (toggling a sibling's `hidden`
-// class) instead of firing a native window.confirm(). Native confirm()/alert()
-// are suppressed/auto-dismissed in installed standalone PWAs, so hx-confirm
-// silently never resolved on mobile and the DELETE never fired — this replaces
-// it with DOM-only confirmation that works in standalone display mode. Confirm
-// fires hx-delete /tasks/{id}; hx-disabled-elt="this" guards against a double-tap.
-func noteDeleteButton(id int64) g.Node {
-	ids := strconv.FormatInt(id, 10)
-	return Div(
-		Class("flex shrink-0 items-center"),
-		g.Attr("data-delete-control", ""),
-		// Trigger: reveals the confirm pair, hides itself.
-		//
-		// 🔴 The glyph is a TRASH CAN, not an ✕. An unlabelled ✕ in a card's action
-		// row reads as "dismiss this card"; this button DELETES the task and tears
-		// down any running agent pod. aria-label stays the verbatim "Delete task"
-		// (pinned by the e2e suite) and title now spells out the consequence.
-		Button(
-			Type("button"),
-			g.Attr("data-delete-trigger", ""),
-			g.Attr("title", "Delete task permanently"),
-			g.Attr("aria-label", "Delete task"),
-			Class("press inline-flex h-11 w-11 items-center justify-center rounded-full text-muted transition hover:bg-s2 hover:text-st-error-fg"),
-			hx("hx-on:click", "var c=this.closest('[data-delete-control]');c.querySelector('[data-delete-trigger]').classList.add('hidden');c.querySelector('[data-delete-confirm]').classList.remove('hidden')"),
-			g.Raw(`<svg class="h-4 w-4" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h12M8 6V4.5A.5.5 0 0 1 8.5 4h3a.5.5 0 0 1 .5.5V6M6 6l.7 9a1 1 0 0 0 1 .9h4.6a1 1 0 0 0 1-.9L14 6M8.5 9v4M11.5 9v4"/></svg>`),
-		),
-		// Confirm pair: hidden until the trash is tapped.
-		Div(
-			g.Attr("data-delete-confirm", ""),
-			Class("hidden flex items-center gap-1"),
-			Button(
-				Type("button"),
-				g.Attr("aria-label", "Confirm delete task"),
-				Class("press inline-flex h-11 items-center justify-center gap-1 rounded-full bg-danger px-3 text-xs font-semibold text-on-danger transition hover:bg-danger/90"),
-				hx("hx-delete", "/tasks/"+ids),
-				hx("hx-target", "#task-"+ids),
-				hx("hx-swap", "outerHTML swap:200ms"),
-				hx("hx-disabled-elt", "this"),
-				g.Text("Confirm ✓"),
-			),
-			Button(
-				Type("button"),
-				g.Attr("aria-label", "Cancel delete task"),
-				Class("press inline-flex h-11 w-11 items-center justify-center rounded-full text-muted ring-1 ring-inset ring-edge transition hover:bg-s2 hover:text-fg"),
-				hx("hx-on:click", "var c=this.closest('[data-delete-control]');c.querySelector('[data-delete-confirm]').classList.add('hidden');c.querySelector('[data-delete-trigger]').classList.remove('hidden')"),
-				g.Text("✕"),
-			),
-		),
-	)
-}
+// taskAttachmentChipClass is a task attachment's chip.
+const taskAttachmentChipClass = "inline-flex items-center gap-1.5 rounded-lg bg-s2/80 px-2.5 py-1 text-xs font-medium text-fg2 ring-1 ring-inset ring-line transition hover:bg-s3/80 hover:text-fg"
 
-// noteEditButton renders the card's Edit control. When the task is in progress it
-// renders a DISABLED button with a hint (an in-progress task is immutable — the
-// same guard the edit route enforces server-side); otherwise it opens the SHARED
-// task modal pre-filled with the task's current values (mirrors the FAB: hx-get the
-// edit form body into #task-modal-body, then un-hide #task-modal).
-func noteEditButton(n notes.Note) g.Node {
+// taskCardMenu is a task card's ⋯: Edit and Delete, the card's rarer actions,
+// in a menu rather than in its action row (the row keeps the status and Open
+// chat). A native popover (popover="auto": Escape and a tap outside close it,
+// and it renders in the top layer, so the card's overflow-hidden never clips
+// it) drawn as the ⓘ sheet is (info_sheet.go): a bottom sheet the width of a
+// phone, centred from `sm` up. It needs no script of its own.
+//
+// 🔴 IT IS A SHEET (role=dialog), NOT A role=menu: a menu promises arrow, Home
+// and End keys and menuitem children, which a sheet of two plain buttons does
+// not need. Tab moves through it, Escape closes it, and the browser keeps the
+// trigger's expanded state (popovertarget) — as the ⓘ sheet does.
+//
+//   - Edit opens the SHARED task modal pre-filled with the task (the FAB's way:
+//     hx-get the edit form into #task-modal-body, then show #task-modal), and
+//     closes the menu. While the task is in progress it is drawn DISABLED with
+//     its reason under it (an in-progress task is immutable — the same guard
+//     the edit route enforces server-side).
+//   - Delete is LAST and TWO STEPS: a <details> whose summary reveals "Confirm
+//     delete", which fires hx-delete /tasks/{id}. Native confirm()/alert() are
+//     suppressed in installed standalone PWAs, so hx-confirm silently never
+//     resolved on mobile; this is DOM-only. hx-disabled-elt guards a double tap.
+//     It tears down any running agent pod, which its sentence says.
+//
+// The focus return after the modal closes (components.go, data-edit-trigger)
+// lands on this ⋯ (data-task-menu-open): the Edit item is in a closed popover
+// by then and cannot take focus.
+func taskCardMenu(n notes.Note) g.Node {
 	ids := strconv.FormatInt(n.ID, 10)
+	menuID := taskMenuID(n.ID)
+	item := "press flex min-h-[44px] w-full items-center rounded-lg px-3 text-sm font-medium transition hover:bg-s2"
+	var edit g.Node
 	if n.Status == notes.StatusInProgress {
-		return Button(
+		edit = Div(
+			Button(
+				Type("button"),
+				Disabled(),
+				g.Attr("aria-label", "Edit disabled while in progress"),
+				Class(item+" cursor-not-allowed text-muted"),
+				g.Text("Edit"),
+			),
+			P(Class("px-3 pb-1 text-xs text-muted"), g.Text("Can't edit while in progress. Change the status first.")),
+		)
+	} else {
+		edit = Button(
 			Type("button"),
-			Disabled(),
-			g.Attr("title", "Can't edit while in progress — change the status first"),
-			g.Attr("aria-label", "Edit disabled while in progress"),
-			Class("press inline-flex h-11 shrink-0 cursor-not-allowed items-center justify-center gap-1.5 rounded-full px-3 text-xs font-semibold text-muted ring-1 ring-inset ring-line"),
+			g.Attr("data-edit-trigger", ""),
+			g.Attr("aria-label", "Edit task"),
+			Class(item+" text-fg"),
+			hx("hx-get", "/ui/tasks/"+ids+"/edit"),
+			hx("hx-target", "#task-modal-body"),
+			hx("hx-swap", "innerHTML"),
+			hx("hx-on:click", "var m=this.closest('[popover]');if(m&&m.hidePopover)try{m.hidePopover()}catch(e){};"+modalOpenClick("task-modal")),
 			g.Text("Edit"),
 		)
 	}
-	return Button(
-		Type("button"),
-		g.Attr("data-edit-trigger", ""),
-		g.Attr("title", "Edit task"),
-		g.Attr("aria-label", "Edit task"),
-		Class("press inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-full px-3 text-xs font-semibold text-fg2 ring-1 ring-inset ring-edge transition hover:bg-s2 hover:text-fg"),
-		hx("hx-get", "/ui/tasks/"+ids+"/edit"),
-		hx("hx-target", "#task-modal-body"),
-		hx("hx-swap", "innerHTML"),
-		hx("hx-on:click", modalOpenClick("task-modal")),
-		g.Text("Edit"),
-	)
+	return g.Group{
+		Button(
+			Type("button"),
+			ID(menuID+"-open"),
+			g.Attr("data-task-menu-open", ""),
+			g.Attr("aria-label", "Task actions"),
+			g.Attr("title", "Task actions"),
+			g.Attr("aria-haspopup", "dialog"),
+			g.Attr("aria-controls", menuID),
+			g.Attr("popovertarget", menuID),
+			Class("press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-fg2 transition hover:bg-s2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"),
+			g.Raw(`<svg class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><circle cx="4" cy="10" r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="16" cy="10" r="1.6"/></svg>`),
+		),
+		Div(
+			ID(menuID),
+			g.Attr("popover", "auto"),
+			g.Attr("role", "dialog"),
+			g.Attr("aria-label", "Task actions"),
+			g.Attr("data-task-menu", ""),
+			Class("hidden [&:popover-open]:flex mx-auto mb-0 mt-auto w-full max-w-sm flex-col gap-1 rounded-t-2xl border-0 bg-s1 p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-left text-fg shadow-2xl ring-1 ring-line backdrop:bg-black/40 sm:m-auto sm:rounded-2xl sm:pb-2"),
+			edit,
+			Div(Class("my-0.5 border-t border-line")),
+			Details(
+				g.Attr("data-delete-control", ""),
+				Summary(
+					g.Attr("data-delete-trigger", ""),
+					g.Attr("aria-label", "Delete task"),
+					Class(item+" cursor-pointer list-none text-muted hover:text-st-error-fg [&::-webkit-details-marker]:hidden"),
+					g.Text("Delete"),
+				),
+				P(Class("px-3 py-1 text-xs text-fg2"), g.Text("Deletes the task for good, and stops any agent working on it.")),
+				Button(
+					Type("button"),
+					g.Attr("data-delete-confirm", ""),
+					g.Attr("aria-label", "Confirm delete task"),
+					Class("press mt-1 flex min-h-[44px] w-full items-center justify-center rounded-lg bg-danger px-3 text-sm font-semibold text-on-danger transition hover:bg-danger/90"),
+					hx("hx-delete", "/tasks/"+ids),
+					hx("hx-target", "#task-"+ids),
+					hx("hx-swap", "outerHTML swap:200ms"),
+					hx("hx-disabled-elt", "this"),
+					g.Text("Confirm delete"),
+				),
+			),
+		),
+	}
 }
+
+// taskMenuID is a task card's ⋯ menu's element id (taskCardMenu); its trigger
+// is "<id>-open".
+func taskMenuID(id int64) string { return "card-menu-" + strconv.FormatInt(id, 10) }
 
 // NoteEditView carries everything the edit form needs pre-resolved server-side:
 // the task (its current values) and the directory picker options.
@@ -2043,9 +2194,8 @@ func NotesEditModalBody(v NoteEditView) g.Node {
 			// ENABLED for the whole in-flight window and the POST landed TWICE.
 			hx("hx-disabled-elt", "find button[type='submit']"),
 			// Close only on THIS form's own successful submit (afterRequest bubbles).
-			// cgTaskModalSaved pulses the EXISTING .card-enter highlight (accent ring,
-			// already in web/css/input.css and already honoured by the
-			// prefers-reduced-motion block) on the morphed card — the save's only
+			// cgTaskModalSaved marks the morphed card data-saved (an accent ring
+			// that fades in and stays 1.6s, web/css/input.css) — the save's only
 			// success feedback, since the modal simply vanished before.
 			hx("hx-on::after-request", "if(event.target===this && event.detail.successful){if(window.cgTaskModalSaved)window.cgTaskModalSaved('task-"+ids+"');if(window.cgTaskModalClose){window.cgTaskModalClose()}else{document.getElementById('task-modal').classList.add('hidden')}}"),
 			Class("flex flex-col gap-3"),

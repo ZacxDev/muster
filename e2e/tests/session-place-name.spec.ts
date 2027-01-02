@@ -15,7 +15,9 @@ import { writeFileAtomic } from '../lib/atomic';
 // opens something about the session. Its sheet was headed "Where it runs" and
 // named the session only by its tmux address ("tmux qpvsess:3 @ <host>"). It is
 // now headed by the name the header, the tab title and the sidebar row draw;
-// the address stays under it (the technical detail the ⓘ is for).
+// the address stays under it (the technical detail the ⓘ is for). Between
+// them, the window's codename exactly as a push spells it ("<label>@<host>"),
+// each with its own Copy.
 //
 // A real muster-server and a real (e2emirror) muster-mirror, on a phone
 // (390×844, touch) and a desktop (1280×800), each viewport its own window. The
@@ -108,6 +110,27 @@ for (const vp of [
       expect(text.indexOf(name), 'the name comes before the tmux address').toBeLessThan(text.indexOf(`tmux ${tmuxSession}:${w}`));
       // The address is still there, under the name, for Copy.
       await expect(sheet.locator('[data-info-code]')).toHaveText(`tmux ${tmuxSession}:${w} @ ${host}`);
+
+      // THE CODENAME, AS A PUSH SPELLS IT (mirror.Place.Codename): the
+      // window's label and its host, compact — between the name and the
+      // tmux address, so the owner can tell which session a "<codename>@<host>
+      // · …" notification was about. Each row's Copy copies its own text.
+      const codenameText = `${codename}:${w}@${host}`;
+      await expect(sheet.locator('[data-info-codename]')).toHaveText(codenameText);
+      expect(text.indexOf(codenameText), 'the codename comes after the name').toBeGreaterThan(text.indexOf(name));
+      expect(text.indexOf(codenameText), 'the codename comes before the tmux address').toBeLessThan(text.indexOf(`tmux ${tmuxSession}:${w}`));
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+      const copyCodename = sheet.locator('[data-info-copy-codename]');
+      await expect(copyCodename).toHaveAccessibleName('Copy codename');
+      if (vp.key === 'phone') await copyCodename.tap();
+      else await copyCodename.click();
+      await expect(copyCodename).toHaveText('Copied');
+      expect(await page.evaluate(() => navigator.clipboard.readText()), "the codename's Copy copies the codename").toBe(codenameText);
+      const copyAddress = sheet.locator('[data-info-copy]');
+      if (vp.key === 'phone') await copyAddress.tap();
+      else await copyAddress.click();
+      await expect(copyAddress).toHaveText('Copied');
+      expect(await page.evaluate(() => navigator.clipboard.readText()), "the address's Copy still copies the address").toBe(`tmux ${tmuxSession}:${w} @ ${host}`);
 
       await page.keyboard.press('Escape');
       await expect(sheet).toBeHidden();

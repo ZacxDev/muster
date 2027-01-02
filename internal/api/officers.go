@@ -77,12 +77,17 @@ type officerRuntime struct {
 	// the last load's DB-declared officers by declKey, and whether a load has
 	// run. (Where a "runtime": "auto" officer is placed is the database's,
 	// DeclaredRow.AutoHost — never this process's memory: round 2.)
-	reloadMu sync.Mutex
-	declMu   sync.Mutex
-	declared map[string]declaredState
-	loaded   bool
-	hq       *officers.Backends
-	rec      *officers.Reconciler
+	// modelSets is the last load's models chosen on the pages of env
+	// officers (builtin.Store.ModelSets), under declMu too: while it holds
+	// one, a load is never skipped as idle, so clearing the last one reaches
+	// the roster.
+	reloadMu  sync.Mutex
+	declMu    sync.Mutex
+	declared  map[string]declaredState
+	modelSets map[builtin.OfficerRef]string
+	loaded    bool
+	hq        *officers.Backends
+	rec       *officers.Reconciler
 	// claimOwner names this process on an instance's session claim while it
 	// sends a re-prompt.
 	claimOwner string
@@ -111,6 +116,10 @@ type officerRuntime struct {
 	now       func() time.Time
 	// imagePullSecret is OfficersConfig.ImagePullSecret.
 	imagePullSecret string
+	// reachPublic is OfficersConfig.InstancesReachPublic.
+	reachPublic bool
+	// reachConnect is OfficersConfig.InstancesReachConnect.
+	reachConnect bool
 	// claimLocks serialises officer_claim per instance name (*sync.Mutex) for
 	// a capped judgement pool's one-claim rule (oneClaimRefusal) and a fresh
 	// pool's one item per conversation (freshClaimRefusal).
@@ -130,6 +139,10 @@ type officerRuntime struct {
 	// (conversationConfirmed, from OfficerTurnContext). Guarded by workedMu.
 	workedMu sync.Mutex
 	worked   map[string]officers.ItemID
+	// laneTurns is the officer chat-lane turns this server has in flight
+	// (officerChatLanes.Turn): the LLM proxy route honours a lane's headers
+	// only while its lane has one (officer_llm.go).
+	laneTurns laneTurnSet
 	// memLoops is the review-loop record when no store is configured
 	// (prLoopsFor), made once.
 	memLoopsOnce sync.Once
@@ -376,6 +389,22 @@ type OfficersConfig struct {
 	// (agentspec.ClaudeCodeSession.ImagePullSecret, which reaches the pod spec
 	// only beside that image). "" is none.
 	ImagePullSecret string
+	// InstancesReachPublic says a pod officer's instances may reach an
+	// arbitrary public address (agentprovision.Adapter.
+	// OfficerReachesPublicAddresses: read off the network their pods are built
+	// with) — so a link on muster's public URL, a file attached in its chat,
+	// is one they can fetch. False (the zero value, and every egress-locked
+	// officer on Kubernetes) draws the chat's paperclip muted, saying why
+	// (officerChatAttach): fail closed, never a link it cannot open.
+	InstancesReachPublic bool
+	// InstancesReachConnect says a pod officer's instances reach muster's
+	// connect surface and are told where it is (agentprovision.Adapter.
+	// OfficerReachesConnectSurface, read off the same spec config). Where
+	// they cannot reach a public link, a file attached in a person's chat is
+	// then fetched there, on a credential scoped to that one file and that
+	// one chat (officer_chat_files.go). False (the zero value) keeps the
+	// locked officer's paperclip muted: fail closed.
+	InstancesReachConnect bool
 }
 
 // transcriptReader is the agent gateway's transcript read
@@ -603,6 +632,22 @@ func (s *Server) EnableOfficers(cfg OfficersConfig) (*officers.Reconciler, error
 		// loop on its refresh, whoever wrote them.
 		rcfg.Refresh = s.refreshDeclaredOfficers
 	}
+	rcfg.CodexSpent = func(ctx context.Context, o officers.Officer, day time.Time) (float64, float64, error) {
+		if s.codex == nil {
+			return 0, 0, nil // off: nothing it is woken for could run (officerFleet.start)
+		}
+		sp, err := s.codex.spent(s.officerPrincipal(ctx, o.Owner), "", day)
+		return sp.Day, s.codex.limits.DailyUSD, err
+	}
+	if px != nil {
+		// The pool's LLM proxy spend, read from the proxy's own store under the
+		// officer's owner (row-level security, as the proxy's request is): the
+		// wake loop stops waking a pool the proxy would refuse
+		// (officers.Config.PoolLLMSpent).
+		rcfg.PoolLLMSpent = poolLLMSpent(cfg.LLMStore, func(ctx context.Context, o officers.Officer) context.Context {
+			return s.officerPrincipal(ctx, o.Owner)
+		})
+	}
 	switch {
 	case fwd != nil && px != nil:
 		sync := llmSync(px, reg, s.llmHoldsEnded)
@@ -632,7 +677,7 @@ func (s *Server) EnableOfficers(cfg OfficersConfig) (*officers.Reconciler, error
 		blocks:          cfg.ConnectorBlocks,
 		unclaimedAfter:  cfg.UnclaimedAfter,
 		claimOwner:      fmt.Sprintf("officer-reprompt/%s/%d", host, os.Getpid()),
-		imagePullSecret: cfg.ImagePullSecret}
+		imagePullSecret: cfg.ImagePullSecret, reachPublic: cfg.InstancesReachPublic, reachConnect: cfg.InstancesReachConnect}
 	if err := s.enableShips(cfg); err != nil {
 		s.officerRT = nil
 		return nil, err
@@ -761,7 +806,7 @@ func (s *Server) logOfficerBackend(o officers.Officer) {
 // for a chief on the proxy cools, or fails over from, an account every other
 // agent on it shares, on a fault that was not the account's.
 func (s *Server) NoClaudeAccount(ctx context.Context, a agents.Agent) bool {
-	if s.instanceOnNoClaudeAccount(a) {
+	if s.instanceOnNoClaudeAccount(a) || s.codexAgentModel(a) != "" {
 		return true
 	}
 	if s.chiefLLM == nil || s.chiefLLM.routed == nil {
@@ -1132,6 +1177,11 @@ func (f officerFleet) stillDeclared(ctx context.Context, o officers.Officer) boo
 func (f officerFleet) start(ctx context.Context, o officers.Officer, n int, kickoff string) error {
 	if o.OnHost() {
 		return f.hostStart(ctx, o, n, kickoff)
+	}
+	if o.CodexModel() != "" {
+		if why := f.s.codexRefusal(o.Owner); why != "" {
+			return fmt.Errorf("officers: %s runs in Codex on muster's servers, and %s", o.ID, why)
+		}
 	}
 	octx := f.s.officerPrincipal(ctx, o.Owner)
 	name := o.InstanceName(n)
@@ -1569,9 +1619,20 @@ func (s *Server) OfficerClaudeCodeSession(a agents.Agent) (agentspec.ClaudeCodeS
 	}
 	var allow []string
 	for _, d := range officerToolDefs() {
-		if s.officerToolServed(o, d.Name) {
+		// officer_page_publish only while pages are on, and
+		// officer_task_create only while the tasks store is, as they are
+		// listed (toolsFor)
+		if s.officerToolServed(o, d.Name) && (d.Name != officers.ToolPagePublish || s.pagesOn()) &&
+			(!isOfficerTaskTool(d.Name) || s.officerTasksOn()) {
 			allow = append(allow, d.Name)
 		}
+	}
+	// The officer's OWN tasks' tools (tasks_list, task_get, task_comment:
+	// officers.OwnTaskTools), beside officer_task_create: its task scope is
+	// the tasks it filed (taskScopeOf). Only where they work — the attention
+	// store serves them (dispatchCallerTool).
+	if s.officerToolServed(o, officers.ToolTaskCreate) && s.officerTasksOn() && s.attentionToolsOn() {
+		allow = append(allow, officers.OwnTaskTools...)
 	}
 	if s.ext.Connectors != nil {
 		for _, d := range connectorToolDefs() {
@@ -1616,7 +1677,9 @@ func (s *Server) OfficerClaudeCodeSession(a agents.Agent) (agentspec.ClaudeCodeS
 		sess.LLMRoute = true
 		return sess, true
 	}
-	sess.Model = o.Model
+	if sess.CodexModel = o.CodexModel(); sess.CodexModel == "" {
+		sess.Model = o.Model
+	}
 	return sess, true
 }
 
@@ -1659,7 +1722,7 @@ func (s *Server) isDeclaredInstanceRow(a agents.Agent) bool {
 // officerOfRow is the declared officer a is a CURRENT instance row of
 // (isDeclaredInstanceRow's rule: officerOf, and the row is its officer's
 // current runtime's), ok false for every other agent. The delete protection
-// and the sidebar's Officers group (AgentCardView.Officer, officerKeyOf) read
+// and the sidebar's Officers section (AgentCardView.Officer, officerKeyOf) read
 // it, so the group never claims a row the server would let be deleted as an
 // ordinary agent, nor the reverse.
 func (s *Server) officerOfRow(a agents.Agent) (officers.Officer, bool) {
@@ -1716,8 +1779,8 @@ func (s *Server) protectedRefusal(a agents.Agent) string {
 // officer: each acts for the caller's own (officerOf).
 func officerToolDefs() []agents.ToolDef {
 	defs := append(append(append(queueToolDefs(), shipToolDefs()...), kubeReadToolDef(), obsRawToolDef()), taskReadToolDefs()...)
-	defs = append(append(append(defs, itemAskToolDefs()...), prContextToolDef(), gapTaskToolDef(), rolloutEvidenceToolDef(), postDraftToolDef(), contentDueToolDef()), contactToolDefs()...)
-	return append(defs, ownStateToolDefs()...)
+	defs = append(append(append(defs, itemAskToolDefs()...), prContextToolDef(), gapTaskToolDef(), rolloutEvidenceToolDef(), postDraftToolDef(), contentDueToolDef(), postReadbackToolDef(), postMetricsToolDef(), scoreboardToolDef()), contactToolDefs()...)
+	return append(append(defs, ownStateToolDefs()...), officerPageToolDef(), officerTaskCreateToolDef(), officerTaskHandoffToolDef(), proposeInstructionsToolDef())
 }
 
 // queueToolDefs are every officer's queue tools and obs tools (and the
@@ -1739,6 +1802,8 @@ func queueToolDefs() []agents.ToolDef {
 			})},
 		{Type: "function", Name: officers.ToolClaim,
 			Description: "Claim one item so no other instance works it. With NO item_id, HQ picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. " +
+				"The answer's memory is what HQ recorded of your earlier work: history, open_threads (your escalations still open) and, when you have any, " +
+				"open_actions (the structured actions of those escalations still to confirm, least recently checked first: re-check them as your charter says). " +
 				"Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out.",
 			Parameters: objSchema(map[string]any{"item_id": strProp("Optional: the item's id, as officer_items or officer_brief returned it. Omit it to take the next item."), "lease_seconds": lease})},
 		{Type: "function", Name: officers.ToolHeartbeat,
@@ -1897,6 +1962,24 @@ func completeToolDef(o officers.Officer) agents.ToolDef {
 				"required": []string{"value", "label"}},
 			"description": "Optional, outcome escalated only: at most 4 {value, label}, the options your escalation offers, each a button " +
 				"(HQ adds Other… itself). Values distinct. muster checks HQ's limits before sending and passes them to HQ as you send them."}
+		// `actions` and `action_reports` are open for the same reason as
+		// `tickets`: HQ owns the kinds and target formats (civ-hq §5d "HQ
+		// resolves an escalation whose actions are reported done"). The
+		// charter of the officer type that takes them says when to send
+		// them, so the tool's description adds no sentence of its own (it
+		// reaches every HQ officer); the counts are HQ's bounds.
+		props["actions"] = map[string]any{"type": "array", "maxItems": 5, "items": map[string]any{"type": "object", "additionalProperties": true},
+			"description": "Optional, outcome escalated, a release.evaluate or release.post_report item: what a human must still do, at most 5 " +
+				"[{kind: migration_applied|index_valid|flipt_key_exists|manual, target, condition?}] (your charter gives each kind's target and condition). " +
+				"HQ validates it (an unknown kind or a badly formed target is a 400) and a refused complete leaves the item held."}
+		props["actions_cover_all"] = map[string]any{"type": "boolean",
+			"description": "Optional, only with actions: true says your actions list names EVERY action a human must take. " +
+				"Without it HQ never resolves the escalation on later reports; sent without actions, HQ refuses it with 400."}
+		props["action_reports"] = map[string]any{"type": "array", "maxItems": 20, "items": map[string]any{"type": "object", "additionalProperties": true},
+			"description": "Optional, any outcome but needs_judgement, a release.evaluate or release.post_report item: what you found when you re-checked " +
+				"the actions your claim's memory.open_actions lists, at most 20 [{item_id, index, status, evidence}]: status \"done\" or \"still_open\", " +
+				"evidence 1 to 300 characters, the check you ran and what it returned. " +
+				"Report done only when your check showed it. HQ validates it and may refuse with 400."}
 	}
 	if officers.CompleteTakesInvestigation(o) {
 		desc += " Escalating an item of an officer type that investigates needs `investigation`: HQ refuses the escalation without it, and its refusal names what to fix."
@@ -1920,6 +2003,49 @@ func completeToolDef(o officers.Officer) agents.ToolDef {
 // builtin backend has none of those features, and would complete the item
 // while dropping them.
 func completeTakesHQFields(o officers.Officer) bool { return !o.IsBuiltin() }
+
+// completeEscalation checks officer_complete's question, why, options and
+// refs: on a BUILTIN officer's escalation they are required (question and
+// why) and become its ask (officers.CheckEscalationAsk; the refusal of a
+// missing one is always officers.EscalationNeedsQuestion); on any other
+// outcome, and on an HQ officer — whose escalation HQ delivers, with its own
+// choices — they are refused, never dropped.
+func completeEscalation(o officers.Officer, outcome, question, why string, options []string, refs json.RawMessage) (*officers.EscalationAsk, string) {
+	given := strings.TrimSpace(question) != "" || strings.TrimSpace(why) != "" || len(options) > 0 ||
+		len(bytes.TrimSpace(refs)) > 0 && string(bytes.TrimSpace(refs)) != "null"
+	switch {
+	case !o.IsBuiltin():
+		if given {
+			return nil, "question, why, options and refs are not served by officer " + o.ID + "'s HQ backend: put the question in the summary, and offer options as choices"
+		}
+		return nil, ""
+	case outcome != officers.StatusEscalated:
+		if given {
+			return nil, officers.EscalationFieldsOnlyEscalated
+		}
+		return nil, ""
+	}
+	return officers.CheckEscalationAsk(question, why, options, refs)
+}
+
+// completeReport checks officer_complete's headline and sections (checked,
+// did, proposes, needs_you): on a BUILTIN officer's finishing complete the
+// headline is required and they become the item's report
+// (officers.CheckItemReport; the refusal of a missing headline is always
+// officers.ItemReportNeedsHeadline); on an HQ officer — whose items HQ
+// keeps, and whose decoder refuses fields it does not know — they are
+// refused, never dropped.
+func completeReport(o officers.Officer, outcome, headline, checked, did, proposes, needsYou string) (*officers.ItemReport, string) {
+	if !o.IsBuiltin() {
+		for _, v := range []string{headline, checked, did, proposes, needsYou} {
+			if strings.TrimSpace(v) != "" {
+				return nil, "headline, checked, did, proposes and needs_you are not served by officer " + o.ID + "'s HQ backend: complete without them (put them in the summary)"
+			}
+		}
+		return nil, ""
+	}
+	return officers.CheckItemReport(outcome, headline, checked, did, proposes, needsYou)
+}
 
 // completeHandoff checks officer_complete's `handoff` (raw as sent; absent or
 // null is none): {"head_sha": <40 lower-case hex>}, plus — a shepherd's only
@@ -2053,10 +2179,21 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		return toolErr("%s is refused: instance %s serves chat sessions only (it is past max_instances %d, which bounds queue work); end your turn",
 			name, o.InstanceLabel(n), o.MaxInstances), true
 	}
+	// 🔴 AN OWNER-CHAT-ONLY TOOL RUNS ONLY IN THIS OFFICER'S OWNER'S CHAT
+	// (officers.OperatorChatOnlyTool; listed only there too, toolsFor): the
+	// primary works the queue and reads outside content.
+	if officers.OperatorChatOnlyTool(name) {
+		if _, ok := operatorChatUserOf(ctx, o); !ok {
+			return toolErr(operatorChatOnly, name), true
+		}
+	}
 	if isShipTool(name) {
 		return s.dispatchShipTool(ctx, a, o, name, arguments), true
 	}
 	c := s.officerRT.hq.Backend(o)
+	if officers.IsOwnStateTool(name) {
+		return s.officerOwnStateTool(ctx, a, o, name, arguments), true // officer_own_state.go
+	}
 	switch name {
 	case officers.ToolKubeRead:
 		return s.officerKubeRead(ctx, a, o, c, arguments), true
@@ -2076,10 +2213,22 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		return s.officerPostDraft(ctx, a, o, c, arguments), true // plugin_outbound.go
 	case officers.ToolContentDue:
 		return s.officerContentDue(ctx, o), true // content_sets.go
-	case officers.ToolContactGet, officers.ToolContactsList, officers.ToolContactNote:
+	case officers.ToolPostReadback:
+		return s.officerPostReadback(ctx, a, o, arguments), true // plugin_readbacks.go
+	case officers.ToolPostMetrics:
+		return s.officerPostMetrics(ctx, a, o, arguments), true // plugin_post_metrics.go
+	case officers.ToolScoreboard:
+		return s.officerScoreboard(ctx, a, o, arguments), true // officer_scoreboard.go
+	case officers.ToolContactGet, officers.ToolContactsList, officers.ToolContactNote, officers.ToolEngagementByPost:
 		return s.officerContactTool(ctx, a, o, name, arguments), true // officer_contacts.go
-	case officers.ToolMyState, officers.ToolConfirmCard, officers.ToolRefusalRefile, officers.ToolRefusalDrop:
-		return s.officerOwnStateTool(ctx, a, o, name, arguments), true // officer_own_state.go
+	case officers.ToolPagePublish:
+		return s.officerPagePublish(ctx, a, o, arguments), true // officer_page.go
+	case officers.ToolTaskCreate:
+		return s.officerTaskCreate(ctx, a, o, arguments), true // officer_task_create.go
+	case officers.ToolTaskHandoff:
+		return s.officerTaskHandoff(ctx, a, o, arguments), true // officer_task_handoff.go
+	case officers.ToolProposeInstructions:
+		return s.officerProposeInstructions(ctx, a, o, arguments), true // officer_instructions.go
 	}
 	// The obs tools pass their arguments to HQ unchanged (officers.
 	// ObsQueryArgs) — but for a judgement instance's item_id, which is
@@ -2159,13 +2308,33 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		// officer_complete's choices, checked by officers.CheckChoices and
 		// forwarded unchanged (officers.Completion.ChoicesJSON).
 		Choices json.RawMessage `json:"choices"`
+		// officer_complete's structured actions and action reports, kept as
+		// sent and forwarded unchanged (officers.Completion.ActionsJSON and
+		// ActionReportsJSON): HQ owns their kinds and formats.
+		Actions         json.RawMessage `json:"actions"`
+		ActionsCoverAll json.RawMessage `json:"actions_cover_all"`
+		ActionReports   json.RawMessage `json:"action_reports"`
 		// officer_complete's hand-off, checked by completeHandoff.
 		Handoff json.RawMessage `json:"handoff"`
+		// officer_complete's escalation ask on a builtin officer: its why and
+		// refs (with Question and Options below), checked by
+		// officers.CheckEscalationAsk.
+		Why  string          `json:"why"`
+		Refs json.RawMessage `json:"refs"`
+		// officer_complete's item report on a builtin officer: its sections
+		// (with Headline below), checked by officers.CheckItemReport.
+		Checked  string `json:"checked"`
+		Did      string `json:"did"`
+		Proposes string `json:"proposes"`
+		NeedsYou string `json:"needs_you"`
 		// officer_ask_person's.
-		To              string          `json:"to"`
-		Question        string          `json:"question"`
-		Options         []string        `json:"options"`
-		Multi           bool            `json:"multi"`
+		To       string `json:"to"`
+		Question string `json:"question"`
+		Headline string `json:"headline"`
+		Multi    bool   `json:"multi"`
+		// The ask contract's arguments (officer_ask_contract.go), options
+		// included: officer_ask_person's and officer_complete's escalation.
+		askContractArgs
 		ImageIDs        []string        `json:"image_ids"`
 		ContextURL      string          `json:"context_url"`
 		DeadlineSeconds json.RawMessage `json:"deadline_seconds"`
@@ -2255,8 +2424,15 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 			}
 			if err == nil && claimed != "" {
 				s.llmClaimed(o, instance, claimed, body)
-				s.officerRT.claimedInConversation(o, instance, claimed)
 				s.hostInstanceClaimed(ctx, o, instance)
+				// Checked BEFORE the conversation is marked: an item escalated
+				// at the claim cap was never handed over (nothing of it is in
+				// the conversation), so a fresh pool's conversation may still
+				// claim the next one, as the escalation's result tells it to.
+				if res := s.attemptCapEscalation(ctx, c, o, instance, claimed, body); res != "" {
+					return res, true
+				}
+				s.officerRT.claimedInConversation(o, instance, claimed)
 			}
 			break
 		}
@@ -2282,8 +2458,12 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		}
 		if err == nil {
 			s.llmClaimed(o, instance, in.ItemID, body)
-			s.officerRT.claimedInConversation(o, instance, in.ItemID)
 			s.hostInstanceClaimed(ctx, o, instance)
+			// Before the conversation is marked (see claim-next above).
+			if res := s.attemptCapEscalation(ctx, c, o, instance, in.ItemID, body); res != "" {
+				return res, true
+			}
+			s.officerRT.claimedInConversation(o, instance, in.ItemID)
 		}
 	case officers.ToolHeartbeat:
 		if bad := needItem(); bad != "" {
@@ -2313,14 +2493,22 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		// 🔴 REFUSED, NEVER DROPPED, on a builtin officer: it is not offered
 		// them, and its backend would complete the item without them.
 		if !completeTakesHQFields(o) {
-			for f, raw := range map[string]json.RawMessage{"authors": in.Authors, "attributed_prs": in.AttributedPRs, "attribution": in.Attribution, "tickets": in.Tickets, "ask": in.Ask, "choices": in.Choices} {
+			for f, raw := range map[string]json.RawMessage{"authors": in.Authors, "attributed_prs": in.AttributedPRs, "attribution": in.Attribution, "tickets": in.Tickets, "ask": in.Ask, "choices": in.Choices,
+				"actions": in.Actions, "actions_cover_all": in.ActionsCoverAll, "action_reports": in.ActionReports} {
 				if len(bytes.TrimSpace(raw)) > 0 {
-					return toolErr("%s is not served by officer %s's builtin backend (it has no author mail, attribution, tickets, asks or decision buttons): complete without it", f, o.ID), true
+					return toolErr("%s is not served by officer %s's builtin backend (it has no author mail, attribution, tickets, asks, decision buttons or structured actions): complete without it", f, o.ID), true
 				}
 			}
 		}
 		if bad := officers.CheckChoices(in.Choices, in.Outcome); bad != "" {
 			return toolErr("%s", bad), true
+		}
+		// 🔴 THE ASK CONTRACT GATES A BUILTIN OFFICER'S ESCALATION
+		// (officer_ask_contract.go): refused, or accepted with its problems
+		// recorded (warn mode), before anything else is checked or sent.
+		escalation, askWarning, refusal := s.completeEscalationAsk(ctx, o, in.Outcome, in.Question, in.Why, in.askContractArgs, in.Refs)
+		if refusal != "" {
+			return refusal, true
 		}
 		if strings.TrimSpace(in.Summary) == "" || utf8.RuneCountInString(in.Summary) > officers.MaxSummaryChars {
 			return toolErr("summary is required and at most %d characters", officers.MaxSummaryChars), true
@@ -2340,6 +2528,10 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		if refusal := charterRefusal(ctx, c, name, instance); refusal != "" {
 			return refusal, true
 		}
+		report, bad := completeReport(o, in.Outcome, in.Headline, in.Checked, in.Did, in.Proposes, in.NeedsYou)
+		if bad != "" {
+			return toolErr("%s", bad), true
+		}
 		// 🔴 THE COST NEVER FAILS A COMPLETE: an unknown one is not sent, and
 		// one HQ refuses is dropped and the complete sent again without it
 		// (CompleteDroppingCost). It is read here, before officerItemEnded
@@ -2351,8 +2543,9 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		// a shepherd's writes refused in shadow, under this item; cut to
 		// HQ's bound, never the instance's own text.
 		summary := s.officerRT.shadowSummary(o.ID, in.ItemID, in.Summary, officers.MaxSummaryChars)
-		done := officers.Completion{Outcome: in.Outcome, Summary: summary, Links: in.Links, InvestigationJSON: inv, Cost: cost, Handoff: handoff,
-			AuthorsJSON: in.Authors, AttributedPRsJSON: in.AttributedPRs, AttributionJSON: in.Attribution, TicketsJSON: in.Tickets, AskJSON: in.Ask, ChoicesJSON: in.Choices}
+		done := officers.Completion{Outcome: in.Outcome, Summary: summary, Links: in.Links, InvestigationJSON: inv, Cost: cost, Handoff: handoff, Escalation: escalation, Report: report,
+			AuthorsJSON: in.Authors, AttributedPRsJSON: in.AttributedPRs, AttributionJSON: in.Attribution, TicketsJSON: in.Tickets, AskJSON: in.Ask, ChoicesJSON: in.Choices,
+			ActionsJSON: in.Actions, ActionsCoverAllJSON: in.ActionsCoverAll, ActionReportsJSON: in.ActionReports}
 		var refused *officers.HQError
 		body, refused, err = officers.CompleteDroppingCost(ctx, c, in.ItemID, instance, done)
 		if refused != nil {
@@ -2368,6 +2561,7 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		if err == nil {
 			s.officerRT.forgetShadow(o.ID, in.ItemID)
 			s.officerItemEnded(o, instance, in.ItemID)
+			body = withAskContractWarning(body, askWarning)
 		}
 	case officers.ToolRelease:
 		if bad := needItem(); bad != "" {
@@ -2384,8 +2578,24 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		if bad := needItem(); bad != "" {
 			return bad, true
 		}
-		ask := officers.Ask{To: in.To, Question: in.Question, Options: in.Options, Multi: in.Multi, Images: in.ImageIDs, ContextURL: in.ContextURL, DeadlineSeconds: in.DeadlineSeconds}
-		return s.officerAskPerson(ctx, c, o, instance, in.ItemID, ask), true
+		opts, perr := in.askContractArgs.options()
+		if perr != nil {
+			return toolErr("%v", perr), true
+		}
+		ask := officers.Ask{To: in.To, Question: in.Question, Headline: in.Headline, Options: officers.AskOptionLabels(opts), Multi: in.Multi, Images: in.ImageIDs, ContextURL: in.ContextURL, DeadlineSeconds: in.DeadlineSeconds}
+		// 🔴 THE ASK CONTRACT GATES A BUILTIN OFFICER'S ASK
+		// (officer_ask_contract.go); an HQ officer's is HQ's, and the
+		// contract's arguments are refused on it, never dropped.
+		var askWarning map[string]any
+		if o.IsBuiltin() {
+			var refusal string
+			if ask, askWarning, refusal = s.askPersonContract(ctx, o, ask, in.askContractArgs, opts); refusal != "" {
+				return refusal, true
+			}
+		} else if in.askContractArgs.given(opts) {
+			return contractNotServed(o, name), true
+		}
+		return s.officerAskPerson(ctx, c, o, instance, in.ItemID, ask, askWarning), true
 	case officers.ToolReleaseEvaluation:
 		post, perr := officers.ParseCaptainPost([]byte(orEmptyJSON(arguments)))
 		if perr != nil {
@@ -2422,16 +2632,96 @@ const askedNote = "asked. Your lease on this item has ENDED: HQ set it to waitin
 // forwarder and the LLM proxy's item meter stop for the item as on
 // complete/release, and the result says so
 // in words (askedNote): the instance's next move is to stop working the item.
-func (s *Server) officerAskPerson(ctx context.Context, c officers.Backend, o officers.Officer, instance string, item officers.ItemID, ask officers.Ask) string {
+func (s *Server) officerAskPerson(ctx context.Context, c officers.Backend, o officers.Officer, instance string, item officers.ItemID, ask officers.Ask, askWarning map[string]any) string {
 	ab, err := officers.Serves[officers.AsksBackend](c, officers.CapAsks)
 	if err != nil {
 		return notServedResult(officers.ToolAskPerson, err)
 	}
 	body, err := ab.CreateAsk(ctx, item, instance, ask)
+	if err == nil && ask.Contract != nil {
+		// filed: its officer's clock starts at its first contract ask
+		s.markContractShown(ctx, o.Owner, o.ID)
+	}
 	if err == nil {
 		s.officerItemEnded(o, instance, item)
+		// a warn-mode ask's problems, shown to the officer
+		body = withAskContractWarning(body, askWarning)
 	}
 	return askToolResult(o, body, err)
+}
+
+// attemptCapEscalation is officer_claim's attempt cap
+// (tiers.judgement.max_attempts_per_item, officers.Officer.AttemptCap): when
+// HQ's answer to a successful claim of item says it is claim number attempts
+// above pool o's cap, the instance does not get to work it. muster completes
+// it escalated as instance, the claimer (officers.EscalateHeld, the wall-time
+// cap's escalation, with officers.AttemptCapInvestigation), ends the hold
+// (officerItemEnded), and answers the tool result returned: the item was
+// escalated, move on. "" when there is no cap, the claim is within it, or the
+// answer carries no attempts (muster's already-yours answer, an HQ without
+// the field: claimAttempts is 0).
+//
+// 🔴 A FAILED ESCALATION STILL KEEPS THE ITEM FROM THE INSTANCE: the result
+// says not to work it, and the claim is left to lapse, so the next claim
+// (one attempt more) tries the escalation again. A 409 means the item is no
+// longer the claimer's; that is said too.
+func (s *Server) attemptCapEscalation(ctx context.Context, c officers.Backend, o officers.Officer, instance string, item officers.ItemID, body []byte) string {
+	limit := o.AttemptCap()
+	attempts := claimAttempts(body)
+	claims := officers.CountedClaims(attempts, claimAsks(body), claimHandedOn(body))
+	if limit == 0 || claims <= limit {
+		return ""
+	}
+	inv := officers.AttemptCapInvestigation(o, claims)
+	done := officers.Completion{Outcome: officers.StatusEscalated, Summary: officers.AttemptCapSummary(o, instance, claims, attempts), Investigation: &inv}
+	err := officers.EscalateHeld(func(d officers.Completion) error {
+		_, err := c.Complete(ctx, item, instance, d)
+		return err
+	}, done)
+	if err != nil {
+		s.logger.Printf("officers: %s: item %s is claimed %d times (attempts %d), over max_attempts_per_item %d, but its escalation failed: %v; %s was told not to work it",
+			o.ID, item, claims, attempts, limit, err, instance)
+		return toolErr("item %s has been claimed %d times, over this pool's cap of %d claims (max_attempts_per_item), so you must not work it. "+
+			"muster tried to escalate it to a human and could not (%v). Do not work, heartbeat or complete it: leave it and move on to the next item.",
+			item, claims, limit, err)
+	}
+	s.officerRT.forgetShadow(o.ID, item)
+	s.officerItemEnded(o, instance, item)
+	s.logger.Printf("officers: %s: escalated item %s at the claim cap: claimed %d times (attempts %d) by %s, over max_attempts_per_item %d",
+		o.ID, item, claims, attempts, instance, limit)
+	return toolErr("item %s has been claimed %d times, over this pool's cap of %d claims (max_attempts_per_item): muster escalated it to a human "+
+		"and your claim of it has ENDED. Do not work, heartbeat or complete it. Move on: claim the next item, or stop if there is none.",
+		item, claims, limit)
+}
+
+// claimAsks is how many asks HQ's claim answer shows on its item (`asks[]`,
+// on the item or beside it; the larger), and claimHandedOn whether the item
+// carries a routine holder's hand-on summary (`routine_summary`): what
+// officers.CountedClaims discounts. 0 and false for an answer without them.
+func claimAsks(body []byte) int {
+	var b struct {
+		Asks []json.RawMessage `json:"asks"`
+		Item *struct {
+			Asks []json.RawMessage `json:"asks"`
+		} `json:"item"`
+	}
+	if json.Unmarshal(body, &b) != nil {
+		return 0
+	}
+	n := len(b.Asks)
+	if b.Item != nil && len(b.Item.Asks) > n {
+		n = len(b.Item.Asks)
+	}
+	return n
+}
+
+func claimHandedOn(body []byte) bool {
+	var b struct {
+		Item *struct {
+			RoutineSummary string `json:"routine_summary"`
+		} `json:"item"`
+	}
+	return json.Unmarshal(body, &b) == nil && b.Item != nil && strings.TrimSpace(b.Item.RoutineSummary) != ""
 }
 
 // officerItemEnded is THE end of an instance's hold on item, by its own tool
@@ -2902,6 +3192,9 @@ func toolResultFrom(src, name string, body []byte, err error) string {
 // declared officer every call is refused (officerOf).
 func (s *Server) registerOfficerRoutes(mux Mux) {
 	mux.HandleFunc("POST "+podagent.AskImagePath, s.requireRelayAgent(s.handleOfficerAskImage))
+	// A file attached in a person's chat, fetched by a locked instance
+	// (officer_chat_files.go).
+	mux.HandleFunc("GET "+officerChatFilePath+"{id}", s.requireRelayAgent(s.handleOfficerChatFile))
 }
 
 // handleOfficerAskImage is POST /agent/officer/ask-images?filename=<name>. An

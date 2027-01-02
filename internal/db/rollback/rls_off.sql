@@ -361,6 +361,31 @@ BEGIN
         ALTER TABLE public.plugin_server_tasks DISABLE ROW LEVEL SECURITY;
         ALTER TABLE public.plugin_server_tasks ALTER COLUMN owner_id SET DEFAULT 1;
     END IF;
+    -- 0273 (the Lander's seven tables), when this schema has them; same reason as 0011.
+    IF to_regclass('public.lander_state') IS NOT NULL THEN
+        ALTER TABLE public.lander_batches NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.lander_batches DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.lander_batches ALTER COLUMN owner_id SET DEFAULT 1;
+        ALTER TABLE public.lander_changes NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.lander_changes DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.lander_changes ALTER COLUMN owner_id SET DEFAULT 1;
+        ALTER TABLE public.lander_events NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.lander_events DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.lander_events ALTER COLUMN owner_id SET DEFAULT 1;
+        ALTER TABLE public.lander_records NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.lander_records DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.lander_records ALTER COLUMN owner_id SET DEFAULT 1;
+        ALTER TABLE public.lander_matches NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.lander_matches DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.lander_matches ALTER COLUMN owner_id SET DEFAULT 1;
+        ALTER TABLE public.lander_reviews NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.lander_reviews DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.lander_reviews ALTER COLUMN owner_id SET DEFAULT 1;
+        ALTER TABLE public.lander_state NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.lander_state DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.lander_state ALTER COLUMN owner_id SET DEFAULT 1;
+    END IF;
+
     -- 0166 (host_jobs, host_job_runs), when this schema has them; same reason as 0011.
     IF to_regclass('public.host_jobs') IS NOT NULL THEN
         ALTER TABLE public.host_jobs NO FORCE ROW LEVEL SECURITY;
@@ -382,11 +407,69 @@ BEGIN
         ALTER TABLE public.officer_connector_blocks DISABLE ROW LEVEL SECURITY;
         ALTER TABLE public.officer_connector_blocks ALTER COLUMN owner_id SET DEFAULT 1;
     END IF;
+    -- 0272 (managed_sessions, managed_rounds), when this schema has them; same reason as 0011.
+    IF to_regclass('public.managed_sessions') IS NOT NULL THEN
+        ALTER TABLE public.managed_sessions NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.managed_sessions DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.managed_sessions ALTER COLUMN owner_id SET DEFAULT 1;
+        ALTER TABLE public.managed_rounds NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.managed_rounds DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.managed_rounds ALTER COLUMN owner_id SET DEFAULT 1;
+    END IF;
+    -- 0274 (agent_wake_queue), when this schema has it; same reason as 0011.
+    IF to_regclass('public.agent_wake_queue') IS NOT NULL THEN
+        ALTER TABLE public.agent_wake_queue NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.agent_wake_queue DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.agent_wake_queue ALTER COLUMN owner_id SET DEFAULT 1;
+    END IF;
     -- 0177 (session_wakes), when this schema has it; same reason as 0011.
     IF to_regclass('public.session_wakes') IS NOT NULL THEN
         ALTER TABLE public.session_wakes NO FORCE ROW LEVEL SECURITY;
         ALTER TABLE public.session_wakes DISABLE ROW LEVEL SECURITY;
         ALTER TABLE public.session_wakes ALTER COLUMN owner_id SET DEFAULT 1;
+    END IF;
+    -- 0228 (chat inside a preview's owned tables), when this schema has them;
+    -- same reason as 0011.
+    IF to_regclass('public.preview_chats') IS NOT NULL THEN
+        ALTER TABLE public.preview_chat_tokens NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.preview_chat_tokens DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.preview_chat_tokens ALTER COLUMN owner_id SET DEFAULT 1;
+        ALTER TABLE public.preview_chat_closed NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.preview_chat_closed DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.preview_chat_closed ALTER COLUMN owner_id SET DEFAULT 1;
+        ALTER TABLE public.preview_chats NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.preview_chats DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.preview_chats ALTER COLUMN owner_id SET DEFAULT 1;
+        ALTER TABLE public.preview_chat_messages NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.preview_chat_messages DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.preview_chat_messages ALTER COLUMN owner_id SET DEFAULT 1;
+        ALTER TABLE public.preview_chat_llm_usage NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.preview_chat_llm_usage DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.preview_chat_llm_usage ALTER COLUMN owner_id SET DEFAULT 1;
+    END IF;
+    -- 0211 (session_shares), when this schema has it; same reason as 0011.
+    IF to_regclass('public.session_shares') IS NOT NULL THEN
+        ALTER TABLE public.session_shares NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.session_shares DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.session_shares ALTER COLUMN owner_id SET DEFAULT 1;
+    END IF;
+    -- 0208 (officer_task_handoffs), when this schema has it; same reason as 0011.
+    IF to_regclass('public.officer_task_handoffs') IS NOT NULL THEN
+        ALTER TABLE public.officer_task_handoffs NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.officer_task_handoffs DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.officer_task_handoffs ALTER COLUMN owner_id SET DEFAULT 1;
+    END IF;
+    -- 0243 (asks_wait_done), when this schema has it; same reason as 0011.
+    IF to_regclass('public.asks_wait_done') IS NOT NULL THEN
+        ALTER TABLE public.asks_wait_done NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.asks_wait_done DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.asks_wait_done ALTER COLUMN owner_id SET DEFAULT 1;
+    END IF;
+    -- 0210 (plugin_readbacks), when this schema has it; same reason as 0011.
+    IF to_regclass('public.plugin_readbacks') IS NOT NULL THEN
+        ALTER TABLE public.plugin_readbacks NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.plugin_readbacks DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.plugin_readbacks ALTER COLUMN owner_id SET DEFAULT 1;
     END IF;
     -- 0199 (plugin_content_sets, plugin_content_entries), when this schema
     -- has them; same reason as 0011.
@@ -397,6 +480,49 @@ BEGIN
         ALTER TABLE public.plugin_content_entries NO FORCE ROW LEVEL SECURITY;
         ALTER TABLE public.plugin_content_entries DISABLE ROW LEVEL SECURITY;
         ALTER TABLE public.plugin_content_entries ALTER COLUMN owner_id SET DEFAULT 1;
+    END IF;
+    -- 0214 (plugin_content_templates, plugin_content_template_uses), when
+    -- this schema has them; same reason as 0011.
+    IF to_regclass('public.plugin_content_templates') IS NOT NULL THEN
+        ALTER TABLE public.plugin_content_templates NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.plugin_content_templates DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.plugin_content_templates ALTER COLUMN owner_id SET DEFAULT 1;
+        ALTER TABLE public.plugin_content_template_uses NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.plugin_content_template_uses DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.plugin_content_template_uses ALTER COLUMN owner_id SET DEFAULT 1;
+    END IF;
+    -- 0246 (plugin_content_policies), when this schema has it; same reason
+    -- as 0011.
+    IF to_regclass('public.plugin_content_policies') IS NOT NULL THEN
+        ALTER TABLE public.plugin_content_policies NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.plugin_content_policies DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.plugin_content_policies ALTER COLUMN owner_id SET DEFAULT 1;
+    END IF;
+    -- 0248 (plugin_post_metrics), when this schema has it; same reason as
+    -- 0011.
+    IF to_regclass('public.plugin_post_metrics') IS NOT NULL THEN
+        ALTER TABLE public.plugin_post_metrics NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.plugin_post_metrics DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.plugin_post_metrics ALTER COLUMN owner_id SET DEFAULT 1;
+    END IF;
+    -- 0252 (officer_kpi_baselines), when this schema has it; same reason as
+    -- 0011.
+    IF to_regclass('public.officer_kpi_baselines') IS NOT NULL THEN
+        ALTER TABLE public.officer_kpi_baselines NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.officer_kpi_baselines DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.officer_kpi_baselines ALTER COLUMN owner_id SET DEFAULT 1;
+    END IF;
+    -- 0255 (push_log), when this schema has it; same reason as 0011.
+    IF to_regclass('public.push_log') IS NOT NULL THEN
+        ALTER TABLE public.push_log NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.push_log DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.push_log ALTER COLUMN owner_id SET DEFAULT 1;
+    END IF;
+    -- 0269 (codex_llm_requests), when this schema has it; same reason as 0011.
+    IF to_regclass('public.codex_llm_requests') IS NOT NULL THEN
+        ALTER TABLE public.codex_llm_requests NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.codex_llm_requests DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.codex_llm_requests ALTER COLUMN owner_id SET DEFAULT 1;
     END IF;
     -- 0158 (fleet_actions), when this schema has it; same reason as 0011.
     IF to_regclass('public.fleet_actions') IS NOT NULL THEN

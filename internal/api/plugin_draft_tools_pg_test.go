@@ -57,6 +57,9 @@ func newDraftToolFixture(t *testing.T) *draftToolFixture {
 		f.tok:       mirror.Token{ID: 9, OwnerID: f.owner, Host: "tower"},
 		f.strangers: mirror.Token{ID: 10, OwnerID: f.stranger, Host: "tower"},
 	}
+	// It files officer drafts through the plugin store with no officer store
+	// wired: a link that says the officer is live (liveOfficerLink).
+	f.plugins.WithOfficerLink(liveOfficerLink{})
 	var err error
 	if f.plugTok, f.plugin, err = f.plugins.Create(f.asOwner, "example-inbox", "Example inbox", "example-inbox-data"); err != nil {
 		t.Fatal(err)
@@ -199,7 +202,7 @@ func TestAMirroredSessionListsAndApprovesAReplyDraft(t *testing.T) {
 	}
 	if mine["body"] != body || mine["body_sha256"] != sha(body) || mine["characters"] != float64(16) ||
 		mine["sender"] != "Ada <ada@example.invalid> "+plugins.UnverifiedSenderMark || mine["sender_verified"] != false ||
-		mine["message"] != "please do a thing" || mine["subject"] != "hello" || mine["plugin"] != "Example inbox" || mine["route"] != nil {
+		mine["message"] != "please do a thing" || mine["subject"] != "hello about "+routeFixtureRef || mine["plugin"] != "Example inbox" || mine["route"] != nil {
 		t.Fatalf("the listed draft: %v", mine)
 	}
 	if c := listedByID(ds, ctl); c["sender"] != "Bob <bob@example.invalid>" || c["sender_verified"] != true {

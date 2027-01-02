@@ -52,6 +52,7 @@ agents:
     # The opt-in wide layout (least-privilege, the default, is least-privilege.yaml).
     layout: cluster-wide
 chief:
+  primaryRolloverTokens: "200000"
   dispatchOwners: [1]
   taskRouting: true
   openrouter:
@@ -62,6 +63,11 @@ chief:
     existingSecret: muster-chief-sessions-openrouter
     dailyUSD: "12.5"
     sessionUSD: "2.5"
+codexContainers:
+  enabled: true
+  existingSecret: muster-codex-openai
+  dailyUSD: "7.5"
+  chatUSD: "2"
 officers:
   enabled: true
   tokensSecret: muster-officer-tokens

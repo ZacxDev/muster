@@ -3,7 +3,7 @@
 # the file DEFAULTS to (pulled from GHCR), nothing overridden — no MUSTER_IMAGE,
 # no MUSTER_VERSION, no .env. `up --wait` must succeed and /readyz answer 200.
 #
-#   tests/compose-default-image.sh                 (CI: release-dry-run)
+#   tests/compose-default-image.sh                 (CI: compose)
 #   COMPOSE_DEFAULT_IMAGE_FILE=<copy> COMPOSE_DEFAULT_IMAGE_FORCE=1 tests/compose-default-image.sh
 #                                                  (a stamped copy, for the controls)
 #

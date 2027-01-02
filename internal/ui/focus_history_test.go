@@ -97,7 +97,7 @@ func TestTabsAreTheARIATabsPattern(t *testing.T) {
 		t.Errorf("%d tabs selected (want exactly the first)", selected)
 	}
 	// The script: arrow keys, Home/End, persisted in try/catch.
-	script := renderString(t, tabsScript())
+	script := tabsJS
 	for _, want := range []string{"'ArrowRight'", "'ArrowLeft'", "'Home'", "'End'", "localStorage.getItem", "localStorage.setItem", "try {", "window.muTabs"} {
 		if !strings.Contains(script, want) {
 			t.Errorf("tabsScript lacks %q", want)

@@ -190,8 +190,9 @@ func (h *hostSide) watch(m mirror.Msg) {
 	}()
 }
 
-// THE RENDERED VIEW's LOOP, shared by both streams — Claude Code's
-// transcript file (tail) and opencode's server API (openCodeTail): ONE send, ONE
+// THE RENDERED VIEW's LOOP, shared by the streams — Claude Code's
+// transcript file (tail), opencode's server API (openCodeTail) and Codex's session
+// file (codexTail): ONE send, ONE
 // ticker, ONE re-resolve cadence, ONE busy marker. Each stream supplies what
 // differs: how it (re)starts, how it re-resolves its pane, and how it polls.
 type renderedView struct {
@@ -269,17 +270,19 @@ func (h *hostSide) viewSend(m mirror.Msg, gen func() string) func([]mirror.Msg) 
 	}
 }
 
-// sendBusy sends a busy marker at off when nb differs from *busy.
-func sendBusy(busy *bool, nb bool, off int64, send func([]mirror.Msg) error) error {
-	if nb == *busy {
-		return nil
+// stampStatus is send with the time of the status every message was sent in
+// (Msg.StatusSince).
+func stampStatus(send func([]mirror.Msg) error, since *int64) func([]mirror.Msg) error {
+	return func(ms []mirror.Msg) error {
+		for i := range ms {
+			ms[i].StatusSince = *since
+		}
+		return send(ms)
 	}
-	*busy = nb
-	return send([]mirror.Msg{{Offset: off, Busy: nb}})
 }
 
-// sendStatus is sendBusy for a Claude Code view, which also carries the
-// status's time (Msg.StatusSince): a marker at off when the busy flag OR the
+// sendStatus sends a busy marker at off, with the status's time
+// (Msg.StatusSince), when the busy flag OR the
 // time moved — a turn that started and ended between two re-resolves moves
 // only the time. nudge, when set, is called first: the host's window list
 // (which muster checks the status against) is then re-sent now, not at the
@@ -344,8 +347,8 @@ func (h *hostSide) tail(ctx context.Context, pane func(context.Context) (ClaudeP
 		}
 		return send([]mirror.Msg{{Offset: off, Busy: busy, StatusSince: since, SubagentList: true, Subagents: list}})
 	}
-	// observeQueue folds lines into the queue — BEFORE they are redacted:
-	// a queued message is matched by its text — and sendQueue sends the
+	// observeQueue folds lines into the queue — a queued message is matched by
+	// its text, which hostText redacted the same way in both — and sendQueue sends the
 	// queue's list when it changed since the last one sent (or none was): a
 	// message of its own, at the offset the view already has, redacted.
 	//
@@ -395,7 +398,7 @@ func (h *hostSide) tail(ctx context.Context, pane func(context.Context) (ClaudeP
 		// 🔴 THE WINDOW IS READ ON A RESUME TOO: the queue's list is sent on
 		// every start (ccqueue.go), so a page that drew one from an earlier
 		// socket is told the current one, and the queue is folded from here.
-		if lines, next, err = cctranscript.Backfill(f, st.Size(), mirror.BackfillWindow, mirror.MaxBackfillEvents); err != nil {
+		if lines, next, err = hostText.Backfill(f, st.Size(), mirror.BackfillWindow, mirror.MaxBackfillEvents); err != nil {
 			return err
 		}
 		o.mark("backfill", attribute.Int("mirror.lines", len(lines)), attribute.Int64("mirror.backfill_bytes", min(st.Size(), int64(mirror.BackfillWindow))))
@@ -461,7 +464,7 @@ func (h *hostSide) tail(ctx context.Context, pane func(context.Context) (ClaudeP
 		if o != nil && opening {
 			_, pspan = telemetry.Start(o.ctx, "host.prompt_index")
 		}
-		refs, err := cctranscript.Prompts(f, next)
+		refs, err := hostText.Prompts(f, next)
 		if pspan != nil {
 			pspan.SetAttributes(attribute.Int("mirror.prompts", len(refs)))
 			telemetry.End(pspan, hostReason(err))
@@ -485,7 +488,7 @@ func (h *hostSide) tail(ctx context.Context, pane func(context.Context) (ClaudeP
 			return start("", 0)
 		}
 		for off < st.Size() {
-			lines, next, err := cctranscript.ReadLines(f, off, st.Size(), readChunk)
+			lines, next, err := hostText.ReadLines(f, off, st.Size(), readChunk)
 			if err != nil {
 				return fmt.Errorf("read the transcript: %w", err)
 			}
@@ -641,10 +644,11 @@ func (h *hostSide) panePaste() bool {
 // m.Runtime is ignored on a paste (an older muster's, for a runtime since
 // removed): what runs in the pane is read here, never taken from muster.
 //
-// 🔴 EITHER WAY THE KEYS GO THROUGH typeInto (paneguard.go), the one way this
-// host types into a pane: the paste guard refuses a pane whose process tree
-// holds opencode on its terminal, a multiplexer client or a process it cannot
-// read — a Claude Code pane too, when opencode was started in it.
+// 🔴 EITHER WAY THE KEYS GO THROUGH THE PASTE GUARD (typeInto, typeIntoTerminal;
+// paneguard.go): it refuses a pane whose process tree holds opencode on its
+// terminal, a multiplexer client or a process it cannot read — a Claude Code
+// pane too, when opencode was started in it. A Codex TUI there refuses the
+// rendered view's paste only; the Terminal view types into it.
 func (h *hostSide) paste(m mirror.Msg) {
 	reply := func(err error) {
 		msg := ""
@@ -671,8 +675,8 @@ func (h *hostSide) paste(m mirror.Msg) {
 	}
 	if r, ok := runtimeNamed(m.Runtime); ok && !m.AnyPane {
 		if gs, ok := r.(gatedSender); ok {
-			// The runtime's gated send (opencode's, opencode_send.go): its own
-			// checks, replies and refusal kinds, through its API — the one
+			// The runtime's gated send (opencode_send.go, codex_send.go): its own
+			// checks, replies and refusal kinds, through its API or queue — the one
 			// deliberate exception to typeInto, which still refuses its panes.
 			gs.gatedSend(h, m)
 			return
@@ -718,7 +722,7 @@ func (h *hostSide) paste(m mirror.Msg) {
 			reply(fmt.Errorf("session %q has no active pane to send to", m.Session))
 			return
 		}
-		reply(h.typeInto(ctx, pane, func() error { return pb.PastePane(ctx, pane, text) }))
+		reply(h.pasteFailed(h.typeIntoTerminal(ctx, pane, func() error { return pb.PastePane(ctx, pane, text) })))
 		return
 	}
 	cb, ok := h.claudeBackend()
@@ -728,7 +732,7 @@ func (h *hostSide) paste(m mirror.Msg) {
 	}
 	p, ok := h.claudePaneOf(cb, m)(ctx)
 	if !ok {
-		reply(errNotClaudeNow)
+		reply(h.notClaudeRefusal(ctx, m))
 		return
 	}
 	// 🔴 THE PASTE GUARD FIRST (guardPane, paneguard.go), then Claude's: a
@@ -757,7 +761,21 @@ func (h *hostSide) paste(m mirror.Msg) {
 		reply(ErrClaudeUncheckable)
 		return
 	}
-	reply(h.typeInto(ctx, p.Pane, func() error { return cp.PasteChecked(ctx, p, text, before, beforeEnter) }))
+	reply(h.pasteFailed(h.typeInto(ctx, p.Pane, func() error { return cp.PasteChecked(ctx, p, text, before, beforeEnter) })))
+}
+
+// notClaudeRefusal is why a rendered-view paste found no Claude Code pane: the
+// words of the runtime that runs in the window named, when the paste guard
+// knows it (opencode, Codex), else errNotClaudeNow.
+func (h *hostSide) notClaudeRefusal(ctx context.Context, m mirror.Msg) error {
+	if w, err := h.window(ctx, m.Session, m.Window); err == nil && w.Claude == nil && w.Agent != nil {
+		if r, ok := runtimeNamed(w.Agent.Runtime); ok {
+			if g, ok := r.(pasteGuard); ok {
+				return g.refusal()
+			}
+		}
+	}
+	return errNotClaudeNow
 }
 
 // leaveCopyModeFor cancels the copy-mode a drag-to-scroll on THIS connection

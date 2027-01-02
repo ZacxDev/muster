@@ -58,8 +58,7 @@ func TestAHeadsUpOfAReplyableMessageNeverAnswersTheSender(t *testing.T) {
 	}
 	if res.Next != "The message is on its way into the session as a one-way heads-up: the session's answer comes back to you "+
 		"here, and nothing it writes goes to the sender. The reply is still yours to draft with reply_draft, once your owner "+
-		"has decided what the message asks of them: put that decision to them if you have not. muster notifies your owner "+
-		"which session got it." {
+		"has decided what the message asks of them: put that decision to them if you have not." {
 		t.Fatalf("next: %q", res.Next)
 	}
 	if r, err := f.plugins.Route(f.asOwner, res.RouteID); err != nil || !r.OneWay || !r.HeadsUp {
@@ -242,7 +241,7 @@ func TestATimedOutHeadsUpComesBackAsAMessageToAnswer(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &res); err != nil || res.RouteID == "" {
 		t.Fatalf("route: %s", out)
 	}
-	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET timeout_at = now() - interval '1 minute' WHERE route_id = '`+res.RouteID+`'`)
+	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET created_at = now() - interval '25 hours', timeout_at = now() - interval '1 minute' WHERE route_id = '`+res.RouteID+`'`)
 	if n, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || n < 1 {
 		t.Fatalf("past the deadline: %d timed out (%v)", n, err)
 	}
@@ -282,7 +281,7 @@ func TestAHeadsUpIsSticky(t *testing.T) {
 		return res.RouteID, res.HeadsUp, res.Next
 	}
 	id, _, _ := route(`{"message_id":` + strconv.FormatInt(m.ID, 10) + `,"subject":"mirror:` + routeSID + `","heads_up":true}`)
-	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET timeout_at = now() - interval '1 minute' WHERE route_id = '`+id+`'`)
+	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET created_at = now() - interval '25 hours', timeout_at = now() - interval '1 minute' WHERE route_id = '`+id+`'`)
 	if n, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || n < 1 {
 		t.Fatalf("past the deadline: %d timed out (%v)", n, err)
 	}

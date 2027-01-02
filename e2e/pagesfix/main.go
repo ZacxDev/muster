@@ -13,22 +13,28 @@
 //	DATABASE_URL=…_e2e MUSTER_CONNECTOR_ENCRYPTION_KEY=… \
 //	  go run ./e2e/pagesfix themed <owner>   the theme page (pages-theme-width.spec.ts), {page, token}
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix themed-clear <owner>
-//	  go run ./e2e/pagesfix feedback <owner>    the feedback page (pages-feedback.spec.ts), {page, token}
-//	DATABASE_URL=…_e2e go run ./e2e/pagesfix feedback-clear <owner>
+//	  go run ./e2e/pagesfix dictate <owner>    the dictation pages (pages-field-mic.spec.ts), {page, html, token}
+//	DATABASE_URL=…_e2e go run ./e2e/pagesfix dictate-clear <owner>
 //	  go run ./e2e/pagesfix review <owner>    the review page (pages-review.spec.ts), {page, token}
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix review-clear <owner>
 //	  go run ./e2e/pagesfix rank <owner>    the ranking review page (pages-review.spec.ts), {page, token}
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix rank-clear <owner>
 //	  go run ./e2e/pagesfix chat <owner>    the chat page (pages-chat.spec.ts), {page, token}
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix chat-clear <owner>
+//	  go run ./e2e/pagesfix embeds <owner>     pages that embed others (pages-embeds.spec.ts), {page, token, shared, sharedToken, private, large, largeToken, guideToken, turn}
+//	DATABASE_URL=…_e2e go run ./e2e/pagesfix embeds-clear <owner>
+//	  go run ./e2e/pagesfix display <owner>    the display blocks' page (pages-display-blocks.spec.ts), {page, token}
+//	DATABASE_URL=…_e2e go run ./e2e/pagesfix display-clear <owner>
+//	  go run ./e2e/pagesfix fleet <owner>    the fleet blocks' page (pages-fleet-blocks.spec.ts), {page, token}
+//	DATABASE_URL=…_e2e go run ./e2e/pagesfix fleet-clear <owner>
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix titled <owner> <title>   one plain page (palette-everything.spec.ts); prints its id
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix titled-clear <owner> <title>
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix search <owner>   the search pages (pages-search.spec.ts), {venue, budget, notes, room, ledger, number}
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix search-clear <owner>
 //
 // phone and phone-clear touch only the page titled PhoneTitle; themed and
-// themed-clear only the page titled ThemedTitle; feedback and
-// feedback-clear only the one titled FeedbackTitle; review and review-clear
+// themed-clear only the page titled ThemedTitle; dictate and
+// dictate-clear only the two titled DictateTitle; review and review-clear
 // only the one titled ReviewTitle; rank and rank-clear only the one titled
 // RankTitle; chat and chat-clear only the one titled ChatTitle; titled and
 // titled-clear only the pages titled <title>.
@@ -51,10 +57,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
 	"os"
 	"strconv"
 	"strings"
@@ -84,9 +95,11 @@ func run(args []string) error {
 	}
 	titled := len(args) == 3 && (args[0] == "titled" || args[0] == "titled-clear")
 	if !titled && (len(args) != 2 || (args[0] != "seed" && args[0] != "clear" && args[0] != "phone" && args[0] != "phone-clear" &&
-		args[0] != "themed" && args[0] != "themed-clear" && args[0] != "feedback" && args[0] != "feedback-clear" && args[0] != "search" && args[0] != "search-clear" &&
-		args[0] != "review" && args[0] != "review-clear" && args[0] != "rank" && args[0] != "rank-clear" && args[0] != "chat" && args[0] != "chat-clear")) {
-		return fmt.Errorf("usage: pagesfix seed <owner> | clear <owner> | phone <owner> | phone-clear <owner> | themed <owner> | themed-clear <owner> | feedback <owner> | feedback-clear <owner> | review <owner> | review-clear <owner> | rank <owner> | rank-clear <owner> | chat <owner> | chat-clear <owner> | titled <owner> <title> | titled-clear <owner> <title> | search <owner> | search-clear <owner>")
+		args[0] != "themed" && args[0] != "themed-clear" && args[0] != "dictate" && args[0] != "dictate-clear" && args[0] != "search" && args[0] != "search-clear" &&
+		args[0] != "review" && args[0] != "review-clear" && args[0] != "rank" && args[0] != "rank-clear" && args[0] != "chat" && args[0] != "chat-clear" &&
+		args[0] != "embeds" && args[0] != "embeds-clear" && args[0] != "display" && args[0] != "display-clear" && args[0] != "fleet" && args[0] != "fleet-clear" &&
+		args[0] != "live" && args[0] != "live-clear" && args[0] != "live-publish" && args[0] != "live-data")) {
+		return fmt.Errorf("usage: pagesfix seed <owner> | clear <owner> | phone <owner> | phone-clear <owner> | embeds <owner> | embeds-clear <owner> | display <owner> | display-clear <owner> | fleet <owner> | fleet-clear <owner> | themed <owner> | themed-clear <owner> | dictate <owner> | dictate-clear <owner> | review <owner> | review-clear <owner> | rank <owner> | rank-clear <owner> | chat <owner> | chat-clear <owner> | titled <owner> <title> | titled-clear <owner> <title> | search <owner> | search-clear <owner> | live <owner> | live-clear <owner> | live-publish <owner> | live-data <owner>")
 	}
 	owner, err := strconv.ParseInt(args[1], 10, 64)
 	if err != nil || owner <= 0 {
@@ -106,11 +119,20 @@ func run(args []string) error {
 	// AS the owner, never the system scope: row-level security confines the
 	// seed to that owner's rows.
 	as := authz.WithPrincipal(ctx, authz.Principal{UserID: owner, Role: role, Via: authz.ViaSession})
+	if args[0] == "live-publish" || args[0] == "live-data" {
+		return liveStep(as, pages.NewPG(pool), args[0])
+	}
 	if strings.HasPrefix(args[0], "search") {
 		if _, err := pool.Exec(as, `DELETE FROM pages`); err != nil || args[0] == "search-clear" {
 			return err
 		}
 		return searchPages(as, pages.NewPG(pool))
+	}
+	if strings.HasPrefix(args[0], "embeds") {
+		// Only the embeds' pages: every other page is left alone.
+		if _, err := pool.Exec(as, `DELETE FROM pages WHERE title = ANY($1)`, []string{EmbedsTitle, EmbedSharedTitle, EmbedPrivateTitle, LargeTitle, LargeGuideTitle, LargeShortTitle, LargeTurnTitle, LargeTidesTitle}); err != nil {
+			return err
+		}
 	}
 	if titled {
 		// Only the pages titled args[2]: every other page is left alone.
@@ -119,28 +141,41 @@ func run(args []string) error {
 		}
 		return titledPage(as, pages.NewPG(pool), args[2])
 	}
-	if strings.HasPrefix(args[0], "phone") || strings.HasPrefix(args[0], "themed") || strings.HasPrefix(args[0], "feedback") || strings.HasPrefix(args[0], "review") ||
-		strings.HasPrefix(args[0], "rank") || strings.HasPrefix(args[0], "chat") {
-		// Only the phone, theme, feedback, review, ranking or chat page:
+	if strings.HasPrefix(args[0], "phone") || strings.HasPrefix(args[0], "themed") || strings.HasPrefix(args[0], "review") ||
+		strings.HasPrefix(args[0], "dictate") ||
+		strings.HasPrefix(args[0], "rank") || strings.HasPrefix(args[0], "chat") || strings.HasPrefix(args[0], "display") ||
+		strings.HasPrefix(args[0], "fleet") || strings.HasPrefix(args[0], "live") {
+		// Only the phone, theme, dictation, review, ranking, chat or live page:
 		// every other page of the owner's is left alone.
 		title := PhoneTitle
 		switch {
 		case strings.HasPrefix(args[0], "themed"):
 			title = ThemedTitle
-		case strings.HasPrefix(args[0], "feedback"):
-			title = FeedbackTitle
+		case strings.HasPrefix(args[0], "dictate"):
+			title = DictateTitle
 		case strings.HasPrefix(args[0], "review"):
 			title = ReviewTitle
 		case strings.HasPrefix(args[0], "rank"):
 			title = RankTitle
 		case strings.HasPrefix(args[0], "chat"):
 			title = ChatTitle
+		case strings.HasPrefix(args[0], "display"):
+			title = DisplayTitle
+		case strings.HasPrefix(args[0], "fleet"):
+			title = FleetTitle
+		case strings.HasPrefix(args[0], "live"):
+			title = LiveTitle
 		}
 		if _, err := pool.Exec(as, `DELETE FROM pages WHERE title = $1`, title); err != nil || strings.HasSuffix(args[0], "-clear") {
 			return err
 		}
+	} else if strings.HasPrefix(args[0], "embeds") {
+		// cleared above
 	} else if _, err := pool.Exec(as, `DELETE FROM pages`); err != nil || args[0] == "clear" {
 		return err
+	}
+	if args[0] == "embeds-clear" {
+		return nil // cleared above
 	}
 	// The server's link key, so the share links made here are its own.
 	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(os.Getenv("MUSTER_CONNECTOR_ENCRYPTION_KEY")))
@@ -151,14 +186,17 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	if args[0] == "embeds" {
+		return embedPages(as, st)
+	}
 	if args[0] == "phone" {
 		return linkedPage(as, st, PhoneTitle, phoneBlocks())
 	}
 	if args[0] == "themed" {
 		return linkedPage(as, st, ThemedTitle, themedBlocks())
 	}
-	if args[0] == "feedback" {
-		return feedbackPage(as, st)
+	if args[0] == "dictate" {
+		return dictatePages(as, st)
 	}
 	if args[0] == "review" {
 		return linkedPage(as, st, ReviewTitle, reviewBlocks())
@@ -168,6 +206,15 @@ func run(args []string) error {
 	}
 	if args[0] == "chat" {
 		return linkedPage(as, st, ChatTitle, chatBlocks())
+	}
+	if args[0] == "display" {
+		return linkedPage(as, st, DisplayTitle, displayBlocks())
+	}
+	if args[0] == "fleet" {
+		return linkedPage(as, st, FleetTitle, fleetBlocks(time.Now()))
+	}
+	if args[0] == "live" {
+		return linkedPage(as, st, LiveTitle, liveBlocks(1))
 	}
 	out, err := seed(as, st)
 	if err != nil {
@@ -450,21 +497,231 @@ func chatBlocks() []pages.Block {
 	}
 }
 
-// FeedbackTitle is the feedback page's title (e2e/tests/pages-feedback.spec.ts).
-const FeedbackTitle = "Feedback check"
+// The embeds' pages' titles (e2e/tests/pages-embeds.spec.ts): the page that
+// links, one it links that is shared — its title too long for a phone's line —
+// and one that is not.
+const (
+	EmbedsTitle       = "Embeds check"
+	EmbedSharedTitle  = "Launch week: every announcement, every channel and who has said yes to what so far"
+	EmbedPrivateTitle = "Zanzibar budget"
+	// The page of large embeds, and the long and the short page it shows.
+	LargeTitle      = "Reading list"
+	LargeGuideTitle = "Field guide"
+	LargeShortTitle = "Short note"
+	// And one that shows a page short enough for a wide screen alone.
+	LargeTurnTitle  = "Turning list"
+	LargeTidesTitle = "Tide notes"
+)
 
-// feedbackPage publishes the feedback page — a heading and enough text to
-// scroll on a phone — made by a mirrored session on a host that does not
-// mirror to the e2e server (so its feedback is stored, and its sender told
-// the session is not reachable), with a live link; prints {page, token}.
-func feedbackPage(ctx context.Context, st *pages.PGStore) error {
+// embedPages makes them. Of the first three, the first links the shared one in a sentence and
+// on its own line, and the private one in a sentence, on its own line and as a
+// block. The shared one has a picture and a right-to-left summary. The page of
+// large embeds shows a long page (with a picture, a wide table, parts to answer
+// and a script), a short one and the private one, each large.
+func embedPages(ctx context.Context, st *pages.PGStore) error {
 	cr := pages.Creator{MirrorHost: "laptop", MirrorSession: "pagesfix-session", Label: "Release helper"}
-	text := "# Feedback check\n\n" + strings.Repeat("A paragraph for the viewer to read before saying what should change.\n\n", 20)
-	blocks, size, err := pages.Validate([]pages.Block{{Type: pages.BlockMarkdown, Text: text}})
+	create := func(title string, in []pages.Block, o ...pages.VersionOption) (int64, error) {
+		blocks, size, err := pages.Validate(in)
+		if err != nil {
+			return 0, err
+		}
+		p, _, err := st.Create(ctx, cr, title, blocks, size, o...)
+		return p.ID, err
+	}
+	img := image.NewRGBA(image.Rect(0, 0, 64, 48))
+	draw.Draw(img, img.Bounds(), image.NewUniform(color.RGBA{R: 40, G: 120, B: 200, A: 255}), image.Point{}, draw.Src)
+	var pic bytes.Buffer
+	if err := png.Encode(&pic, img); err != nil {
+		return err
+	}
+	summary := "סיכום קצר של שבוע ההשקה"
+	shared, err := create(EmbedSharedTitle, []pages.Block{{Type: pages.BlockMarkdown, Text: "![](data:image/png;base64," + base64.StdEncoding.EncodeToString(pic.Bytes()) + ")"}}, pages.WithSummary(&summary))
 	if err != nil {
 		return err
 	}
-	p, _, err := st.Create(ctx, cr, FeedbackTitle, blocks, size)
+	private, err := create(EmbedPrivateTitle, []pages.Block{{Type: pages.BlockMarkdown, Text: "Quokka."}})
+	if err != nil {
+		return err
+	}
+	link := func(words string, id int64) string {
+		return "[" + words + "](/pages/" + strconv.FormatInt(id, 10) + "/view)"
+	}
+	page, err := create(EmbedsTitle, []pages.Block{
+		{Type: pages.BlockMarkdown, Text: "Read " + link("the plan", shared) + " before " + link("the budget", private) + ".\n\n" +
+			link("the plan", shared) + "\n\n" + link("the budget", private)},
+		{Type: pages.BlockPage, Page: private, Size: pages.EmbedSmall},
+	})
+	if err != nil {
+		return err
+	}
+	l, _, err := st.ShareLink(ctx, page, "you", false)
+	if err != nil {
+		return err
+	}
+	sl, _, err := st.ShareLink(ctx, shared, "you", false)
+	if err != nil {
+		return err
+	}
+	photo := image.NewRGBA(image.Rect(0, 0, 1200, 600))
+	for i := range 1200 * 600 {
+		photo.Set(i%1200, i/1200, color.RGBA{R: uint8(i % 1200 / 5), G: uint8(i / 1200 / 3), B: 160, A: 255})
+	}
+	pic.Reset()
+	if err := png.Encode(&pic, photo); err != nil {
+		return err
+	}
+	guide, err := create(LargeGuideTitle, []pages.Block{
+		{Type: pages.BlockMarkdown, Text: "# Before you go\n\nPack light. See " + link("the plan", shared) + " and " + link("the budget", private) + ".\n\n" +
+			"![The ridge at noon](data:image/png;base64," + base64.StdEncoding.EncodeToString(pic.Bytes()) + ")\n\n## Distances\n\n" +
+			"| Leg | From | To | Kilometres | Climb | Water | Shelter |\n|---|---|---|---|---|---|---|\n| One | Harbour | Mill | 12 | 340 m | Yes | Hut |\n| Two | Mill | Ridge | 9 | 780 m | No | None |"},
+		{Type: pages.BlockCallout, Tone: pages.CalloutWarning, Title: "Weather", Text: "The ridge closes in high wind."},
+		{Type: pages.BlockStats, Label: "Last season", Items: []pages.GalleryItem{{Value: "214", Label: "Walkers", Change: "+12%", Tone: pages.StatGood}, {Value: "3", Label: "Turned back"}}},
+		{Type: pages.BlockSections, Items: []pages.GalleryItem{{Title: "What to bring", Text: "- Water\n- A map\n- A hat"}, {Title: "Who to call", Text: "The hut keeper.", Open: true}}},
+		{Type: pages.BlockQuestion, ID: "q1", Label: "Which day suits you?"},
+		{Type: pages.BlockChoice, ID: "c1", Label: "Which route?", Options: []string{"Coast", "Ridge"}},
+		{Type: pages.BlockHTML, HTML: "<h2>Tide table</h2><p>High water at <b>six</b>.</p><script>window.INNER_RAN = 1</script><button>Refresh</button>"},
+		{Type: pages.BlockPage, Page: private},
+		{Type: pages.BlockMarkdown, Text: "The end: [more on tides](https://example.com/tides)."},
+	})
+	if err != nil {
+		return err
+	}
+	short, err := create(LargeShortTitle, []pages.Block{{Type: pages.BlockMarkdown, Text: "One line is all there is."}})
+	if err != nil {
+		return err
+	}
+	large, err := create(LargeTitle, []pages.Block{
+		{Type: pages.BlockMarkdown, Text: "# Reading list\n\n## This week"},
+		{Type: pages.BlockPage, Page: guide, Size: pages.EmbedLarge},
+		{Type: pages.BlockPage, Page: short, Size: pages.EmbedLarge},
+		{Type: pages.BlockPage, Page: private, Size: pages.EmbedLarge},
+		{Type: pages.BlockMarkdown, Text: "That is the list."},
+	})
+	if err != nil {
+		return err
+	}
+	tides, err := create(LargeTidesTitle, []pages.Block{{Type: pages.BlockSections, Items: []pages.GalleryItem{
+		{Title: "In short", Text: strings.Repeat("The water turns at noon. ", 70), Open: true},
+		{Title: "Every hour", Text: strings.Repeat("- One more hour\n", 60)},
+	}}})
+	if err != nil {
+		return err
+	}
+	turn, err := create(LargeTurnTitle, []pages.Block{
+		{Type: pages.BlockPage, Page: tides, Size: pages.EmbedLarge},
+		{Type: pages.BlockMarkdown, Text: "That is the list."},
+	})
+	if err != nil {
+		return err
+	}
+	ll, _, err := st.ShareLink(ctx, large, "you", false)
+	if err != nil {
+		return err
+	}
+	gl, _, err := st.ShareLink(ctx, guide, "you", false)
+	if err != nil {
+		return err
+	}
+	if _, _, err := st.ShareLink(ctx, short, "you", false); err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(map[string]any{"page": page, "token": l.Token, "shared": shared, "sharedToken": sl.Token, "private": private,
+		"large": large, "largeToken": ll.Token, "guideToken": gl.Token, "turn": turn})
+}
+
+// DisplayTitle is the display blocks' page's title
+// (e2e/tests/pages-display-blocks.spec.ts).
+const DisplayTitle = "Display check"
+
+// displayBlocks is the display blocks' page: a warning callout, four stats
+// tiles, and two sections ("Open one", open; "Closed one", closed).
+func displayBlocks() []pages.Block {
+	return []pages.Block{
+		{Type: pages.BlockCallout, Tone: pages.CalloutWarning, Title: "Deploy paused", Text: "The nightly job failed twice. **Nothing was lost.**"},
+		{Type: pages.BlockStats, Label: "This week", Items: []pages.GalleryItem{
+			{Value: "1,284", Label: "Signups", Change: "+12%", Tone: pages.StatGood},
+			{Value: "3.1%", Label: "Churn", Change: "+0.4 pt", Tone: pages.StatBad},
+			{Value: "42", Label: "Open tickets"},
+			{Value: "7", Label: "Deploys", Change: "0", Tone: pages.StatNeutral},
+		}},
+		{Type: pages.BlockSections, Items: []pages.GalleryItem{
+			{Title: "Open one", Text: "Shown at once.", Open: true},
+			{Title: "Closed one", Text: "Hidden until opened."},
+		}},
+	}
+}
+
+// FleetTitle is the fleet blocks' page's title
+// (e2e/tests/pages-fleet-blocks.spec.ts).
+const FleetTitle = "Fleet check"
+
+// FleetMessages is how many messages the fleet page's waiting session has:
+// enough that its history scrolls inside its own list on a phone.
+const FleetMessages = 30
+
+// fleetBlocks is the fleet blocks' page, its times against now: a fleet of
+// two sessions — "Waiting one with a very long name that cannot fit on a
+// phone screen at all" (waiting, url /agents/101, FleetMessages messages
+// "Message 1" … "Message N", one a minute, the newest "Message N"; every
+// fifth but the newest a nudge "Continue" instead) and "Busy one" (busy, url /agents/202, one
+// message "Ship it") — and an officers block of one officer over its budget.
+func fleetBlocks(now time.Time) []pages.Block {
+	msgs := make([]pages.SessionMessage, 0, FleetMessages)
+	for i := 1; i <= FleetMessages; i++ {
+		at := now.Add(-time.Duration(FleetMessages-i+1) * time.Minute).UTC().Format(time.RFC3339)
+		if i%5 == 0 && i != FleetMessages {
+			msgs = append(msgs, pages.SessionMessage{Text: "Continue", At: at, Nudge: true})
+			continue
+		}
+		msgs = append(msgs, pages.SessionMessage{Text: "Message " + strconv.Itoa(i), At: at})
+	}
+	yes := true
+	spend, budget := 7.5, 5.0
+	return []pages.Block{
+		{Type: pages.BlockFleet, Label: "Sessions", Sessions: []pages.SessionCard{
+			{Name: "Waiting one with a very long name that cannot fit on a phone screen at all", State: pages.SessionWaiting, Host: "laptop",
+				Status: "Waiting for you to answer a question about the migration plan before it goes on", LastActive: now.Add(-time.Minute).UTC().Format(time.RFC3339),
+				URL: "/agents/101", Messages: msgs},
+			{Name: "Busy one", State: pages.SessionBusy, Host: "build-box", Status: "Running the tests", URL: "/agents/202",
+				Messages: []pages.SessionMessage{{Text: "Ship it", At: now.Add(-time.Hour).UTC().Format(time.RFC3339)}}},
+		}},
+		{Type: pages.BlockOfficers, Officers: []pages.OfficerCard{
+			{Name: "Ops officer", Mode: pages.OfficerLive, Running: &yes, SpendToday: &spend, BudgetDaily: &budget, Model: "a-model", URL: "/agents/303"},
+		}},
+	}
+}
+
+// DictateTitle is the dictation pages' title (e2e/tests/pages-field-mic.spec.ts).
+const DictateTitle = "Dictation check"
+
+// dictatePages publishes the two dictation pages, both titled DictateTitle:
+// "page", with no html block — a chat with a Feedback note (its Send
+// labelled "Send feedback", the label Transcribe & send gives back), a form with a
+// textarea field, an approval with a comment, every box a field mic dictates
+// into — with a live link; and "html", the same approval beside an html
+// block (no field mic is drawn there). Prints {page, html, token}.
+func dictatePages(ctx context.Context, st *pages.PGStore) error {
+	cr := pages.Creator{MirrorHost: "laptop", MirrorSession: "pagesfix-dictate", Label: "Release helper"}
+	approval := pages.Block{Type: pages.BlockApproval, ID: "ship", Label: "Ship the reply?", Comment: true}
+	create := func(in []pages.Block) (pages.Page, error) {
+		blocks, size, err := pages.Validate(in)
+		if err != nil {
+			return pages.Page{}, err
+		}
+		p, _, err := st.Create(ctx, cr, DictateTitle, blocks, size)
+		return p, err
+	}
+	p, err := create([]pages.Block{
+		{Type: pages.BlockMarkdown, Text: "# Dictation check"},
+		{Type: pages.BlockChat, ID: "ana", Label: "Ana (WhatsApp)", Messages: []pages.ChatMessage{{From: pages.ChatThem, Text: "Hola"}},
+			Draft: &pages.ChatDraft{Text: "Hola Ana"}, SubmitLabel: "Send feedback"},
+		{Type: pages.BlockForm, ID: "notes", Fields: []pages.Field{{Name: "why", Type: pages.FieldTextarea, Label: "Why"}}},
+		approval,
+	})
+	if err != nil {
+		return err
+	}
+	h, err := create([]pages.Block{{Type: pages.BlockHTML, HTML: "<h1>Dictation check</h1>"}, approval})
 	if err != nil {
 		return err
 	}
@@ -472,7 +729,7 @@ func feedbackPage(ctx context.Context, st *pages.PGStore) error {
 	if err != nil {
 		return err
 	}
-	return json.NewEncoder(os.Stdout).Encode(map[string]any{"page": p.ID, "token": l.Token})
+	return json.NewEncoder(os.Stdout).Encode(map[string]any{"page": p.ID, "html": h.ID, "token": l.Token})
 }
 
 // searchPages is the Pages list's search fixture (pages-search.spec.ts): four
@@ -548,4 +805,49 @@ func searchPages(ctx context.Context, st *pages.PGStore) error {
 		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(map[string]any{"venue": venue.ID, "budget": budget.ID, "notes": notes.ID, "room": room.ID, "ledger": ledger.ID, "number": number})
+}
+
+// LiveTitle is the live page's title (e2e/tests/pages-live.spec.ts).
+const LiveTitle = "Live check"
+
+// liveBlocks is version n of the live page: one html block whose heading
+// names the version (data-testid "ver": "v<n>"), a text box (a reader typing
+// there is "dirty"), the "count" key of the page's live data as the page's
+// script reads it (muster.data.subscribe; "waiting" before any, "gone" once
+// deleted), and a tall spacer so the page scrolls.
+func liveBlocks(n int) []pages.Block {
+	return []pages.Block{{Type: pages.BlockHTML, HTML: `<h1 data-testid="ver">v` + strconv.Itoa(n) + `</h1>` +
+		`<label>Note <input data-testid="note" type="text"></label><p>Count: <span data-testid="count">waiting</span></p>` +
+		`<div style="height:3000px" aria-hidden="true"></div><p data-testid="end">end</p>` +
+		`<script>muster.data.subscribe("count",function(v){document.querySelector('[data-testid="count"]').textContent=v===null?"gone":String(v);});</script>`}}
+}
+
+// liveStep is live-publish (the live page's next version, written to the
+// store directly: no wake reaches the server, so its streams learn of it by
+// their poll) or live-data (its "count" key, set to 7).
+func liveStep(ctx context.Context, st *pages.PGStore, step string) error {
+	cr := pages.Creator{MirrorHost: "laptop", MirrorSession: "pagesfix-session", Label: "Release helper"}
+	ps, err := st.PagesFor(ctx, cr)
+	if err != nil {
+		return err
+	}
+	for _, p := range ps {
+		if p.Title != LiveTitle {
+			continue
+		}
+		if step == "live-data" {
+			_, err := st.PutData(ctx, p.ID, "count", json.RawMessage("7"))
+			return err
+		}
+		blocks, size, err := pages.Validate(liveBlocks(p.CurrentVersion + 1))
+		if err != nil {
+			return err
+		}
+		_, v, err := st.AddVersion(ctx, cr, p.ID, LiveTitle, blocks, size)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{"page": p.ID, "version": v.Version})
+	}
+	return fmt.Errorf("no page titled %q: run live first", LiveTitle)
 }

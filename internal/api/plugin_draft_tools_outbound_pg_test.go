@@ -1,11 +1,13 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/dbtest"
 	"github.com/ZacxDev/muster/internal/plugins"
@@ -194,4 +196,78 @@ func TestPluginDraftRetryRelaysTheOwnersRetry(t *testing.T) {
 		plugins.DraftObject(got.ID)).Scan(&via); err != nil || !strings.HasPrefix(via, "mcp from ") {
 		t.Fatalf("the retry's audit row: %q (%v); want via mcp from <host>/<session>", via, err)
 	}
+}
+
+// TestARetrysCardIsFiledOnlyForADraftThatCanBeRetried: a Codex session's
+// plugin_draft_retry asks the owner only when they approved that draft and its last try
+// failed having sent nothing, which is what the card says. For any other draft it is
+// refused with the reason and no card.
+func TestARetrysCardIsFiledOnlyForADraftThatCanBeRetried(t *testing.T) {
+	f := newDraftToolFixture(t)
+	dsn := dbtest.DSN(t)
+	dbtest.OwnerExec(t, dsn, `UPDATE plugins SET deliver_to = 'officer:example:main', capabilities = '{messages,draft_checks}' WHERE id = `+
+		strconv.FormatInt(f.plugin.ID, 10))
+	t.Cleanup(func() {
+		dbtest.OwnerExec(t, dsn, `UPDATE plugins SET deliver_to = NULL WHERE id = `+strconv.FormatInt(f.plugin.ID, 10))
+	})
+	f.srv.ext.Devices, f.srv.ext.Attention = phoneStore{phones: 1}, attention.NewPG(f.pool)
+	ctx := authz.WithPrincipal(context.Background(), authz.Principal{UserID: f.owner, Role: authz.RoleMember, Via: authz.ViaMirrorHost})
+	c := toolCaller{asker: attention.Asker{MirrorHost: "tower", MirrorSession: "codex:" + otherRouteSID, Label: "cx:1"}, mirrorWindow: "@20"}
+	gate := func(id int64) string {
+		t.Helper()
+		text, held := f.srv.hostStepUpGate(ctx, "tower", c, "plugin_draft_retry", `{"id":`+strconv.FormatInt(id, 10)+`}`)
+		if !held {
+			t.Fatalf("draft %d: not held", id)
+		}
+		return text
+	}
+	refused := func(what string, id int64, want string) {
+		t.Helper()
+		if text := gate(id); !isToolErr(text) || !strings.Contains(text, want) {
+			t.Errorf("%s: %s, want refused with %q", what, text, want)
+		}
+	}
+	const body = "A post the plugin could not send."
+	d, err := f.plugins.FileOutbound(f.asOwner, f.chief.ID, f.owner, f.chief.Name, plugins.NewOutbound{Officer: "example:main",
+		Plugin: f.plugin.Name, Venue: "example.forum", Target: plugins.OutboundTarget{Kind: plugins.TargetPost}, Body: body})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.plugins.CheckDraft(f.asOwner, f.plugin.ID, d.ID, plugins.DraftCheck{Sendable: true}); err != nil {
+		t.Fatal(err)
+	}
+	refused("no draft", 999999, "no such draft")
+	refused("never approved", d.ID, "it is pending, not a failed send")
+	if text, isErr := f.mcp(t, f.tok, otherRouteSID, "plugin_draft_decide", map[string]any{"id": d.ID, "decision": "approve",
+		"body_sha256": sha(body), "media_sha256": []string{}}); isErr {
+		t.Fatalf("approve: %s", text)
+	}
+	refused("on its way", d.ID, "already on its way")
+	fail := func(id int64) {
+		t.Helper()
+		if got, ok, err := f.plugins.ClaimDraft(f.asOwner, f.plugin.ID); err != nil || !ok || got.DraftID != id {
+			t.Fatalf("claim: %v %v %v", got, ok, err)
+		}
+		if _, _, err := f.plugins.FinishDraft(f.asOwner, f.plugin.ID, id, plugins.DraftResult{Detail: "logged in as another account", NothingSent: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fail(d.ID)
+	a, err := f.srv.ext.Attention.Get(ctx, stepUpCardOf(t, gate(d.ID)))
+	if want := "Try draft #" + strconv.FormatInt(d.ID, 10) + " again, exactly as you approved it: its last try failed and sent nothing."; err != nil || a.StepUp.Preview != want {
+		t.Fatalf("the card: %+v (%v), want %q", a.StepUp, err, want)
+	}
+	// By the first attempt's id, the chain's latest decides.
+	next, err := f.plugins.RetryDraft(f.asOwner, d.ID, plugins.DraftDecisionSource{Via: plugins.DraftViaBrowser})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused("a later attempt is out", d.ID, "already on its way")
+	if got, ok, err := f.plugins.ClaimDraft(f.asOwner, f.plugin.ID); err != nil || !ok || got.DraftID != next.ID {
+		t.Fatalf("claim: %v %v %v", got, ok, err)
+	}
+	if _, _, err := f.plugins.FinishDraft(f.asOwner, f.plugin.ID, next.ID, plugins.DraftResult{OK: true, ExternalRef: "p-1"}); err != nil {
+		t.Fatal(err)
+	}
+	refused("a later attempt was sent", d.ID, "it was sent")
 }

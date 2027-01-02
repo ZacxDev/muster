@@ -25,7 +25,8 @@ import (
 // 🔴 THE STATE IS THE HOST'S, NEVER DERIVED HERE. The host applies the one
 // status rule (internal/ccsubagents' State) and sends the result; a
 // card with no summary yet says "starting", whatever its call's tool_result
-// says — a background agent's result is only its launch.
+// says — a background agent's result is only its launch — but for a call that failed:
+// it started nothing.
 //
 // The card is a <details> whose <summary> (id <card>-s) is redrawn alone when a
 // summary moves, so an opened card keeps its tail; the page's script fills the
@@ -62,6 +63,14 @@ func subagentCallOf(ev cctranscript.Event) subagentCall {
 	return c
 }
 
+// stateAlone is the card's state while the host says nothing of an agent.
+func (c subagentCall) stateAlone() string {
+	if c.result != nil && !c.result.ToolOK {
+		return mirror.SubagentFailed
+	}
+	return subagentStarting
+}
+
 // The card states the page draws, beyond the host's three.
 const subagentStarting = "starting"
 
@@ -73,7 +82,7 @@ func subagentStateLabel(state string) (label, class string) {
 	case mirror.SubagentFailed:
 		return "failed", "bg-danger/15 text-st-error-fg ring-danger/40"
 	case mirror.SubagentRunning:
-		return "running", "bg-s2 text-fg2 ring-line animate-pulse"
+		return "running", "bg-s2 text-fg2 ring-line animate-pulse motion-reduce:animate-none"
 	}
 	return "starting", "bg-s2 text-muted ring-line"
 }
@@ -103,7 +112,7 @@ func pad2(n int) string {
 
 // subagentSummary is a card's <summary>: what is redrawn as the agent moves.
 func subagentSummary(id string, c subagentCall, s *mirror.Subagent, badge g.Node) g.Node {
-	desc, typ, state, last := c.description, c.agentType, subagentStarting, ""
+	desc, typ, state, last := c.description, c.agentType, c.stateAlone(), ""
 	var started, ended int64
 	background := false
 	if s != nil {
@@ -155,7 +164,7 @@ func subagentSummary(id string, c subagentCall, s *mirror.Subagent, badge g.Node
 // subagentCard is a whole card: its summary, the tail the page fills while it
 // is open, and the call's result once it has one.
 func subagentCard(id string, c subagentCall, s *mirror.Subagent, badge g.Node) g.Node {
-	state, agent := subagentStarting, ""
+	state, agent := c.stateAlone(), ""
 	if s != nil {
 		state, agent = s.State, s.Agent
 	}
@@ -284,6 +293,7 @@ func SubagentTailFragment(v SubagentTailView) g.Node {
 func subagentCardScript() g.Node {
 	return Script(g.Raw(`
 (function () {
+` + pageLeaveJS + `
   var log = document.getElementById('mv-log');
   if (!log) return;
   var src = log.getAttribute('data-subagent-src');
@@ -304,11 +314,11 @@ func subagentCardScript() g.Node {
       .then(function (html) { var t = card.querySelector('[data-subagent-tail]'); if (t) t.innerHTML = html; })
       .catch(function () { var t = card.querySelector('[data-subagent-tail]'); if (t) t.innerHTML = '<p data-subagent-note class="text-muted">Couldn\'t load its steps.</p>'; });
   }
-  document.addEventListener('toggle', function (e) {
+  pageOn(document, 'toggle', function (e) {
     var c = e.target;
     if (c && c.hasAttribute && c.hasAttribute('data-subagent-card') && c.open) load(c);
   }, true);
-  setInterval(function () {
+  pageEvery(function () {
     [].forEach.call(log.querySelectorAll('details[data-subagent-card][open]'), load);
   }, 3000);
   function tick() {
@@ -318,7 +328,7 @@ func subagentCardScript() g.Node {
       if (st > 0) el.textContent = fmt((en ? +en : now) - st);
     });
   }
-  setInterval(tick, 1000);
+  pageEvery(tick, 1000);
   tick();
 })();
 `))

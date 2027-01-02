@@ -30,6 +30,8 @@ type SpendCapCard struct {
 	ResetsAt        time.Time `json:"resets_at"`
 	// Refusal is the door's own sentence (which cap, and why).
 	Refusal string `json:"refusal"`
+	// Codex: the chat runs in Codex on muster's OpenAI key, and the limits are its own.
+	Codex bool `json:"codex,omitempty"`
 }
 
 // spendCapNow is the clock the card's "in 3h 12m" reads (tests set it).
@@ -46,10 +48,14 @@ func spendCapCard(content string, b *ChiefChatBar, claudeModels []string) g.Node
 		return Div(g.Attr(spendCapAttr, ""), Class("rounded-xl bg-s1 p-3 text-sm text-fg ring-1 ring-inset ring-line"),
 			g.Text("This session's OpenRouter budget is spent; nothing was sent."))
 	}
-	lines := []g.Node{
-		P(Class("text-sm font-semibold text-fg"), g.Text("OpenRouter budget reached — nothing was sent")),
+	title, who := "OpenRouter budget reached — nothing was sent", "your chief sessions on OpenRouter have"
+	if c.Codex {
+		title, who = "Codex's spending limit is reached — nothing was sent", "your Codex chats have"
 	}
-	day := "Today (UTC) your chief sessions on OpenRouter have spent " + usd(c.DaySpentUSD) + " of the " + usd(c.DailyCapUSD) + " daily cap"
+	lines := []g.Node{
+		P(Class("text-sm font-semibold text-fg"), g.Text(title)),
+	}
+	day := "Today (UTC) " + who + " spent " + usd(c.DaySpentUSD) + " of the " + usd(c.DailyCapUSD) + " daily cap"
 	if c.DayReservedUSD > 0.005 {
 		day += ", with " + usd(c.DayReservedUSD) + " held by requests in flight"
 	}

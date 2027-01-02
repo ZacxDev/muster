@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/llmproxy"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -27,7 +28,23 @@ import (
 
 // chiefSessionCapBefore is the card for sess's next turn when its budget is
 // spent; ok false for any session not on opencode, or with room.
+//
+// 🔴 NEVER FOR THE PRIMARY: a primary on OpenRouter whose budget is spent is
+// moved to Claude instead (chatTurn's guardPrimaryTurn,
+// chief_primary_model.go), so the turn reaches the check that moves it rather
+// than a card that would leave every delivery on a chat that cannot answer.
 func (s *Server) chiefSessionCapBefore(ctx context.Context, sess agents.ChatSession) ([]agents.TurnPart, bool) {
+	if card, ok := s.codexCapCard(ctx, sess); ok {
+		return card, true
+	}
+	if sess.Runtime != agents.SessionRuntimeOpencode || s.chiefSessions == nil || sess.IsDefault {
+		return nil, false
+	}
+	return s.chiefSessionCapCard(ctx, sess)
+}
+
+// chiefSessionCapCard is the card for sess when its budget is spent.
+func (s *Server) chiefSessionCapCard(ctx context.Context, sess agents.ChatSession) ([]agents.TurnPart, bool) {
 	if sess.Runtime != agents.SessionRuntimeOpencode || s.chiefSessions == nil {
 		return nil, false
 	}
@@ -43,12 +60,32 @@ func (s *Server) chiefSessionCapBefore(ctx context.Context, sess agents.ChatSess
 }
 
 // chiefSessionCapAfter is the card for sess's turn that failed with err, when
-// the budget now reads as spent.
+// the budget now reads as spent. Never for the PRIMARY: its next turn moves it
+// to Claude (chatTurn's guardPrimaryTurn) — the card's "Continue in a
+// new session" would offer a side chat for what is the primary.
 func (s *Server) chiefSessionCapAfter(ctx context.Context, sess agents.ChatSession, err error) ([]agents.TurnPart, bool) {
-	if err == nil || ctx.Err() != nil {
+	if err == nil || ctx.Err() != nil || sess.IsDefault {
 		return nil, false
 	}
-	return s.chiefSessionCapBefore(ctx, sess)
+	if card, ok := s.codexCapCard(ctx, sess); ok {
+		return card, true
+	}
+	return s.chiefSessionCapCard(ctx, sess)
+}
+
+// codexCapCard is the same card for a Codex chat (codex_containers.go) whose own limits
+// are reached.
+func (s *Server) codexCapCard(ctx context.Context, sess agents.ChatSession) ([]agents.TurnPart, bool) {
+	if sess.Runtime != agents.SessionRuntimeCodex || s.codex == nil {
+		return nil, false
+	}
+	sp, why := s.codexSpendRefusal(ctx, sess)
+	if why == "" {
+		return nil, false
+	}
+	b, _ := json.Marshal(ui.SpendCapCard{Codex: true, DaySpentUSD: sp.Day, DailyCapUSD: s.codex.limits.DailyUSD,
+		SessionSpentUSD: sp.Session, SessionCapUSD: s.codex.limits.SessionUSD, ResetsAt: llmproxy.Day(s.codex.now()).AddDate(0, 0, 1), Refusal: why})
+	return []agents.TurnPart{{Kind: ui.ChatKindSpendCap, Content: string(b)}}, true
 }
 
 // chiefSessionCapPart is the card's stored part: ui.SpendCapCard's fields as

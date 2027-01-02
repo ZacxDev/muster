@@ -27,8 +27,9 @@ import (
 //   - approving an agent's connector request (it hands the agent a platform
 //     credential).
 //
-// 🔴 ONE WRAPPER, ONE PREDICATE: requireFreshSignIn runs stepup.Fresh before the
-// handler, for every route in freshGates, and answers every refusal with 403 and
+// 🔴 ONE WRAPPER, ONE PREDICATE: requireFreshSignIn runs stepup.Admit (the
+// gate's form of stepup.Fresh: it also lets the action slide the window when
+// it succeeds, stepup_slide.go) before the handler, for every route in freshGates, and answers every refusal with 403 and
 // X-Muster-Step-Up (the header each page's script reads to ask and retry). The
 // set is a LEDGER: a gate not in freshGates panics at registration, and
 // TestEveryFreshGateRefusesAStaleSession drives each listed route with a stale
@@ -159,10 +160,11 @@ const connectorApprovePath = "/ui/connector-requests/{id}/approve"
 
 // freshGates is EVERY route requireFreshSignIn guards (the ledger).
 var freshGates = []freshGate{accessKeyMintGate, devicePairGate, connectorApproveGate,
-	runnerTokenGate, adminInviteGate, adminResetLinkGate, agentStartGate, oidcLinkGate, oidcAdminUnlinkGate}
+	runnerTokenGate, adminInviteGate, adminResetLinkGate, agentStartGate, oidcLinkGate, oidcAdminUnlinkGate,
+	hostJoinApproveGate, chiefHostGate, sessionShareRepointGate, taskStartAgentGate, updateStartGate, managedSaveGate, managedResumeGate, landerAllowGate}
 
-// requireFreshSignIn runs next only when the request's sign-in is fresh
-// (stepup.Fresh, on the gate's clock stepUpNow). It goes INSIDE requireSession
+// requireFreshSignIn runs next only when the request's session is fresh
+// (stepup.Admit, on the gate's clock stepUpNow; a success slides its window). It goes INSIDE requireSession
 // (which puts the sign-in time on the context): a request without one is
 // refused here as stale, never let through.
 func (s *Server) requireFreshSignIn(next http.HandlerFunc, g freshGate) http.HandlerFunc {
@@ -176,7 +178,7 @@ func (s *Server) requireFreshSignIn(next http.HandlerFunc, g freshGate) http.Han
 		panic("api: requireFreshSignIn on " + g.route + ", which is not in freshGates")
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
-		if stepup.Fresh(r.Context(), s.stepUpNow()) {
+		if stepup.Admit(r.Context(), s.stepUpNow()) {
 			next(w, r)
 			return
 		}
@@ -285,6 +287,15 @@ func (s *Server) approvalCardStepUpWhy(ctx context.Context, a attention.Ask) str
 // draw the answer form from it.
 func (s *Server) cardStepUpWhy(ctx context.Context, a attention.Ask) string {
 	if why := s.teamCardStepUpWhy(ctx, a); why != "" {
+		return why
+	}
+	// An ask whose answer would be the owner's say-so, on a stale sign-in
+	// (chief_say_so.go saySoStepUpWhy).
+	if why := s.saySoStepUpWhy(ctx, a); why != "" {
+		return why
+	}
+	// An owner start card's Start agent (owner_start_card.go).
+	if why := s.ownerStartStepUpWhy(ctx, a); why != "" {
 		return why
 	}
 	return s.approvalCardStepUpWhy(ctx, a)

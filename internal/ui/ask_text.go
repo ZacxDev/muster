@@ -155,9 +155,45 @@ func hiddenFlag(r rune) string {
 // HiddenFlagHTML is t escaped, each hidden code point (HiddenRune) drawn as
 // its flag, every other character as itself.
 func HiddenFlagHTML(t string) string {
+	return HiddenFlagHTMLBy(t, func(rs []rune, i int) bool {
+		prev, next := rune(0), rune(0)
+		if i > 0 {
+			prev = rs[i-1]
+		}
+		if i+1 < len(rs) {
+			next = rs[i+1]
+		}
+		return HiddenRune(prev, rs[i], next)
+	})
+}
+
+// HiddenFlagHTMLBy is HiddenFlagHTML with another rule for which code point is
+// hidden: hidden(rs, i) for rs[i]. A sent post's record passes the posting
+// screen's own rule (textscreen.HiddenInPostAt), so it flags exactly what that
+// screen refuses and no emoji it accepts.
+func HiddenFlagHTMLBy(t string, hidden func(rs []rune, i int) bool) string {
 	rs := []rune(t)
 	var b strings.Builder
 	from := 0
+	for i := range rs {
+		if !hidden(rs, i) {
+			continue
+		}
+		b.WriteString(html.EscapeString(string(rs[:i][from:])))
+		b.WriteString(hiddenFlag(rs[i]))
+		from = i + 1
+	}
+	b.WriteString(html.EscapeString(string(rs[from:])))
+	return b.String()
+}
+
+// HiddenSpelled is t for an ATTRIBUTE (an aria-label, a title), where no flag
+// can be drawn: each hidden code point (HiddenRune) is spelled as its flag's
+// words, "U+XXXX", every other character as itself (unescaped: the renderer
+// escapes an attribute).
+func HiddenSpelled(t string) string {
+	rs := []rune(t)
+	var b strings.Builder
 	for i, r := range rs {
 		prev, next := rune(0), rune(0)
 		if i > 0 {
@@ -166,14 +202,12 @@ func HiddenFlagHTML(t string) string {
 		if i+1 < len(rs) {
 			next = rs[i+1]
 		}
-		if !HiddenRune(prev, r, next) {
+		if HiddenRune(prev, r, next) {
+			b.WriteString(fmt.Sprintf("U+%04X", r))
 			continue
 		}
-		b.WriteString(html.EscapeString(string(rs[:i][from:])))
-		b.WriteString(hiddenFlag(r))
-		from = i + 1
+		b.WriteRune(r)
 	}
-	b.WriteString(html.EscapeString(string(rs[from:])))
 	return b.String()
 }
 

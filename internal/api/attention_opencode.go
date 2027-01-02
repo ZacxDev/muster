@@ -14,7 +14,9 @@ import (
 )
 
 // A WAITING OPENCODE WINDOW IN THE ATTENTION QUEUE (docs/design/opencode.md,
-// "Asks"). Its host reads what it waits on from the opencode server: a
+// "Asks"), and a Codex one whose host names what it waits on (internal/mirror's
+// codex_asks.go), in its own words (ask_words.go). An opencode window's host reads
+// what it waits on from the opencode server: a
 // permission request, or a form opencode's question tool raised. It is shown
 // — and NOTIFIED — exactly as the Claude Code window it stands beside:
 //
@@ -54,30 +56,20 @@ type openCodeAsk struct {
 	promptID string
 	choices  []string
 	why      string
+	// facts is, beside the buttons for a Codex command, everything its card says that
+	// the row's first line does not: the folder, the sandbox, and Codex's whole reason.
+	// 🔴 NEVER FOLDED: a tap here allows what is read here.
+	facts []askFact
+	// dismiss is a Codex question's id: it can be put away from here.
+	dismiss string
 }
 
-// The words an opencode ask shows when it cannot be answered here.
-const (
-	// openCodeNoRelayText: the host does not relay answers to opencode.
-	openCodeNoRelayText = "This host's muster-mirror is read-only (not -interactive), so this can't be answered from here: answer it in the terminal."
-	// openCodeTerminalText: the ask is not one muster answers (several
-	// questions, a multi-select, a free-text form, too many options).
-	openCodeTerminalText = "muster can't answer this one from here: answer it in the terminal."
-	// openCodeViewText: a question muster answers in the session's view, not
-	// with a button here.
-	openCodeViewText = "Open the session to answer it: its view shows the whole question."
-	// openCodeOfflineText: the host is offline.
-	openCodeOfflineText = "The host is offline: answer it in the terminal."
-)
+// askFact is one line of openCodeAsk.facts: quoted is somebody else's words.
+type askFact struct{ says, quoted string }
 
-// The words an answered or refused opencode ask shows.
-const (
-	openCodeAnsweredText = "Answered here: opencode took the answer."
-	openCodeGoneText     = "opencode is no longer waiting on that (it was answered in the terminal, or the turn ended). Nothing was answered here."
-	openCodeUnreachText  = "muster could not reach the opencode server on that host, so nothing was answered: answer it in the terminal."
-	openCodeUnknownText  = "muster sent the answer but did not hear back: it may have been answered. Check the terminal before answering again."
-	openCodeRefusedText  = "opencode refused that answer: the question can't take that value. Nothing was answered, and it is still waiting: answer it in the terminal."
-)
+// saysAll reports whether it's answer area says what its Detail says, which is then not
+// drawn a second time.
+func (it attentionItem) saysAll() bool { return it.openCode != nil && len(it.openCode.facts) > 0 }
 
 // openCodeItem fills it — a waiting opencode window e's item — from what it
 // waits on (p, nil for nothing named) and whether its host relays answers
@@ -88,6 +80,8 @@ func (s *Server) openCodeItem(it *attentionItem, e mirror.SessionView, p *mirror
 		// Its focus is keyed runtime-qualified ("opencode:<id>").
 		it.claudeSession, it.subject = key, focus.MirrorSubject(key)
 	}
+	rt, _ := e.Spec()
+	words := askWordsOf(rt.Name)
 	ask := &openCodeAsk{}
 	it.openCode = ask
 	if p == nil || p.Kind == "" {
@@ -108,6 +102,9 @@ func (s *Server) openCodeItem(it *attentionItem, e mirror.SessionView, p *mirror
 			it.Text = p.Summary
 		}
 		it.Detail, it.tool = p.Detail, p.Tool
+		if p.Detail != "" && words.reason != "" {
+			it.Detail = words.reason + p.Detail
+		}
 	}
 	var offered []string
 	if p.PromptID != "" {
@@ -118,18 +115,38 @@ func (s *Server) openCodeItem(it *attentionItem, e mirror.SessionView, p *mirror
 		}
 	}
 	switch {
-	case len(offered) == 0 && p.Kind == mirror.PendingQuestion && p.PromptID != "" && answers && !it.Offline:
-		// A whole form (several questions, a multi-select, long options):
-		// the session's view answers it (mirror_opencode_ask.go).
+	case len(offered) == 0 && (p.Kind == mirror.PendingQuestion || rt.AsksAsForms) && p.PromptID != "" && answers && !it.Offline:
+		// A whole form (several questions, a multi-select, long options; a
+		// command that needs more room than a line): the session's view answers
+		// it (mirror_opencode_ask.go).
 		ask.why = openCodeViewText
+		if p.Kind == mirror.PendingPermission {
+			ask.why = askViewCommandText
+		} else if rt.AsksAsForms && p.Choices != mirror.CodexAnswerChoice {
+			ask.why = words.questionInTerminal
+		}
 	case len(offered) == 0:
 		ask.why = openCodeTerminalText
 	case it.Offline:
 		ask.why = openCodeOfflineText
 	case !answers:
-		ask.why = openCodeNoRelayText
+		ask.why = words.noRelay
 	default:
 		ask.promptID, ask.choices = p.PromptID, offered
+		if rt.AsksAsForms && p.Kind == mirror.PendingPermission {
+			ask.facts = append(ask.facts, askFact{words.folder, p.Dir})
+			sandbox := words.sandboxed
+			if p.Escalated {
+				sandbox = words.unsandboxed
+			}
+			ask.facts = append(ask.facts, askFact{says: sandbox})
+			if p.Detail != "" {
+				ask.facts = append(ask.facts, askFact{words.reason, p.Detail})
+			}
+		}
+	}
+	if rt.AsksAsForms && p.Kind == mirror.PendingQuestion && p.PromptID != "" && answers && !it.Offline {
+		ask.dismiss = p.PromptID
 	}
 }
 
@@ -152,19 +169,35 @@ func openCodeAskHTML(it attentionItem) string {
 	if ask.kind == "" {
 		return ""
 	}
-	if ask.promptID == "" || len(ask.choices) == 0 {
-		return note(ask.why)
-	}
 	ref := it.card.ref
+	where := `<input type="hidden" name="host" value="` + esc(ref.Host) + `">
+<input type="hidden" name="session" value="` + esc(ref.Session) + `">
+<input type="hidden" name="window" value="` + esc(ref.Window) + `">
+`
+	dismiss := ""
+	if ask.dismiss != "" {
+		dismiss = `<form method="POST" action="` + attentionOpenCodePath + `" data-codex-dismiss>
+` + where + `<input type="hidden" name="prompt" value="` + esc(ask.dismiss) + `">
+<button type="submit" name="dismiss" value="1" class="` + flowsQuietButton + `">Dismiss</button>
+</form>
+`
+	}
+	if ask.promptID == "" || len(ask.choices) == 0 {
+		return note(ask.why) + dismiss
+	}
 	var b strings.Builder
+	for _, f := range ask.facts {
+		b.WriteString(`<p class="break-words text-sm text-fg" data-ask-fact>` + esc(f.says))
+		if f.quoted != "" {
+			b.WriteString(`<bdi dir="ltr">` + esc(f.quoted) + `</bdi>`)
+		}
+		b.WriteString("</p>\n")
+	}
 	// Relaying an answer types into the window: step-up gated
 	// (handleAttentionOpenCodeAnswer), so the form confirms in place.
 	b.WriteString(`<form method="POST" action="` + attentionOpenCodePath + `" class="flex flex-col gap-2" data-opencode-answer data-step-up-form data-step-up-why="` +
 		esc(OpenCodeAnswerWhy()) + `">
-<input type="hidden" name="host" value="` + esc(ref.Host) + `">
-<input type="hidden" name="session" value="` + esc(ref.Session) + `">
-<input type="hidden" name="window" value="` + esc(ref.Window) + `">
-<input type="hidden" name="prompt" value="` + esc(ask.promptID) + `">
+` + where + `<input type="hidden" name="prompt" value="` + esc(ask.promptID) + `">
 <div class="flex flex-wrap gap-2">`)
 	for _, c := range ask.choices {
 		label, class := c, flowsQuietButton
@@ -183,7 +216,7 @@ func openCodeAskHTML(it attentionItem) string {
 	b.WriteString(`</div>
 </form>
 `)
-	return b.String()
+	return b.String() + dismiss
 }
 
 // openCodeAnswerer relays an answer to an opencode ask; *mirror.Service
@@ -192,7 +225,7 @@ type openCodeAnswerer interface {
 	AnswerOpenCodeAsk(ctx context.Context, host, session, window, promptID, choice string) error
 }
 
-// handleAttentionOpenCodeAnswer is POST /attention/opencode/answer (host,
+// handleAttentionOpenCodeAnswer is POST /asks/opencode/answer (host,
 // session, window, prompt, choice): relay that answer to the window's opencode
 // ask through its host, then back to the queue.
 func (s *Server) handleAttentionOpenCodeAnswer(w http.ResponseWriter, r *http.Request) {
@@ -220,11 +253,25 @@ func (s *Server) handleAttentionOpenCodeAnswer(w http.ResponseWriter, r *http.Re
 	h, e, listed, _, found := s.mirrorEntry(r, r.PostFormValue("host"), r.PostFormValue("session"), r.PostFormValue("window"))
 	if !found || !listed {
 		att.end("not-found")
-		s.renderAttentionPage(w, r, http.StatusNotFound, "That window is gone: "+openCodeGoneText)
+		s.renderAttentionPage(w, r, http.StatusNotFound, "That window is gone. Nothing was answered here.")
 		return
 	}
 	att.a.Shape = attentionOpenCodeShape(h, e)
-	if !stepup.Fresh(r.Context(), s.stepUpNow()) {
+	rt, _ := e.Spec()
+	words := askWordsOf(rt.Name)
+	att.a.Runtime = words.attempt
+	if r.PostFormValue("dismiss") != "" {
+		att.a.Action = askattempt.ActionDismiss
+		code, text, reason := s.dismissCodexQuestion(r, h, e, r.PostFormValue("prompt"))
+		att.end(reason)
+		if code != http.StatusOK {
+			s.renderAttentionPage(w, r, code, text)
+			return
+		}
+		http.Redirect(w, r, attentionPath, http.StatusSeeOther)
+		return
+	}
+	if !stepup.Admit(r.Context(), s.stepUpNow()) {
 		att.end("step-up")
 		w.Header().Set("X-Muster-Step-Up", "required")
 		s.renderAttentionPage(w, r, http.StatusForbidden, stepup.ErrStale.Error())
@@ -235,18 +282,18 @@ func (s *Server) handleAttentionOpenCodeAnswer(w http.ResponseWriter, r *http.Re
 	err := a.AnswerOpenCodeAsk(context.WithoutCancel(r.Context()), h.Host, e.Session, e.Window, r.PostFormValue("prompt"), r.PostFormValue("choice"))
 	att.end(openCodeAnswerResult(err))
 	if err != nil {
-		code, text := http.StatusConflict, openCodeGoneText
+		code, text := http.StatusConflict, words.gone
 		switch {
 		case errors.Is(err, mirror.ErrStepUpRequired):
 			code, text = http.StatusForbidden, stepup.ErrStale.Error()
 		case errors.Is(err, mirror.ErrOpenCodeAnswerUnsupported), errors.Is(err, mirror.ErrAskUnsupported):
-			text = openCodeNoRelayText
+			text = words.noRelay
 		case errors.Is(err, mirror.ErrOpenCodeUnreachable):
-			code, text = http.StatusBadGateway, openCodeUnreachText
+			code, text = http.StatusBadGateway, words.unreach
 		case errors.Is(err, mirror.ErrOpenCodeAnswerUnknown):
-			code, text = http.StatusGatewayTimeout, openCodeUnknownText
+			code, text = http.StatusGatewayTimeout, words.unknown
 		case errors.Is(err, mirror.ErrOpenCodeAnswerRefused):
-			code, text = http.StatusUnprocessableEntity, openCodeRefusedText
+			code, text = http.StatusUnprocessableEntity, words.refused
 		case errors.Is(err, mirror.ErrHostOffline):
 			code, text = http.StatusBadGateway, "That host is offline: nothing was answered. Answer it in the terminal."
 		case errors.Is(err, mirror.ErrOpenCodeAskGone):
@@ -260,7 +307,7 @@ func (s *Server) handleAttentionOpenCodeAnswer(w http.ResponseWriter, r *http.Re
 	s.logger.Printf("attention: answered an opencode ask on %s", h.Host)
 	// The ask log (ask_log.go): the answer muster relayed.
 	s.askLogOpenCodeAnswered(requestOwner(r.Context()), r.PostFormValue("prompt"), r.PostFormValue("choice"))
-	http.Redirect(w, r, attentionPath+"?answered=opencode", http.StatusSeeOther)
+	http.Redirect(w, r, attentionPath+"?answered="+words.attempt, http.StatusSeeOther)
 }
 
 // attentionOpenCodeShape is the shape of what e's opencode window waits on,
@@ -281,11 +328,12 @@ func attentionOpenCodeShape(h mirror.HostView, e mirror.SessionView) askattempt.
 // attentionNotice is the page's notice for a query that names one (an
 // answer that went through), "" for none.
 func attentionNotice(r *http.Request) string {
-	if r.Method != http.MethodGet || r.URL.Query().Get("answered") != "opencode" {
+	words, ok := runtimeAskWords[r.URL.Query().Get("answered")]
+	if r.Method != http.MethodGet || !ok {
 		return ""
 	}
 	return `<p role="status" class="rounded-lg bg-s2 px-3 py-2 text-sm text-fg ring-1 ring-inset ring-line" data-testid="attention-notice">` +
-		html.EscapeString(openCodeAnsweredText) + `</p>`
+		html.EscapeString(words.answered) + `</p>`
 }
 
 // OpenCodeAnswerWhy is the confirm dialog's sentence for relaying an answer

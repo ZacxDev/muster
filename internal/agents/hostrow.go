@@ -10,14 +10,19 @@ import "errors"
 // provisioned: no provisioner may start, stop, re-apply or tear it down, no
 // reaper may reap it, and every consumer that iterates agent rows either skips
 // it or handles it (the hostRowConsumers ledger in this package's tests).
+//
+// THE CHIEF ON A HOST (docs/design/three-components.md, PR 5a; internal/api
+// chief_host.go) has such a row too, under the owner's reserved chief slug:
+// its window on the chosen host is the chief, started and bound by muster.
 
 // Provisioned reports whether a is an agent the provisioner owns: every row
-// but a host officer instance's (Agent.RunsOnHost). THE one predicate every
-// skip asks.
+// but a host officer instance's or a host chief's (Agent.RunsOnHost). THE one
+// predicate every skip asks.
 func (a Agent) Provisioned() bool { return a.RunsOnHost == "" }
 
-// ErrHostRow is the provisioner's refusal of a host officer instance's row.
-var ErrHostRow = errors.New("agents: this row is a host officer instance's: it runs in a window on its host and muster never provisions it")
+// ErrHostRow is the provisioner's refusal of a host row (a host officer
+// instance's, or a host chief's).
+var ErrHostRow = errors.New("agents: this row is a host officer instance's or a host chief's: it runs in a window on its host and muster never provisions it")
 
 // ProvisionedOnly is list without host officer instances' rows: what every
 // consumer that ACTS on agent rows (a loop that sends turns, polls the

@@ -265,20 +265,30 @@ func Serves[T any](b Backend, capability string) (T, error) {
 // name this map does not classify — a new tool must be added here
 // deliberately (internal/api's ledger test fails on an unclassified one).
 func ToolCapability(tool string) (capability string, known bool) {
+	if IsOwnStateTool(tool) {
+		// muster serves them (its own store, plugin drafts, the budget):
+		// ToolOffered gives them to builtin officers only.
+		return "", true
+	}
 	switch tool {
 	case ToolBrief, ToolItems, ToolClaim, ToolHeartbeat, ToolComplete, ToolRelease, ToolKubeRead:
 		return "", true
-	case ToolContactGet, ToolContactsList, ToolContactNote:
+	case ToolContactGet, ToolContactsList, ToolContactNote, ToolEngagementByPost:
 		// muster serves them (the builtin store's contacts), never the
 		// backend: ToolOffered gives them to builtin officers only, and
 		// internal/api checks the type's contacts grant at call time.
 		return "", true
-	case ToolMyState, ToolConfirmCard, ToolRefusalRefile, ToolRefusalDrop:
-		// muster serves them (its own store, plugin drafts, the budget):
-		// ToolOffered gives them to builtin officers only.
+	case ToolPagePublish:
+		// muster serves it (its pages store), never the backend: every
+		// officer's, HQ or builtin.
 		return "", true
-	case ToolPostDraft, ToolContentDue:
-		// muster serves it (a plugin draft), never the backend: ToolOffered
+	case ToolTaskCreate, ToolTaskHandoff, ToolProposeInstructions:
+		// muster serves them (its tasks store, the chief, the type's
+		// proposal), never the backend: ToolOffered gives them to builtin
+		// officers only.
+		return "", true
+	case ToolPostDraft, ToolContentDue, ToolPostReadback, ToolPostMetrics, ToolScoreboard:
+		// muster serves it (a plugin draft or read-back), never the backend: ToolOffered
 		// gives it to builtin officers only, and internal/api checks the
 		// type's outbound_drafts grant at call time.
 		return "", true

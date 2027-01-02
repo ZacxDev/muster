@@ -6,6 +6,13 @@
 //	DATABASE_URL=…_e2e go run ./e2e/officerfix seed <owner-id> <officer> <plugin-name>   → prints the ids as JSON
 //	DATABASE_URL=…_e2e go run ./e2e/officerfix rmplugin <owner-id> <plugin-name>
 //	DATABASE_URL=…_e2e go run ./e2e/officerfix activity <owner-id> <officer> <n>   → prints the ids as JSON
+//	DATABASE_URL=…_e2e go run ./e2e/officerfix sourceask <owner-id> <officer>   → prints the ids as JSON
+//	DATABASE_URL=…_e2e go run ./e2e/officerfix page <owner-id> <officer>   → prints the page id
+//	DATABASE_URL=…_e2e go run ./e2e/officerfix chat <owner-id> <officer> <user-id>   → prints the agent id
+//	DATABASE_URL=…_e2e go run ./e2e/officerfix chattools <owner-id> <officer> <user-id> <n>
+//	DATABASE_URL=…_e2e go run ./e2e/officerfix chatsay <owner-id> <officer> <user-id> <text>
+//	DATABASE_URL=…_e2e go run ./e2e/officerfix chatask <owner-id> <officer> <question>   → prints the ask id
+//	DATABASE_URL=…_e2e go run ./e2e/officerfix rmchat <owner-id> <officer>
 //
 //   - seed: for an officer the spec declared (through the admin API, so its
 //     type and def are muster's own), a plugin of that name and, as an officer
@@ -37,6 +44,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ZacxDev/muster/e2e/internal/e2edb"
+	"github.com/ZacxDev/muster/internal/officers"
 )
 
 func main() {
@@ -48,11 +56,27 @@ func main() {
 
 // The texts the spec reads back (pinned there too).
 const (
+	// SourcePlanLine and SourceNoteLine are sourceask's items' first lines;
+	// SourceQuestion its ask's question.
+	SourcePlanLine = "Plan for Monday: three short posts about the new board"
+	SourceNoteLine = "Reply to the question about exports"
+	SourceQuestion = "Post the first of Monday's three posts now?"
+
 	PostBody      = "The officers page now shows what needs you first."
 	SentBody      = "Shipped: every officer decision on one page."
 	SentRef       = "2122780902921224250"
 	RefusalDetail = "cadence: 1 days since the last post, next window tomorrow"
 	DoneSummary   = "Read four replies; none needed an answer."
+
+	// ChatAsk and ChatReply are chat's first exchange: the person's words
+	// and the officer's markdown reply (bold, code, a list and a link).
+	ChatAsk   = "What waits on me today?"
+	ChatReply = "**Two drafts** wait on you:\n\n- `release-notes` for Monday\n- a [reply](https://example.com/thread) to the export question"
+
+	// ChatToolsAsk and ChatToolsReply are chattools' turn whose officer ran
+	// two tools.
+	ChatToolsAsk   = "Which drafts are ready?"
+	ChatToolsReply = "The launch draft is ready for you."
 )
 
 func run(args []string) error {
@@ -61,7 +85,7 @@ func run(args []string) error {
 		return err
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("usage: officerfix seed|spend|ask|activity|rmplugin …")
+		return fmt.Errorf("usage: officerfix seed|spend|ask|sourceask|activity|page|rmplugin …")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -116,6 +140,24 @@ func run(args []string) error {
 			return fmt.Errorf("ask: %w", err)
 		}
 		fmt.Println(id)
+	case "sourceask":
+		// An officer's ask with its source row's work chips and the earlier
+		// ask it follows (ask-source.spec.ts): two OPEN items of the officer's
+		// — a plan and a note, each with its own first line (its summary) —
+		// an earlier ask raised from the note, and the ask raised from the
+		// plan that references only the note (the plan is its first work chip
+		// all the same: the item an ask was raised from). Prints the ids as
+		// JSON. The items go with the officer (its delete), the asks with
+		// pluginfix rmask.
+		if len(args) != 3 {
+			return fmt.Errorf("usage: sourceask <owner-id> <officer>")
+		}
+		out, err := sourceAsk(ctx, conn, owner, args[2])
+		if err != nil {
+			return fmt.Errorf("sourceask: %w", err)
+		}
+		b, _ := json.Marshal(out)
+		fmt.Println(string(b))
 	case "activity":
 		// The officer full view's feed (officer-full-view.spec.ts): n finished
 		// items, a minute apart, the newest an hour ago, each with its own
@@ -151,6 +193,147 @@ func run(args []string) error {
 		out["fired"] = fired
 		b, _ := json.Marshal(out)
 		fmt.Println(string(b))
+	case "page":
+		// The officer's own page (officer-full-view.spec.ts: the Overview's
+		// Its page card), as officer_page_publish leaves it: a pages row of
+		// the officer (officer_id) published by an instance's agent row, and
+		// its one version — a heading and a few paragraphs, enough to read at
+		// size. Prints the page id. It goes with the owner's pages.
+		if len(args) != 3 {
+			return fmt.Errorf("usage: page <owner-id> <officer>")
+		}
+		agentName := "e2e-officer-page-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+		var agent, page int64
+		if err := conn.QueryRow(ctx, `INSERT INTO agents (owner_id, name, namespace, display_name, status, kicked_off)
+			VALUES ($1, $2, $3, $2, 'stopped', true) RETURNING id`, owner, agentName, "devpod-"+agentName).Scan(&agent); err != nil {
+			return fmt.Errorf("page: agent: %w", err)
+		}
+		if err := conn.QueryRow(ctx, `INSERT INTO pages (owner_id, title, current_version, agent_id, creator_label, rolling_versions, officer_id)
+			VALUES ($1, 'Release board', 1, $2, $3, true, $4) RETURNING id`, owner, agent, agentName, args[2]).Scan(&page); err != nil {
+			return fmt.Errorf("page: %w", err)
+		}
+		blocks := `[{"type":"markdown","text":"# Release board\n\nThree blockers are open this week.\n\n- The export job times out on large boards.\n- The sign-in page needs a new heading.\n- The weekly digest skips Mondays."}]`
+		if _, err := conn.Exec(ctx, `INSERT INTO page_versions (owner_id, page_id, version, title, blocks, size_bytes, created_by)
+			VALUES ($1, $2, 1, 'Release board', $3::jsonb, $4, $5)`, owner, page, blocks, len(blocks), agentName); err != nil {
+			return fmt.Errorf("page: version: %w", err)
+		}
+		fmt.Println(page)
+	case "chat":
+		// A person's chat with the officer, as its instance's chat lane
+		// leaves it (officer-chat-ui.spec.ts): the officer's instance 1 (an
+		// agent row of the owner's named officers.InstanceName), the person's
+		// chat session on it (officers.ChatSessionKey of OperatorChatID), and
+		// its first exchange: the person's turn behind muster's header, then
+		// the officer's markdown reply (ChatReply). Prints the agent id; the
+		// session and messages go with it (rmchat).
+		if len(args) != 4 {
+			return fmt.Errorf("usage: chat <owner-id> <officer> <user-id>")
+		}
+		user, err := strconv.ParseInt(args[3], 10, 64)
+		if err != nil {
+			return fmt.Errorf("chat: the user id: %w", err)
+		}
+		name := officers.InstanceName(args[2], 1)
+		var agent, sess int64
+		if err := conn.QueryRow(ctx, `INSERT INTO agents (owner_id, name, namespace, display_name, status, kicked_off)
+			VALUES ($1, $2, $3, $2, 'stopped', true) RETURNING id`, owner, name, "devpod-"+name).Scan(&agent); err != nil {
+			return fmt.Errorf("chat: agent: %w", err)
+		}
+		key := officers.ChatSessionKey(officers.OperatorChatID(user, owner, args[2]))
+		if err := conn.QueryRow(ctx, `INSERT INTO chat_sessions (agent_id, owner_id, session_key) VALUES ($1, $2, $3) RETURNING id`, agent, owner, key).Scan(&sess); err != nil {
+			return fmt.Errorf("chat: session: %w", err)
+		}
+		for i, m := range []struct{ role, text string }{
+			// The first turn as the lane stores it (header, then the words):
+			// the Chat tab must draw only the words.
+			{"user", officers.OperatorChatFirstTurn(officers.Officer{ID: args[2], Owner: owner}, ChatAsk)},
+			{"assistant", ChatReply},
+		} {
+			if _, err := conn.Exec(ctx, `INSERT INTO chat_messages (agent_id, owner_id, session_id, role, content, created_at)
+				VALUES ($1, $2, $3, $4, $5, now() - make_interval(mins => $6))`, agent, owner, sess, m.role, m.text, 10-i); err != nil {
+				return fmt.Errorf("chat: message %d: %w", i, err)
+			}
+		}
+		fmt.Println(agent)
+	case "chattools", "chatsay":
+		// More of a person's chat (after chat), as the lane stores a turn
+		// (officer-chat-pane.spec.ts):
+		//   chattools <owner-id> <officer> <user-id> <n>: n short exchanges
+		//     (so the log scrolls), then a turn whose officer ran two tools — a
+		//     tool_call and tool_result row each (Bash, then Read) — and its
+		//     reply ChatToolsReply;
+		//   chatsay <owner-id> <officer> <user-id> <text>: one new reply, now.
+		if len(args) != 5 {
+			return fmt.Errorf("usage: %s <owner-id> <officer> <user-id> <n|text>", args[0])
+		}
+		user, err := strconv.ParseInt(args[3], 10, 64)
+		if err != nil {
+			return fmt.Errorf("%s: the user id: %w", args[0], err)
+		}
+		var agent, sess int64
+		key := officers.ChatSessionKey(officers.OperatorChatID(user, owner, args[2]))
+		if err := conn.QueryRow(ctx, `SELECT agent_id, id FROM chat_sessions WHERE owner_id = $1 AND session_key = $2`, owner, key).Scan(&agent, &sess); err != nil {
+			return fmt.Errorf("%s: the chat (run chat first): %w", args[0], err)
+		}
+		type row struct{ role, kind, text, toolID, toolName string }
+		var rows []row
+		if args[0] == "chatsay" {
+			rows = []row{{"assistant", "text", args[4], "", ""}}
+		} else {
+			n, err := strconv.Atoi(args[4])
+			if err != nil {
+				return fmt.Errorf("chattools: n: %w", err)
+			}
+			for i := 1; i <= n; i++ {
+				rows = append(rows, row{"user", "text", fmt.Sprintf("Question number %d about the board?", i), "", ""},
+					row{"assistant", "text", fmt.Sprintf("Answer number %d: the board is on track.\n\nNothing else needs you for this one.", i), "", ""})
+			}
+			rows = append(rows, row{"user", "text", ChatToolsAsk, "", ""},
+				row{"assistant", "tool_call", `{"command":"ls drafts"}`, "call-e2e-a", "Bash"},
+				row{"assistant", "tool_result", "launch.md", "call-e2e-a", "Bash"},
+				row{"assistant", "tool_call", `{"file_path":"drafts/launch.md"}`, "call-e2e-b", "Read"},
+				row{"assistant", "tool_result", "# Launch", "call-e2e-b", "Read"},
+				row{"assistant", "text", ChatToolsReply, "", ""})
+		}
+		for i, m := range rows {
+			// Dated in order, the last now; tool rows succeeded.
+			if _, err := conn.Exec(ctx, `INSERT INTO chat_messages (agent_id, owner_id, session_id, role, kind, content, tool_id, tool_name, tool_ok, created_at)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() - make_interval(secs => $10))`,
+				agent, owner, sess, m.role, m.kind, m.text, m.toolID, m.toolName, true, len(rows)-1-i); err != nil {
+				return fmt.Errorf("%s: message %d: %w", args[0], i, err)
+			}
+		}
+	case "chatask":
+		// An OPEN ask the officer raised on an item of its own, recorded on
+		// the item's asks as officer_ask_person records one — what the Chat
+		// tab's questions slot draws (officer-chat-ui.spec.ts). Prints its id.
+		if len(args) != 4 {
+			return fmt.Errorf("usage: chatask <owner-id> <officer> <question>")
+		}
+		var item, id int64
+		if err := conn.QueryRow(ctx, `INSERT INTO officer_items (owner_id, officer, kind, subject_key, status, summary)
+			VALUES ($1, $2, 'plugin.plan', 'e2e-chat-ask', 'waiting', 'A plan for the week') RETURNING id`, owner, args[2]).Scan(&item); err != nil {
+			return fmt.Errorf("chatask: item: %w", err)
+		}
+		ictx, _ := json.Marshal(map[string]any{"officer": args[2], "item_id": item, "kind": "plugin.plan", "subject": "e2e-chat-ask"})
+		if err := conn.QueryRow(ctx, `INSERT INTO attention_asks (owner_id, asker_label, question, options, expires_at, system_asker, item_context)
+			VALUES ($1, 'officer ' || $2, $3, '["Post it", "Not yet"]'::jsonb, now() + interval '1 hour', true, $4) RETURNING id`,
+			owner, args[2], args[3], ictx).Scan(&id); err != nil {
+			return fmt.Errorf("chatask: ask: %w", err)
+		}
+		entry, _ := json.Marshal([]map[string]any{{"ask_id": id, "question": args[3], "options": []string{"Post it", "Not yet"},
+			"asked_by": officers.InstanceName(args[2], 1), "asked_at": time.Now().UTC(), "status": "open"}})
+		if _, err := conn.Exec(ctx, `UPDATE officer_items SET asks = $2::jsonb WHERE id = $1`, item, entry); err != nil {
+			return fmt.Errorf("chatask: the item's asks: %w", err)
+		}
+		fmt.Println(id)
+	case "rmchat":
+		if len(args) != 3 {
+			return fmt.Errorf("usage: rmchat <owner-id> <officer>")
+		}
+		if _, err := conn.Exec(ctx, `DELETE FROM agents WHERE owner_id = $1 AND name = $2`, owner, officers.InstanceName(args[2], 1)); err != nil {
+			return err
+		}
 	case "rmplugin":
 		if len(args) != 3 {
 			return fmt.Errorf("usage: rmplugin <owner-id> <plugin-name>")
@@ -267,4 +450,46 @@ func seed(ctx context.Context, conn *pgx.Conn, owner int64, officer, plugin stri
 		return nil, err
 	}
 	return out, nil
+}
+
+// sourceAsk writes sourceask's rows (run's comment) in one transaction.
+func sourceAsk(ctx context.Context, conn *pgx.Conn, owner int64, officer string) (map[string]int64, error) {
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	item := func(kind, subject, summary string) (int64, error) {
+		var id int64
+		err := tx.QueryRow(ctx, `INSERT INTO officer_items (owner_id, officer, kind, subject_key, status, summary)
+			VALUES ($1, $2, $3, $4, 'waiting', $5) RETURNING id`, owner, officer, kind, subject, summary).Scan(&id)
+		return id, err
+	}
+	ask := func(question string, own int64, kind string, refs ...int64) (int64, error) {
+		ictx, _ := json.Marshal(map[string]any{"officer": officer, "item_id": own, "kind": kind, "subject": "e2e-source"})
+		var rs []map[string]any
+		for _, r := range refs {
+			rs = append(rs, map[string]any{"kind": "item", "id": r})
+		}
+		raw, _ := json.Marshal(rs)
+		var id int64
+		err := tx.QueryRow(ctx, `INSERT INTO attention_asks (owner_id, asker_label, question, options, expires_at, system_asker, item_context, refs)
+			VALUES ($1, 'officer ' || $2, $3, '["Post it", "Not yet"]'::jsonb, now() + interval '1 hour', true, $4, $5) RETURNING id`,
+			owner, officer, question, ictx, raw).Scan(&id)
+		return id, err
+	}
+	out := map[string]int64{}
+	if out["plan"], err = item("plugin.plan", "e2e-source-plan", SourcePlanLine+"\nThe rest of the plan."); err != nil {
+		return nil, err
+	}
+	if out["note"], err = item("plugin.note", "e2e-source-note", SourceNoteLine); err != nil {
+		return nil, err
+	}
+	if out["earlier"], err = ask("Answer the question about exports?", out["note"], "plugin.note", out["note"]); err != nil {
+		return nil, err
+	}
+	if out["ask"], err = ask(SourceQuestion, out["plan"], "plugin.plan", out["note"]); err != nil {
+		return nil, err
+	}
+	return out, tx.Commit(ctx)
 }

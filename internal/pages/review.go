@@ -153,6 +153,8 @@ func validateReview(b *Block) error {
 		switch {
 		case it.Asset != "" || it.Caption != "":
 			return invalid("item %d: a review's item takes id, group, title, body and meta (asset and caption are a gallery's)", i+1)
+		case displayItemField(*it) != "":
+			return invalid("item %d: a review's item takes id, group, title, body and meta (%s is a stats or sections item's)", i+1, displayItemField(*it))
 		case it.ID == "":
 			return invalid("item %d needs an id", i+1)
 		case !componentIDPattern.MatchString(it.ID):

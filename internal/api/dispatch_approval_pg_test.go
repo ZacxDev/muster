@@ -182,7 +182,7 @@ func TestARepoCardTapBindsTheCanonicalRepository(t *testing.T) {
 				t.Fatalf("options %q, want %q", card.Options, want)
 			}
 			for _, part := range []string{"host/host-bravo/claude", "Repository: choose it below", "Task: none", apBriefLine1 + "\n" + apBriefLine2,
-				"did not type"} {
+				"could not confirm you typed"} {
 				if !strings.Contains(card.Question, part) {
 					t.Errorf("the card's question lacks %q:\n%s", part, card.Question)
 				}

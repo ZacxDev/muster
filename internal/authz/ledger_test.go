@@ -94,7 +94,19 @@ var (
 		"internal/agentstatus.(*Promoter).Run",
 		"internal/api.(*Server).RunTaskReap",
 		"internal/api.(*Server).RunTaskRetention",
+		// The content-media sweep (content_media_sweep.go): one System read
+		// of the content entries, across owners, whose bound media no post
+		// can need any more (plugins ContentMediaToPurge), then each one's
+		// objects deleted and its row marked. Nothing read is handed on.
+		"internal/api.(*Server).sweepContentMedia",
 		"internal/api.(*Server).agentByToken",
+		// The content-author launch token's lookup (migration 0245,
+		// content_policies.go requireContentAuthor): agentByToken's shape for
+		// a host hand-off session — the token names one host_dispatches row,
+		// and that row's owner is who the request acts as, so it is LEARNED
+		// here and cannot be read as that owner. Only the row's owner,
+		// dispatch, host and task are handed on.
+		"internal/api.(*Server).contentAuthorByToken",
 		"internal/api.(*Server).agentOwner",
 		"internal/api.(*Server).notifyAgentRunning",
 		// The outcome tracker (agent_outcome.go): a turn's end, a work report or a
@@ -102,7 +114,26 @@ var (
 		// from the kickoff deliverer alike — and its sweep (agent_watchdog.go) acts
 		// for every owner. Nothing read under System is returned to a caller.
 		"internal/api.(*Server).AgentWatchdogPass",
+		// Idle agents sleep, and wake (agent_sleep.go, agent_wake.go): the loop
+		// reads every owner's agents and waiting rows. Each agent is stopped and
+		// started, each message sent and each waiting start made AS ITS OWNER
+		// (reapPrincipal, attentionPrincipal); nothing read under System is
+		// returned to a caller.
+		"internal/api.(*Server).RunAgentSleep",
+		// The chief's automatic primary rollover (chief_primary_rollover.go):
+		// one System read of every agent, kept to the owners of the rows
+		// labelled chief. Each owner's chief is then resolved and rolled AS
+		// THAT OWNER (attentionPrincipal, chiefAgent); nothing read under
+		// System is returned to a caller.
+		"internal/api.(*Server).ChiefPrimaryRolloverPass",
 		"internal/api.outcomeCtx",
+		// The chief on a host's sweep (chief_host_turns.go, three components
+		// PR 5b; MUSTER_CHIEF_RUNTIME=host only): one read of which owners
+		// chose a machine (chiefpref HostChiefs: owner id and host name, and
+		// it refuses any context but one that sees every row). Each owner is
+		// then reconciled as THAT owner (hostDispatchPrincipal); nothing read
+		// under System is handed on.
+		"internal/api.(*Server).sweepHostChiefs",
 		"internal/api.(*Server).accountOfChecked", // principalFor (and roleOf through it): role, kind and team memberships
 		// Team sharing phase 4 (slice 4.3): moving one of a person's tasks into
 		// a team rewrites owner_id on the task and its children, which only the
@@ -167,6 +198,14 @@ var (
 		// which has no user; nothing per-user is read or handed on.
 		"internal/usageping.(*PG).Load",
 		"internal/usageping.(*PG).MarkSent",
+		// The one-update-at-a-time lock (internal/updatelock): instance-wide
+		// state in audit_log (the muster.update.* rows), read and appended by
+		// an ADMIN's update start and Cancel (internal/api updates.go,
+		// requireAdminRole). audit_log's self_read shows a person only their
+		// own rows, and the lock must see every admin's run; like the
+		// branding row above, it runs in the system scope through ONE
+		// package helper, on its own rows only (object muster-update).
+		"internal/updatelock.sys",
 		// Accounts PR 6: a personal API token's lookup by hash. Like
 		// agentByToken, it is how the request's user is LEARNED (api_tokens is
 		// under FORCE RLS); only the row's user_id is handed on.
@@ -194,6 +233,10 @@ var (
 		// global hourly cap and reads the live decisions still in flight; each
 		// decision is then acted on as its own owner (attentionPrincipal).
 		"internal/chiefnudge.sys",
+		// Managed sessions (migration 0272): which owners the sweep visits —
+		// ids only (managed.PG.Owners); each session is then read, judged and
+		// sent to as its own owner (attentionPrincipal).
+		"internal/managed.sys",
 		// The morning report (migration 0161): which owners get one — enabled
 		// persons' ids only (morning.PG.Owners); each report is then built and
 		// stored as its own owner (attentionPrincipal).
@@ -254,6 +297,25 @@ var (
 		// request then acts as (authz.ViaPageLink). Only the link row is
 		// handed on.
 		"internal/pages.sys",
+		// A mirrored session's share links (migration 0211): a link's read of
+		// ONE live link by the sha256 of the presented token
+		// (sessionshare.PGStore.ByToken) — the link is the credential, and its
+		// row names the owner the request then acts as (authz.ViaSessionLink);
+		// and a link's end, recorded when muster saw its window close
+		// (PGStore.End: by id, the audit row the owner's).
+		"internal/sessionshare.sys",
+		// A preview's chat token (migration 0228): the token's one lookup by
+		// the sha256 of the presented token — the token is the credential, and
+		// its row names the owner the request then acts as
+		// (authz.ViaPreviewChat). Only the token row is handed on.
+		"internal/api.(*Server).requirePreviewChatToken",
+		// A session share's previews (migration 0213): the owner's live viewer
+		// plugins read, and a share hand-off minted ON the owner's plugin, for
+		// a holder who is not the owner (anonymous, or a guest who owns
+		// nothing) — after internal/api read the share live and as the owner's.
+		// Only the plugin rows and the code are handed on.
+		"internal/plugins.(*PGStore).MintShareHandoff",
+		"internal/plugins.(*PGStore).ViewerPluginsOf",
 		// The attention queue (migration 0023): the expiry sweep moves every
 		// owner's lapsed asks and hands each back with its owner, whose devices
 		// alone are then told (attention.PGStore.ExpireDue's one helper) — and,
@@ -267,6 +329,12 @@ var (
 		// ids and owners only), each handed back with its owner and delivered
 		// under THAT owner's principal (internal/api session_wake.go).
 		"internal/sessionwake.(*PGStore).Due",
+		// An officer's task hand-offs (migration 0208): the attention sweep
+		// retires every owner's undeliverable ones and reads a FAIR page of
+		// every owner's due ones (ids, owners, tasks; the why is the
+		// officer's own line), each then put to THAT owner's chief as that
+		// owner (internal/api officer_task_handoff.go).
+		"internal/officers/builtin.(*Store).HandoffsDue",
 		"internal/sessionwake.(*PGStore).DraftOutcomesOwed",
 		// …and (migration 0178) every owner's approved OFFICER drafts whose
 		// retry chain ended without its outcome line (OfficerOutcomesOwed; ids,
@@ -286,6 +354,18 @@ var (
 		// row handed back with its owner, then raised or cancelled as THAT owner.
 		"internal/plugins.(*PGStore).UnroutedDue",
 		"internal/plugins.(*PGStore).UnroutedAsksToClose",
+		// …and every owner's messages the chief's turn dropped, each handed back to
+		// its chief, or put in front of its owner, as THAT owner (internal/api
+		// dropped_messages.go).
+		"internal/plugins.(*PGStore).DroppedMessages",
+		// …the deliveries a server that died left behind, each settled as THAT owner,
+		// and which owners' devices are owed word of a dropped message (ids only), each
+		// then told as THAT owner.
+		"internal/plugins.(*PGStore).AbandonedDeliveries",
+		"internal/plugins.(*PGStore).DropPushesOwed",
+		// …and every owner's assigned task events the chief took and did nothing
+		// with, each put in front of THAT owner (internal/api task_turn_ended.go).
+		"internal/plugins.(*PGStore).UnansweredTaskEvents",
 		// …and its held-dispatch half: every owner's CARD hold that lapsed unused
 		// while its card is still open (owners, hold and ask ids, request keys;
 		// no detail), each card then withdrawn — and its chief told — as THAT
@@ -410,6 +490,18 @@ var (
 		// helper. It deletes rows past 30 days, by age only, across every
 		// owner (askattempt.PG.Prune), and returns only a count.
 		"internal/askattempt.sys",
+		// The error log (migration 0258): error_events belongs to the install,
+		// not to a user (scope_all, instance_branding's shape), so its one
+		// helper is every read and write. It holds no user's rows; the pages
+		// that show it check the caller is an admin first.
+		"internal/errlog.sys",
+		// The public demo's seed (`muster server demo-seed`, internal/demoseed):
+		// its one helper reads which persons exist, which have demo content and
+		// which have a question open, across every owner, and hands on only
+		// user ids, roles and agent names. Every row it writes is written as
+		// that user (withPrincipalLedger's demoseed.asUser). It refuses any
+		// database not named …_demo.
+		"internal/demoseed.sys",
 	}
 	// operatorLedger: work done as the OPERATOR (user 1) with no request —
 	// the boot-time GitHub connect of the operator's own static token, and the
@@ -435,6 +527,9 @@ var (
 		// so it acts as the operator and row-level security keeps every other
 		// user's agents out of it.
 		"internal/api.(*Server).consumerUsagePrincipal",
+		// The Lander's queue (lander.go): the operator's repository, so the
+		// operator's rows, notices and scoreboard page.
+		"internal/api.(*Server).landerPrincipal",
 	}
 	// withPrincipalLedger: admit, and the send queue's delivery.
 	//
@@ -464,6 +559,15 @@ var (
 		// one owner's queue of every kind. A fixture command, never linked into
 		// a binary, and it refuses any database not ending in _e2e.
 		"e2e/asksfeedfix.run",
+		// The chief's slots card's browser fixture (e2e/slotsfix): the same,
+		// for one owner's chief starts and slots card. A fixture command, never
+		// linked into a binary, and it refuses any database not ending in _e2e.
+		"e2e/slotsfix.run",
+		// The chief-chat-asks browser fixture (e2e/chiefaskfix): the same, for
+		// one owner's chief chats and the asks its calls raised. A fixture
+		// command, never linked into a binary, and it refuses any database not
+		// ending in _e2e.
+		"e2e/chiefaskfix.run",
 		// The Asks page's filter-chip, scroll and video fixture
 		// (e2e/asksfiltfix): the same, for one owner's queue from several
 		// sources and a second (member) owner's officer items. A fixture
@@ -481,6 +585,21 @@ var (
 		// under that user. A fixture command, never linked into a binary, and
 		// it refuses any database not ending in _e2e.
 		"e2e/stepupfix.run",
+		// The ask-page step-up spec's fixture (e2e/askstepupfix): it writes
+		// and clears one chief's approval card and its card hold through the
+		// real attention store AS the named fixture user, so row-level
+		// security files it under that user. A fixture command, never linked
+		// into a binary, and it refuses any database not ending in _e2e.
+		"e2e/askstepupfix.run",
+		// The public demo's seed (internal/demoseed): each person's demo
+		// tasks, agents and transcripts are written, and the agent that asks
+		// read, through the real stores AS that person (authz.ViaSession, their
+		// own role), so row-level security files every row under them as their
+		// own session would. The question itself is the server's own tool
+		// dispatch (api.Server.KickoffTurnTools, the listed turnPrincipal). Run
+		// only by an operator (`muster server demo-seed`), and it refuses any
+		// database not named …_demo.
+		"internal/demoseed.asUser",
 		"internal/api.(*Server).admit",
 		"internal/api.(*Server).queuedPrincipal",
 		// The session focus refresher (internal/focus): each owner's sessions
@@ -495,6 +614,17 @@ var (
 		// person, read as that owner after the hub's nudge named them, through
 		// authz.ViaAttention.
 		"internal/api.(*Server).attentionPrincipal",
+		// The silent signal to an owner's paired phones (phone_signal.go): the
+		// summary computed as each of those phones reads it, its owner on the
+		// device door (ViaDevice, which carries their teams). The owner is the
+		// person whose change it is, whose own live phones were just listed.
+		"internal/api.(*Server).phonePrincipal",
+		// A session share link's own checks (internal/api session_share.go):
+		// every live link of an owner checked against their hosts on the
+		// hub's change nudge, as the link door's principal — the owner as a
+		// member with no teams, authz.ViaSessionLink — so it reads exactly what
+		// a lookup of one of those links reads.
+		"internal/api.(*Server).sessionShareOwnerCtx",
 		// A member's preview of a TEAM session (team sharing 2b.3b): the team's
 		// viewer plugins read, and the hand-off written, as the team, through
 		// the team plugin door authz.ViaPlugin, after a fresh viewer read.
@@ -544,6 +674,16 @@ var (
 		// usage and reply are the team's. Never a new user id: the agent's
 		// own owner, read by agentPrincipal.
 		"internal/api.(*Server).turnActingContext",
+		// The chief on a host's call (chief_host.go): a mirror-door call bound
+		// to the owner's host chief's spawn record runs as the chief's row
+		// does on the agent door — its owner through authz.ViaAgent. Never a
+		// new user id: the chief row's own owner, which hostChiefOf checked
+		// is the mirror token's owner; a team is refused.
+		"internal/api.(*Server).hostChiefCallContext",
+		// A container's Codex's tool call, run once its owner confirmed it
+		// (codex_containers.go): the calling agent's own owner, as
+		// requireConnectorAgent admits it, and only the admin's; a team is refused.
+		"internal/api.(*Server).codexCallContext",
 		// A TEAM MANAGER's lifecycle door (team sharing slice 4.5,
 		// team_admin.go): after a FRESH read of the person's role says manager
 		// of the team, the manager's start, stop, delete, credential rotation
@@ -570,6 +710,11 @@ var (
 		// FRESH read says they are the officer's owner or a manager of its
 		// team. Never a team (refused), never an id the caller typed.
 		"internal/api.(*Server).chatPersonPrincipal",
+		// An embed of a page through that page's own live share link
+		// (page_embeds.go): the owner requirePageLink admits a holder of the
+		// link as, through the same door. Never an id a caller chose: the
+		// link row LinksByTokens found by the token the page's author wrote.
+		"internal/api.(*Server).linkedPageContext",
 		// A pairing's hand-out (internal/plugins pairing.go): the token is
 		// minted acting AS the request's owner, whose id the request row
 		// names (read under System above) — the owner who approved it. Never
@@ -581,17 +726,21 @@ var (
 		"internal/api.(*Server).admitAttributedService", // requireServiceToken + the service branch of requireHookOrServiceToken
 		"internal/api.(*Server).admitAPIToken",          // personal tokens: the hook-tier wrappers + requireAPIToken (accounts PR 6)
 		"internal/api.(*Server).requireAgentToken",
+		"internal/api.(*Server).requireContentAuthor", // the agent door of content sets (0245): a pod agent's token (via requireAgentToken) or a host hand-off's launch token
 		"internal/api.(*Server).requireConnectorAgent",
 		"internal/api.(*Server).requireGoTrueSession", // requireSession's gotrue-mode half (accounts PR 4)
 		"internal/api.(*Server).requireHookOrServiceToken",
 		"internal/api.(*Server).requireHookToken",
 		"internal/api.(*Server).requireRelayAgent",
-		"internal/api.(*Server).requireMirrorHostToken", // mirror host tokens: POST /mirror/mcp
-		"internal/api.(*Server).requirePluginToken",     // plugin tokens (0015): /plugin/v1/*
-		"internal/api.(*Server).admitServerPlugin",      // a server app acting for a person (0172): the act-for routes
-		"internal/api.(*Server).requireDeviceToken",     // paired device credentials (0039): /api/device/*
-		"internal/api.(*Server).requireRunnerToken",     // browser-flow runner tokens (0012): /runner/flows/*
-		"internal/api.(*Server).requirePageLink",        // a page's share link (0116): /s/{token}/*
+		"internal/api.(*Server).requireMirrorHostToken",  // mirror host tokens: POST /mirror/mcp
+		"internal/api.(*Server).requirePluginToken",      // plugin tokens (0015): /plugin/v1/*
+		"internal/api.(*Server).admitServerPlugin",       // a server app acting for a person (0172): the act-for routes
+		"internal/api.(*Server).requireDeviceToken",      // paired device credentials (0039): /api/device/*
+		"internal/api.(*Server).requireRunnerToken",      // browser-flow runner tokens (0012): /runner/flows/*
+		"internal/api.(*Server).requirePageLink",         // a page's share link (0116): /s/{token}/*
+		"internal/api.(*Server).requirePageMediaCap",     // a page's media stream cap (0260): /page-media/{cap}, an HMAC admitting ViaPageLink
+		"internal/api.(*Server).requireSessionLink",      // a session's share link (0211): /w/{token}/*
+		"internal/api.(*Server).requirePreviewChatToken", // a preview's chat token (0228): /embed/preview-chat/api/*
 		"internal/api.(*Server).requireSession",
 	}
 	// authzExports is authz's whole exported package scope. A new exported
@@ -600,7 +749,15 @@ var (
 	authzExports = []string{
 		"From", "IsAdmin", "IsPluginVia", "Membership", "Memberships", "MustFrom", "NewMemberships", "Operator", "OperatorUserID", "Principal", "Role", "RoleAdmin", "RoleMember",
 		"System", "TeamManager", "TeamOperator", "TeamRole", "TeamViewer", "Via", "ViaAgent", "ViaAgentMessage", "ViaAsk", "ViaAttention", "ViaConnect", "ViaDevice", "ViaFocus", "ViaHook", "ViaHostDispatch", "ViaHostJob", "ViaJobQueue", "ViaKickoff", "ViaMirrorHost", "ViaOfficer", "ViaOperator", "ViaPageLink", "ViaPlugin", "ViaQueue", "ViaReap", "ViaRelay", "ViaRoute", "ViaRunner", "ViaServerPlugin", "ViaService",
-		"ViaSession", "ViaSystem", "ViaTeamAdmin", "ViaToken", "WithPrincipal",
+		"ViaPreviewChat", "ViaSession", "ViaSessionLink", "ViaSystem", "ViaTeamAdmin", "ViaToken", "WithPrincipal", "WithTeamRead",
+	}
+	// withTeamReadLedger: every function that lets a principal's team
+	// memberships reach the database on a door outside teamVias. The one
+	// exception (operator decision): a person's chief reading its owner's
+	// pages (page_list, page_get, and which of them it may embed in a page of
+	// its own), never a write.
+	withTeamReadLedger = []string{
+		"internal/api.chiefPageReadContext",
 	}
 )
 
@@ -653,6 +810,10 @@ func TestOnlyTestFilesImportDBTest(t *testing.T) {
 
 func TestWithPrincipalIsCalledOnlyByAdmitAndTheSendQueue(t *testing.T) {
 	assertLedger(t, "authz.WithPrincipal", scanModule(t).sites[targetWithPrincipal], withPrincipalLedger)
+}
+
+func TestWithTeamReadIsCalledOnlyForTheChiefsPageReads(t *testing.T) {
+	assertLedger(t, "authz.WithTeamRead", scanModule(t).sites[targetWithTeamRead], withTeamReadLedger)
 }
 
 func TestOnlyTheAuthWrappersCallAdmit(t *testing.T) {
@@ -732,6 +893,7 @@ const (
 	targetOperator      target = "authz.Operator"
 	targetWithPrincipal target = "authz.WithPrincipal"
 	targetAdmit         target = "api.(*Server).admit"
+	targetWithTeamRead  target = "authz.WithTeamRead"
 )
 
 // targetOf reports which door obj is, if any. Objects are matched by package
@@ -750,6 +912,8 @@ func targetOf(obj types.Object) (target, bool) {
 		return targetWithPrincipal, true
 	case fn.Pkg().Path() == authzPath && sig.Recv() == nil && fn.Name() == "Operator":
 		return targetOperator, true
+	case fn.Pkg().Path() == authzPath && sig.Recv() == nil && fn.Name() == "WithTeamRead":
+		return targetWithTeamRead, true
 	case fn.Pkg().Path() == apiPath && sig.Recv() != nil && fn.Name() == "admit":
 		return targetAdmit, true
 	}

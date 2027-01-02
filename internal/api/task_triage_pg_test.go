@@ -73,6 +73,13 @@ func newTriageFixture(t *testing.T, dispatch bool) *triageFixture {
 	return f
 }
 
+// noSessionToJudge leaves the owner no session that can take a route (its host
+// is read-only), so a task nothing exact places is the board's, not the chief's
+// to judge (task_judged_route_pg_test.go has those).
+func (f *triageFixture) noSessionToJudge() {
+	f.mirror.set(func(m *routeMirror) { m.interactive = false })
+}
+
 // assign files a new task through the plugin route (not routed), gates it
 // when gated, binds bind (an agent id, 0 for none) to it, then posts its
 // "assigned" notice routed to the chief; the task and its event.
@@ -142,6 +149,7 @@ func (f *triageFixture) authoredBy(t *testing.T, ctx context.Context, sid string
 // chat and records task_board.
 func TestAnAssignmentNobodyIsOnGoesToTheBoardWithNoChiefTurn(t *testing.T) {
 	f := newTriageFixture(t, false)
+	f.noSessionToJudge()
 	id, m := f.assign(t, "Rotate the build key", "Rotate it before Friday.", false, 0)
 	if n := f.turns.count(); n != 0 {
 		t.Fatalf("the chief took %d turn(s); the board needs none", n)
@@ -174,33 +182,56 @@ func TestAnAssignmentNobodyIsOnGoesToTheBoardWithNoChiefTurn(t *testing.T) {
 	}
 }
 
+// TestAWordOnlyMatchIsTheChiefsToJudgeNeverMustersToRoute: routeSID's focus
+// shares the task's words, but no pull request, branch or task link names any
+// session. muster routes nothing on words and raises no card: the chief gets
+// the turn (CHANGED: it used to go straight to the owner's card, which left
+// every task people write in plain words unrouted).
+func TestAWordOnlyMatchIsTheChiefsToJudgeNeverMustersToRoute(t *testing.T) {
+	f := newTriageFixture(t, false)
+	if _, err := f.focus.Upsert(f.asOwner, focus.MirrorSubject(routeSID), focus.Write{Title: "rotating the gizmo-9x signing key in probe-42",
+		Source: focus.SourceSummarizer}); err != nil {
+		t.Fatal(err)
+	}
+	id, m := f.assign(t, "Rotate the gizmo-9x signing key in probe-42", "Rotate it before the release.", false, 0)
+	f.mustBeTheChiefs(t, id, m)
+}
+
 // TestTheBoardAsksOptionsAreTheChiefsOwn: muster's board ask is the chief's
 // task_route_attention ask for the same task — the same question and the same
 // options — on an open task and on a gated one, with dispatch on (the options
 // the chief's call would offer are whatever it offers then: the SAME call).
+// While muster's card is open the chief's call raises no second one (one open
+// card per task from a chief), so the comparison call follows its cancel.
 func TestTheBoardAsksOptionsAreTheChiefsOwn(t *testing.T) {
 	for _, gated := range []bool{false, true} {
 		f := newTriageFixture(t, true)
+		f.noSessionToJudge()
 		id, _ := f.assign(t, "Ship the gizmo", "Ship it.", gated, 0)
 		mine := f.asksAbout(t, id)
 		if len(mine) != 1 || f.turns.count() != 0 {
 			t.Fatalf("gated %v: muster's board ask: %+v, %d turns", gated, mine, f.turns.count())
 		}
-		// The chief's own call on the same task, for comparison.
 		out := f.call(f.chief, taskRouteAttentionTool, map[string]any{"task_id": id, "note": triageBoardNote})
+		if toolRefused(out) || !strings.Contains(out, `"already_open":true`) {
+			t.Fatalf("gated %v: the chief's task_route_attention with muster's card open: %s", gated, out)
+		}
+		if asks := f.asksAbout(t, id); len(asks) != 1 || asks[0].ID != mine[0].ID {
+			t.Fatalf("gated %v: asks after the chief's call with muster's card open: %+v, want only ask %d", gated, asks, mine[0].ID)
+		}
+		// The chief's own call on the same task once muster's card is gone, for comparison.
+		if _, err := f.srv.ext.Attention.Cancel(f.asOwner, mine[0].ID); err != nil {
+			t.Fatal(err)
+		}
+		out = f.call(f.chief, taskRouteAttentionTool, map[string]any{"task_id": id, "note": triageBoardNote})
 		if toolRefused(out) {
 			t.Fatalf("gated %v: the chief's task_route_attention: %s", gated, out)
 		}
 		asks := f.asksAbout(t, id)
-		if len(asks) != 2 {
-			t.Fatalf("gated %v: %d asks after the chief's call, want 2", gated, len(asks))
+		if len(asks) != 1 || asks[0].ID == mine[0].ID {
+			t.Fatalf("gated %v: asks after the chief's call: %+v, want one new ask", gated, asks)
 		}
-		var chiefs attention.Ask
-		for _, a := range asks {
-			if a.ID != mine[0].ID {
-				chiefs = a
-			}
-		}
+		chiefs := asks[0]
 		if !slices.Equal(mine[0].Options, chiefs.Options) || mine[0].Question != chiefs.Question || mine[0].Asker != chiefs.Asker {
 			t.Fatalf("gated %v: muster's ask %q %v %+v\nthe chief's %q %v %+v\nwant the same", gated, mine[0].Question, mine[0].Options,
 				mine[0].Asker, chiefs.Question, chiefs.Options, chiefs.Asker)
@@ -249,30 +280,42 @@ func TestAnAssignmentTheAgentOnItIsForwarded(t *testing.T) {
 }
 
 // TestAnAmbiguousAssignmentStillReachesTheChief (REGRESSION): two online
-// sessions authored the pull request the task names, or one did and another
-// matches by focus only — the chief's turn, exactly as before, and nothing
-// routed or asked by muster.
+// sessions authored the pull request the task names — the chief's turn,
+// exactly as before, and nothing routed or asked by muster.
 func TestAnAmbiguousAssignmentStillReachesTheChief(t *testing.T) {
-	t.Run("two strong sessions", func(t *testing.T) {
-		f := newTriageFixture(t, false)
-		f.mirror.set(func(m *routeMirror) { m.otherSession = triSID2 })
-		f.authoredBy(t, f.asOwner, routeSID)
-		f.authoredBy(t, f.asOwner, triSID2)
-		id, m := f.assign(t, "Fix the flaky check", "See "+triRepo+"#"+strconv.Itoa(triPR)+".", false, 0)
-		f.mustBeTheChiefs(t, id, m)
-	})
-	t.Run("a strong session and a weak one", func(t *testing.T) {
-		f := newTriageFixture(t, false)
-		f.mirror.set(func(m *routeMirror) { m.otherSession = triSID2 })
-		f.authoredBy(t, f.asOwner, triSID2)
-		// Another live session whose focus shares the task's words: a weak match.
-		if _, err := f.focus.Upsert(f.asOwner, focus.MirrorSubject(routeSID), focus.Write{Title: "fixing the flaky gizmo-9x check in probe-42",
-			Source: focus.SourceSummarizer}); err != nil {
-			t.Fatal(err)
-		}
-		id, m := f.assign(t, "Fix the flaky gizmo-9x check in probe-42", "See "+triRepo+"#"+strconv.Itoa(triPR)+".", false, 0)
-		f.mustBeTheChiefs(t, id, m)
-	})
+	f := newTriageFixture(t, false)
+	f.mirror.set(func(m *routeMirror) { m.otherSession = triSID2 })
+	f.authoredBy(t, f.asOwner, routeSID)
+	f.authoredBy(t, f.asOwner, triSID2)
+	id, m := f.assign(t, "Fix the flaky check", "See "+triRepo+"#"+strconv.Itoa(triPR)+".", false, 0)
+	f.mustBeTheChiefs(t, id, m)
+}
+
+// TestAnAssignmentGoesToItsPullRequestsAuthorNotTheWordMatch (REGRESSION):
+// triSID2 authored the pull request the task names, and routeSID's focus
+// shares the task's words. The exact identifier wins: the task is routed to
+// triSID2 with no chief turn. It used to reach the chief, which could pick
+// the word match.
+func TestAnAssignmentGoesToItsPullRequestsAuthorNotTheWordMatch(t *testing.T) {
+	f := newTriageFixture(t, false)
+	f.mirror.set(func(m *routeMirror) { m.otherSession = triSID2 })
+	f.authoredBy(t, f.asOwner, triSID2)
+	if _, err := f.focus.Upsert(f.asOwner, focus.MirrorSubject(routeSID), focus.Write{Title: "fixing the flaky gizmo-9x check in probe-42",
+		Source: focus.SourceSummarizer}); err != nil {
+		t.Fatal(err)
+	}
+	id, m := f.assign(t, "Fix the flaky gizmo-9x check in probe-42", "See "+triRepo+"#"+strconv.Itoa(triPR)+".", false, 0)
+	if n := f.turns.count(); n != 0 {
+		t.Fatalf("the chief took %d turn(s); an exact match needs none", n)
+	}
+	var target string
+	if err := f.pool.QueryRow(authz.System(context.Background()), `SELECT target_key FROM session_routes WHERE owner_id = $1 AND task_id = $2`,
+		f.owner, id).Scan(&target); err != nil || target != triSID2 {
+		t.Fatalf("the task's route: %q (%v); want %s", target, err, triSID2)
+	}
+	if h := f.handled(t, m); h != "task_route" {
+		t.Fatalf("handled by %q, want task_route", h)
+	}
 }
 
 func (f *triageFixture) mustBeTheChiefs(t *testing.T, id int64, m plugins.Message) {
@@ -285,8 +328,10 @@ func (f *triageFixture) mustBeTheChiefs(t *testing.T, id int64, m plugins.Messag
 		f.owner, id).Scan(&routes); err != nil || routes != 0 {
 		t.Fatalf("muster routed it: %d (%v)", routes, err)
 	}
-	if len(f.asksAbout(t, id)) != 0 {
-		t.Fatal("muster raised a board ask for an ambiguous task")
+	// The chief of this fixture answers and does nothing, so once its turn is over
+	// the owner has the one card (task_turn_ended.go).
+	if asks := f.asksAbout(t, id); len(asks) != 1 || !strings.Contains(asks[0].Question, taskNoAnswerNote) {
+		t.Fatalf("the card for a task the chief did nothing with: %+v", asks)
 	}
 	if h := f.handled(t, m); h != "chief" {
 		t.Fatalf("handled by %q, want chief", h)
@@ -330,6 +375,7 @@ func TestTheTriageNeedsTheChiefTurnItReplaces(t *testing.T) {
 // it, and exactly one card and one handling come of it.
 func TestARetryDuringTheTriageDeliversNothingTwice(t *testing.T) {
 	f := newTriageFixture(t, false)
+	f.noSessionToJudge()
 	asPlugin := authz.WithPrincipal(context.Background(), authz.Principal{UserID: f.owner, Role: authz.RoleMember, Via: authz.ViaPlugin})
 	retried := 0
 	f.srv.triageClaimed = func() {

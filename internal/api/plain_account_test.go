@@ -30,7 +30,9 @@ func plainAccountServer(t *testing.T) *Server {
 	s := New(nil, AuthConfig{UIPassword: testUIPassword, HookToken: testHookToken}, log.New(io.Discard, "", 0))
 	made := time.Date(2000, 1, 2, 3, 4, 5, 0, time.UTC)
 	used := time.Date(2000, 1, 3, 3, 4, 5, 0, time.UTC)
-	s.UseExtensions(Extensions{NotifyPrefs: &memNotifyPrefs{}, Users: stubUsers{},
+	// ChiefPrefs: a server with a database and MUSTER_CHIEF_RUNTIME=none (no
+	// database is another "Not set up" step: chiefSetupStep).
+	s.UseExtensions(Extensions{NotifyPrefs: &memNotifyPrefs{}, Users: stubUsers{}, ChiefPrefs: &memChiefPrefs{},
 		APITokens: listedTokens{list: []apitokens.Token{
 			{ID: 4, Name: "acme laptop", Scope: apitokens.ScopeFull, CreatedAt: made},
 			{ID: 5, Name: "atlas script", Scope: apitokens.ScopeAccountUsage, CreatedAt: made, LastUsedAt: &used},
@@ -64,23 +66,23 @@ func noJargonInTopLayer(t *testing.T, what, markup string) int {
 
 // TestTheAccountPageSaysWhoIsSignedInPlainly (F079, F080, F081): on a
 // password server the Account page says "Signed in with the shared
-// password.", its credentials link is "Your AI accounts", and its API tokens
-// link is "Access keys (for apps and scripts)" under an Advanced heading.
+// password.", its credentials tile is "Your AI accounts", and its API tokens
+// tile is "Access keys", in the Sign-in and security section.
 func TestTheAccountPageSaysWhoIsSignedInPlainly(t *testing.T) {
 	s := plainAccountServer(t)
 	page := pageAs(t, s.handleAccountPage, "/account", authz.RoleAdmin)
 	for _, want := range []string{
 		`<p class="text-sm text-fg2" id="account-who">Signed in with the shared password.</p>`,
-		`class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Your AI accounts</a>`,
-		`id="account-advanced">Advanced</p>`,
-		`class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Access keys (for apps and scripts)</a>`,
+		`<span id="account-credentials-title" class="break-words text-sm font-semibold text-fg">Your AI accounts</span>`,
+		`>Sign-in and security</h2>`,
+		`<span id="account-tokens-title" class="break-words text-sm font-semibold text-fg">Access keys</span>`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the Account page has no %s", want)
 		}
 	}
-	if a, k := strings.Index(page, ">Advanced</p>"), strings.Index(page, ">Access keys (for apps and scripts)</a>"); a < 0 || k < a {
-		t.Error("Access keys is not under the Advanced heading")
+	if a, k, n := strings.Index(page, ">Sign-in and security</h2>"), strings.Index(page, `id="account-tokens-title"`), strings.Index(page, ">Your setup</h2>"); a < 0 || k < a || (n >= 0 && k > n) {
+		t.Error("Access keys is not in the Sign-in and security section")
 	}
 	for _, gone := range []string{"the operator password", ">API tokens</a>", "Credentials (Claude, OpenRouter)"} {
 		if strings.Contains(page, gone) {
@@ -89,15 +91,15 @@ func TestTheAccountPageSaysWhoIsSignedInPlainly(t *testing.T) {
 	}
 }
 
-// TestTheSignInPageAsksForThePassword (F099): "Enter the password to
-// continue.", a field labelled "Password" — no "operator".
+// TestTheSignInPageAsksForThePassword (F099): headed "Sign in", a field
+// labelled "Password" — no "operator", and no lead line repeating the label.
 func TestTheSignInPageAsksForThePassword(t *testing.T) {
 	s := plainAccountServer(t)
 	rec := httptest.NewRecorder()
 	s.handleLoginPage(rec, httptest.NewRequest(http.MethodGet, loginPath, nil))
 	page := rec.Body.String()
 	for _, want := range []string{
-		`<p class="text-sm text-fg2">Enter the password to continue.</p>`,
+		`<h1 class="text-balance text-base font-semibold text-fg">Sign in</h1>`,
 		`<label for="muster-password" class="text-sm font-medium text-fg">Password</label>`,
 	} {
 		if !strings.Contains(page, want) {
@@ -106,6 +108,9 @@ func TestTheSignInPageAsksForThePassword(t *testing.T) {
 	}
 	if strings.Contains(strings.ToLower(page), "operator password") {
 		t.Error("the sign-in page still says \"operator password\"")
+	}
+	if strings.Contains(page, "Enter the password to continue.") || strings.Contains(page, "Sign in to muster") {
+		t.Error("the sign-in page still has the lead line or the long heading")
 	}
 }
 
@@ -119,10 +124,10 @@ func TestTheNotificationSwitchesSayItInWords(t *testing.T) {
 	for _, want := range []string{
 		`<p class="text-sm font-medium text-fg">Show technical session names: <span id="notify-tmux-state">Off.</span></p>`,
 		`<p class="text-sm text-fg2">Adds each session's technical name to notifications and the session lists.</p>`,
-		`>Turn on: Show technical session names</button>`,
+		`-toggle" aria-label="Turn on: Show technical session names" class="press min-h-[44px] w-full rounded-md bg-bg px-3 py-2 text-base font-semibold text-fg ring-1 ring-inset ring-edge">Turn on</button>`,
 		`<p class="text-sm font-medium text-fg">Start notifications with the computer and session name: <span id="notify-codename-state">Off.</span></p>`,
 		`<p class="text-sm text-fg2">Puts each session's computer and name at the front of its phone and browser notifications, so it shows even when the title is cut.</p>`,
-		`>Turn on: Start notifications with the computer and session name</button>`,
+		`-toggle" aria-label="Turn on: Start notifications with the computer and session name" class="press min-h-[44px] w-full rounded-md bg-bg px-3 py-2 text-base font-semibold text-fg ring-1 ring-inset ring-edge">Turn on</button>`,
 		// The examples, whole, in the sheets (not setup: a member sees them).
 		`data-info-code="">mango:1 @ atlas</code>`,
 		`data-info-code="">mango:1@laptop</code>`,
@@ -172,7 +177,7 @@ func TestNotSetUpLinesKeepTheirSetupForAnAdmin(t *testing.T) {
 			}
 		}
 	}
-	setup := []string{"MUSTER_VAPID_", "COMPOSE_PROFILES=chief", "docker compose up -d --wait", "MUSTER_CHIEF_RUNTIME"}
+	setup := []string{"MUSTER_VAPID_", "MUSTER_CHIEF_RUNTIME=none", "docker compose up -d --wait", "MUSTER_CHIEF_RUNTIME"}
 	for _, n := range setup {
 		if !strings.Contains(admin, n) {
 			t.Errorf("CONTROL: the admin's page has no %q in its sheets", n)
@@ -287,8 +292,16 @@ func TestTheAccessKeysPageIsPlain(t *testing.T) {
 		// The exact detail, in the sheets.
 		`data-info-code="">MUSTER_TOKEN</code>`,
 		"Start agents only: POST /api/agents\nRead Claude usage only: GET /api/cc-accounts/usage\n" +
-			"Content sets only: POST /api/plugins/{plugin}/content-sets, POST /api/content-entries/{id}/media and GET /api/content-sets</code>",
-		"\nContent sets only (creates content sets and binds their media, and nothing else)</label>",
+			"Content sets only: POST /api/plugins/{plugin}/content-sets, POST /api/content-entries/{id}/media, GET /api/content-sets and GET /api/post-metrics\n" +
+			"Task files, comments and status only: POST /api/tasks/{id}/attachments, POST /api/tasks/{id}/comments and PATCH /api/tasks/{id}/status\n" +
+			"Ask you and keep its own pages only: POST /api/token-asks, GET /api/token-asks/{id}, POST /api/token-asks/{id}/cancel, POST /api/token-pages and POST /api/token-pages/{id}/versions\n" +
+			"Relay between two officers only (requested by a machine, never minted here): GET /api/token-relay/items, GET /api/token-relay/contacts, GET /api/token-relay/contacts/{venue}/{handle}, " +
+			"GET /api/token-relay/templates, POST /api/token-relay/queue and GET /api/token-relay/queue\n" +
+			"Read one officer&#39;s items only (requested by a machine, never minted here): GET /api/token-officer-items\n" +
+			"Send error reports to this server only (for other installs to send this server their error reports): POST /api/error-reports</code>",
+		"\nContent sets only</label>",
+		"\nSend error reports to this server only</label>",
+		"\nTask files, comments and status only</label>",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the access keys page has no %q", want)
@@ -341,17 +354,18 @@ func stripSheets(markup string) string {
 // icon names no favicon, pixel count or file format.
 func TestTheBrandingSectionSaysItInWords(t *testing.T) {
 	_, h, _, cookie := brandingServer(t)
-	admin := get(h, "/account", cookie, true).Body.String()
+	admin := get(h, "/account/appearance", cookie, true).Body.String()
 	i := strings.Index(admin, `data-testid="branding"`)
 	if i < 0 {
-		t.Fatal("CONTROL: no branding section on the admin's Account page")
+		t.Fatal("CONTROL: no branding section on the admin's Server appearance page")
 	}
 	sec := admin[i:]
 	sec = sec[:strings.Index(sec, "</section>")]
 	for _, want := range []string{
 		`>Server name and logo</h2>`,
 		`<label for="branding-logo" class="text-sm font-medium text-fg">Logo (an image up to 1 MB)</label>`,
-		`<label for="branding-app-icon" class="text-sm font-medium text-fg">App icon (optional: a square image for the app's icon and notifications; without one it is made from the logo)</label>`,
+		`<label for="branding-app-icon" class="text-sm font-medium text-fg">App icon (optional)</label>`,
+		`<p id="branding-app-icon-help" class="text-xs text-fg2">A square image for the app's icon and notifications. Without one, it is made from the logo.</p>`,
 	} {
 		if !strings.Contains(sec, want) {
 			t.Errorf("the branding section has no %s", want)

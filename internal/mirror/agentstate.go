@@ -47,7 +47,7 @@ var (
 // AgentState is what the hub knows of the agent session in one window.
 type AgentState struct {
 	// Runtime is the agent CLI in the window (Window.AgentRuntime):
-	// RuntimeClaude or RuntimeOpenCode — set whenever the hub knows it, ALSO
+	// RuntimeClaude, RuntimeOpenCode or RuntimeCodex — set whenever the hub knows it, ALSO
 	// when Status is unknown. "" when the window runs no agent, or the hub
 	// cannot say.
 	Runtime string
@@ -56,8 +56,13 @@ type AgentState struct {
 	// Since is when Claude Code wrote Status (its statusUpdatedAt), in Unix
 	// milliseconds ON THE HOST'S CLOCK. 0 when unknown.
 	Since int64
-	// Observed is when the hub first saw this (Status, Since) pair, on
-	// MUSTER's clock: what an idle duration is measured from.
+	// TurnOver is, for a window that waits only on a question a finished turn left
+	// (Codex; Pending.TurnOver), when that turn ended: a message to it goes as to one
+	// idle since then. 0 otherwise.
+	TurnOver int64
+	// Observed is when the hub first saw this (Status, Since) pair (of a window with
+	// TurnOver: idle since then), on MUSTER's clock: what an idle duration is measured
+	// from.
 	Observed time.Time
 	// Pasted is the Since the window held at its latest paste through this
 	// hub (a Send or a queued message), on the host's clock; 0 for none.
@@ -66,13 +71,16 @@ type AgentState struct {
 	// error Claude Code wrote itself (Window.TurnError); nil otherwise, and
 	// whenever Status is not idle.
 	TurnError *TurnError
-	// HostLimit is a usage limit the window's HOST reports for all its Claude
-	// windows (Msg.HostLimit), set on a Claude window whenever the host
-	// reports one; nil otherwise.
+	// HostLimit is a usage limit the window's HOST reports for the window's account:
+	// for all its Claude windows (Msg.HostLimit) on a Claude window, for the windows
+	// that name it (Msg.AgentLimits) on another; nil otherwise.
 	HostLimit *HostLimit
 	// Session is the Claude Code session id of the conversation in the window
 	// (Window.ClaudeSession), "" when the host does not say.
 	Session string
+	// Key is the session key of the conversation the window shows, whatever its
+	// runtime (Window.SessionKey); "" when the host does not say.
+	Key string
 	// Unknown is why Status is unknown; nil when it is known.
 	Unknown error
 
@@ -132,12 +140,17 @@ func (h *Hub) AgentState(owner int64, host, session, window string) AgentState {
 		case w.StatusSince <= 0:
 			return AgentState{Runtime: runtime, Unknown: fmt.Errorf("%w (host %q, session %q)", ErrNoStatusSince, host, session)}
 		}
-		st := AgentState{Runtime: runtime, Status: w.Status, Since: w.StatusSince, TurnError: w.TurnError}
+		st := AgentState{Runtime: runtime, Status: w.Status, Since: w.StatusSince, TurnError: w.TurnError, Key: w.SessionKey()}
+		st.HostLimit = limitOf(w, hc.agentLimits)
 		if runtime == RuntimeClaude {
 			st.HostLimit, st.Session = hc.hostLimit, w.ClaudeSession
 		}
 		t := h.turn(owner, host, session, id)
-		if t.since == w.StatusSince && t.status == w.Status {
+		status, since := w.turn()
+		if status == StatusIdle && w.Status == StatusWaiting {
+			st.TurnOver = since
+		}
+		if t.since == since && t.status == status {
 			st.Observed = t.observed
 		}
 		st.Pasted = t.pasted
@@ -145,6 +158,24 @@ func (h *Hub) AgentState(owner int64, host, session, window string) AgentState {
 		return st
 	}
 	return AgentState{Runtime: runtime, Unknown: fmt.Errorf("%w (host %q, session %q)", noStatus, host, session)}
+}
+
+// Shows reports whether the window shows the conversation keyed key.
+func (a AgentState) Shows(key string) bool {
+	return key != "" && (a.Key == key || a.Session == key)
+}
+
+// IdleSince is since when the window takes a message, on the host's clock: it is
+// idle, or waits only on a question its finished turn left (TurnOver). ok false:
+// it takes none now.
+func (a AgentState) IdleSince() (int64, bool) {
+	switch {
+	case a.Unknown != nil:
+		return 0, false
+	case a.Status == StatusIdle:
+		return a.Since, true
+	}
+	return a.TurnOver, a.TurnOver > 0
 }
 
 // AgentState is Hub.AgentState for the viewing principal's host.

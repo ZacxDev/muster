@@ -27,6 +27,7 @@ import (
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/signinreq"
 	"github.com/ZacxDev/muster/internal/stepup"
+	"github.com/ZacxDev/muster/internal/ui"
 )
 
 // The step-up gates of stepup_gate.go, end to end through the real routes and
@@ -84,7 +85,7 @@ func freshGateServer(t *testing.T) (*Server, http.Handler, *[]int64, *pairCodes)
 	var minted []int64
 	pc := &pairCodes{}
 	s.UseExtensions(Extensions{APITokens: iatCapturingTokens{got: &minted}, Devices: pc, Users: stubUsers{},
-		Flows: runnerTokens{n: &pc.runners}})
+		Flows: runnerTokens{n: &pc.runners}, MirrorTokens: &fakeHostTokens{}})
 	return s, s.Handler(), &minted, pc
 }
 
@@ -112,14 +113,22 @@ func TestTheFreshGatesAreExactlyTheseRoutes(t *testing.T) {
 	}
 	sort.Strings(got)
 	want := []string{
+		"POST /account/chief/host",
 		"POST /account/devices/pair",
+		"POST /account/hosts/add/approve",
 		"POST /account/oidc/link",
 		"POST /account/tokens",
+		"POST /account/update",
 		"POST /admin/invites",
 		"POST /admin/users/{id}/oidc/unlink",
 		"POST /admin/users/{id}/reset-link",
 		"POST /agents/{id}/start",
 		"POST /flows/runner-tokens",
+		"POST /lander/allow",
+		"POST /managed-sessions",
+		"POST /managed-sessions/{id}/resume",
+		"POST /session-shares/{id}/repoint",
+		"POST /tasks/{id}/start-agent",
 		"POST /ui/connector-requests/{id}/approve",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -147,7 +156,21 @@ func TestEveryFreshGateRefusesAStaleSession(t *testing.T) {
 		// Single sign-on's two gates need GoTrue and a provider: driven stale and
 		// fresh by TestLinkNeedsASessionAndAFreshSignIn and
 		// TestAnAdminRemovesALinkWithAFreshSignIn (oidc_signin_test.go).
-		oidcLinkGate.route: true, oidcAdminUnlinkGate.route: true}
+		oidcLinkGate.route: true, oidcAdminUnlinkGate.route: true,
+		// Pointing an ended share link at its session's window needs a real
+		// mirror and Postgres: driven stale and fresh by
+		// TestARepointNeedsAFreshSignIn (session_share_repoint_pg_test.go).
+		sessionShareRepointGate.route: true,
+		// Keeping a session going needs a real mirror and Postgres: driven stale
+		// and fresh by TestOnlyAFreshSignInTurnsItOn (managed_sessions_pg_test.go).
+		managedSaveGate.route: true, managedResumeGate.route: true,
+		// Start agent on a task's page needs Postgres (the task, the ledger):
+		// driven stale and fresh by TestStartAgentOnATasksPage
+		// (task_start_agent_pg_test.go).
+		taskStartAgentGate.route: true,
+		// The Lander's page needs Postgres (the queue): driven stale and fresh
+		// by TestLettingAnythingThroughNeedsAFreshSignIn (lander_pg_test.go).
+		landerAllowGate.route: true}
 	defer func() {
 		for _, g := range freshGates {
 			if !covered[g.route] {
@@ -177,6 +200,21 @@ func TestEveryFreshGateRefusesAStaleSession(t *testing.T) {
 		}},
 		{agentStartGate, "/agents/7/start", url.Values{}, func(w *httptest.ResponseRecorder, _ *[]int64, _ *pairCodes) bool {
 			return w.Code == http.StatusServiceUnavailable && strings.Contains(w.Body.String(), "no agent provisioner wired")
+		}},
+		// Approving a joining machine (host_join.go): past the gate, a code
+		// that names no waiting machine is answered by the handler.
+		{hostJoinApproveGate, accountHostsApprove, url.Values{"code": {"AAAA-AAAA-AAAA"}, "host": {"laptop"}}, func(w *httptest.ResponseRecorder, _ *[]int64, _ *pairCodes) bool {
+			return w.Code == http.StatusConflict && says(w.Body.String(), HostJoinNoCode)
+		}},
+		// Choosing the chief's machine (chief_host.go): past the gate, a
+		// server without MUSTER_CHIEF_RUNTIME=host is answered by the handler.
+		{chiefHostGate, accountChiefHostPath, url.Values{"host": {"laptop"}}, func(w *httptest.ResponseRecorder, _ *[]int64, _ *pairCodes) bool {
+			return w.Code == http.StatusConflict && says(w.Body.String(), hostChiefOffRefusal)
+		}},
+		// Starting an update (updates.go): past the gate, a server whose
+		// update check found nothing newer is answered by the handler.
+		{updateStartGate, ui.UpdatePagePath, url.Values{"via": {"host"}, "host": {"laptop"}}, func(w *httptest.ResponseRecorder, _ *[]int64, _ *pairCodes) bool {
+			return w.Code == http.StatusConflict && says(w.Body.String(), UpdateUpToDate)
 		}},
 	} {
 		covered[c.gate.route] = true
@@ -496,12 +534,12 @@ func TestAStaleOwnersTypedTurnStartsNoAgent(t *testing.T) {
 		if _, why := s.ownerTurnFor(context.Background(), chief); why != "" {
 			t.Errorf("%s: ownerTurnFor refused %q; a stale owner's turn is still theirs for a route or an end card", c.name, why)
 		}
-		msg, why := s.dispatchTurnFor(context.Background(), chief)
+		so, why := s.dispatchTurnFor(context.Background(), chief)
 		if why != c.want {
 			t.Errorf("%s: dispatchTurnFor = %q, want %q", c.name, why, c.want)
 		}
-		if c.want == "" && msg.ID != 501 {
-			t.Errorf("%s: resolved message %d, want 501", c.name, msg.ID)
+		if c.want == "" && so.msg.ID != 501 {
+			t.Errorf("%s: resolved message %d, want 501", c.name, so.msg.ID)
 		}
 		clear()
 	}
@@ -557,17 +595,17 @@ func TestApprovingAnAgentStartInTheBrowserNeedsAFreshSignIn(t *testing.T) {
 	}
 	stale, fresh := time.Now().Add(-stepup.Window()-time.Minute), time.Now()
 	for name, ctx := range map[string]context.Context{"stale": as(&stale), "no sign-in time": as(nil)} {
-		err := s.approvalSurfaceRefusal(ctx, 41)
+		err := s.approvalSurfaceRefusal(ctx, 41, approveLabel)
 		if err == nil || !strings.Contains(err.Error(), DispatchCardStepUp) {
 			t.Errorf("%s session, an approval card: %v, want %q", name, err, DispatchCardStepUp)
 		}
 		for _, other := range []int64{42, 43} {
-			if err := s.approvalSurfaceRefusal(ctx, other); err != nil {
+			if err := s.approvalSurfaceRefusal(ctx, other, approveLabel); err != nil {
 				t.Errorf("%s session, ask %d (not an approval card): refused %v", name, other, err)
 			}
 		}
 	}
-	if err := s.approvalSurfaceRefusal(as(&fresh), 41); err != nil {
+	if err := s.approvalSurfaceRefusal(as(&fresh), 41, approveLabel); err != nil {
 		t.Errorf("control: a fresh session's approval: %v", err)
 	}
 	ctx := as(&stale)
@@ -607,7 +645,7 @@ func TestTheAskPageConfirmsAnApprovalCardInPlace(t *testing.T) {
 		}
 	}
 	// The refusal's own notice, through the one mapping every return page uses.
-	r := httptest.NewRequest(http.MethodPost, "/attention/asks/41/answer", strings.NewReader(url.Values{"return": {askPagePath(41)}}.Encode()))
+	r := httptest.NewRequest(http.MethodPost, "/asks/asks/41/answer", strings.NewReader(url.Values{"return": {askPagePath(41)}}.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	_ = r.ParseForm()
 	w := httptest.NewRecorder()
@@ -633,12 +671,25 @@ func TestTheAskPageConfirmsAnApprovalCardInPlace(t *testing.T) {
 	}
 }
 
+// stepUpCapAt configures the sliding window's hard cap for one test and
+// restores the default (no test in this package runs in parallel).
+func stepUpCapAt(t *testing.T, d time.Duration) {
+	t.Helper()
+	if err := stepup.SetMaxAge(d); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stepup.SetMaxAge(0) })
+}
+
 // TestLiveKeysEndWithTheStepUpWindow: an INTERACTIVE terminal socket — a
 // mirrored host's, on the fake GoTrue's clock, and an agent's, on a password
-// cookie — is ended with a step_up frame the moment its sign-in stops being
+// cookie — is ended with a step_up frame the moment its session stops being
 // fresh (withStepUpLapse), instead of keeping the shell for as long as the
-// browser holds it. Control: a READ-ONLY attach of the same sessions outlives
-// the window.
+// browser holds it. The first two sessions are opened `margin` before the
+// hard cap (set to the window, so cap and sign-in window coincide) and end
+// there; the last is opened under the default cap and ends at the sign-in's
+// window, because opening a terminal does not slide it. Control: a READ-ONLY
+// attach of the same sessions outlives it.
 func TestLiveKeysEndWithTheStepUpWindow(t *testing.T) {
 	const margin = 2 * time.Second
 	expectLapse := func(t *testing.T, what string, c *websocket.Conn) {
@@ -673,6 +724,7 @@ func TestLiveKeysEndWithTheStepUpWindow(t *testing.T) {
 	}
 
 	t.Run("mirror terminal", func(t *testing.T) {
+		stepUpCapAt(t, stepup.Window())
 		r := newStepUpRig(t)
 		at, rt, _ := r.fake.Mint(r.owner)
 		r.fake.Advance(stepup.Window() - margin)
@@ -695,6 +747,7 @@ func TestLiveKeysEndWithTheStepUpWindow(t *testing.T) {
 	})
 
 	t.Run("agent terminal", func(t *testing.T) {
+		stepUpCapAt(t, stepup.Window())
 		s, ts := terminalServer(t, newFakeTerminal())
 		cookie := sessionCookieName + "=" + auth.SignSession(s.auth.uiSessionSecret(), time.Now().Add(-stepup.Window()+margin), sessionTTL)
 		dial := func(q string) *websocket.Conn {
@@ -719,5 +772,24 @@ func TestLiveKeysEndWithTheStepUpWindow(t *testing.T) {
 		readUntil(t, ro, "ready")
 		expectLapse(t, "agent terminal", rw)
 		stillOpen(t, "agent terminal", ro)
+	})
+
+	// Under the default cap the same attach `margin` before the sign-in's
+	// window ends still lapses at that window's end: opening a terminal is
+	// gated, but it does not slide the window (the page re-attaches by itself,
+	// audit round 1), so the cap is not what ends it here.
+	t.Run("the attach does not slide its own lapse", func(t *testing.T) {
+		r := newStepUpRig(t)
+		at, rt, _ := r.fake.Mint(r.owner)
+		r.fake.Advance(stepup.Window() - margin)
+		rw, _, err := r.dial(t, at, rt, "rw")
+		if err != nil {
+			t.Fatalf("a sign-in still fresh for %v: the rw attach was refused: %v", margin, err)
+		}
+		defer rw.CloseNow()
+		if m, _ := readUntil(t, rw, "ready"); m["mode"] != "rw" {
+			t.Fatalf("attached %q, want rw", m["mode"])
+		}
+		expectLapse(t, "an attach under the default cap", rw)
 	})
 }

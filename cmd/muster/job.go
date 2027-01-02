@@ -11,15 +11,18 @@ import (
 // `job …` — scheduled host jobs (docs/host-jobs.md): the jobs your hosts
 // declare in their muster-mirror jobs file, their runs, and running one now.
 //
-// 🔴 NO VERB HERE DECLARES OR CHANGES A JOB. A job is declared on its host
-// (muster-mirror -jobs-file) and nowhere else; muster can only trigger it by
-// name, record its runs and raise an Attention item when one fails.
+// 🔴 NO VERB HERE DECLARES OR CHANGES A JOB'S DECLARATION. A job is declared
+// on its host (muster-mirror -jobs-file) and nowhere else; muster can only
+// trigger it by name, pause or resume its schedule, record its runs and raise
+// an Attention item when one fails.
 
 const (
-	hostJobsRoute    = "/api/host-jobs"
-	hostJobRunsRoute = "/api/host-jobs/{name}/runs"
-	hostJobRunRoute  = "/api/host-jobs/{name}/run"
-	hostJobRoute     = "/api/host-jobs/{name}"
+	hostJobsRoute      = "/api/host-jobs"
+	hostJobRunsRoute   = "/api/host-jobs/{name}/runs"
+	hostJobRunRoute    = "/api/host-jobs/{name}/run"
+	hostJobRoute       = "/api/host-jobs/{name}"
+	hostJobPauseRoute  = "/api/host-jobs/{name}/pause"
+	hostJobResumeRoute = "/api/host-jobs/{name}/resume"
 )
 
 func newJobCmd(a *app) *cobra.Command {
@@ -33,7 +36,7 @@ it, records each run and raises an Attention item when one fails (a non-zero
 exit, a timeout, an output that is not a valid page, the host offline at fire
 time). Nothing here can add, change or parameterise a job.`,
 	}
-	cmd.AddCommand(newJobListCmd(a), newJobRunsCmd(a), newJobRunCmd(a), newJobForgetCmd(a))
+	cmd.AddCommand(newJobListCmd(a), newJobRunsCmd(a), newJobRunCmd(a), newJobPauseCmd(a, true), newJobPauseCmd(a, false), newJobForgetCmd(a))
 	return cmd
 }
 
@@ -87,6 +90,33 @@ item, as a fire's).`,
 				q.Set("host", host)
 			}
 			return a.jobCall(cmd, http.MethodPost, hostJobRunRoute, map[string]string{"name": args[0]}, q)
+		},
+	}
+	cmd.Flags().StringVar(&host, "host", "", "the host, when the name is declared on several")
+	return cmd
+}
+
+// newJobPauseCmd is `job pause <name>` (pause) or `job resume <name>`.
+func newJobPauseCmd(a *app, pause bool) *cobra.Command {
+	var host string
+	use, route, short := "resume <name>", hostJobResumeRoute, " — resume a paused job: it runs on its schedule again, from its next due time after now"
+	if pause {
+		use, route, short = "pause <name>", hostJobPauseRoute, " — pause a job: its schedule no longer runs it until you resume it (a run by hand still runs)"
+	}
+	cmd := &cobra.Command{
+		Use:   use,
+		Short: "POST " + route + short,
+		Long: `Pause or resume one of your declared jobs. A paused job is never run by its
+schedule; ` + "`job run`" + ` still runs it by hand. Resuming runs it at its next due time
+after now — never at once for the time it was paused. The same switch is on the
+Account page (Scheduled jobs) and on a failed run's notice.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			q := url.Values{}
+			if host != "" {
+				q.Set("host", host)
+			}
+			return a.jobCall(cmd, http.MethodPost, route, map[string]string{"name": args[0]}, q)
 		},
 	}
 	cmd.Flags().StringVar(&host, "host", "", "the host, when the name is declared on several")

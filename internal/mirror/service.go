@@ -156,6 +156,17 @@ func (s *Service) SetWaitingNotify(fn func(owner int64)) { s.hub.SetWaitingNotif
 // SetStatusNotify installs the hub's status hook (Hub.SetStatusNotify).
 func (s *Service) SetStatusNotify(fn func(owner int64)) { s.hub.SetStatusNotify(fn) }
 
+// SetHostErrorNotify installs the error log's input (Hub.SetHostErrorNotify).
+func (s *Service) SetHostErrorNotify(fn func(owner int64, host string, r HostErrorReport)) {
+	s.hub.SetHostErrorNotify(fn)
+}
+
+// HostVersions is a connected host's muster-mirror and Claude Code versions
+// (Hub.HostVersions).
+func (s *Service) HostVersions(owner int64, host string) (mirrorVersion, claudeVersion string) {
+	return s.hub.HostVersions(owner, host)
+}
+
 // SetSpawnReplyNotify installs the hub's late-reply hook (Hub.SetSpawnReplyNotify).
 func (s *Service) SetSpawnReplyNotify(fn func(owner int64, host string, m Msg)) {
 	s.hub.SetSpawnReplyNotify(fn)
@@ -190,7 +201,9 @@ func (s *Service) TriggerJob(ctx context.Context, owner int64, host string, run 
 }
 
 // HostConnected reports whether owner's host is connected (Hub.HostConnected).
-func (s *Service) HostConnected(owner int64, host string) bool { return s.hub.HostConnected(owner, host) }
+func (s *Service) HostConnected(owner int64, host string) bool {
+	return s.hub.HostConnected(owner, host)
+}
 
 // JobsError is owner's host's last jobs-file error (Hub.JobsError).
 func (s *Service) JobsError(owner int64, host string) string { return s.hub.JobsError(owner, host) }
@@ -266,7 +279,8 @@ func clientAddr(r *http.Request) string {
 // agent tokens are refused here. A mirror token also opens the AskUserQuestion
 // hook's routes (/mirror/ask, internal/api's mirror_ask.go) and POST
 // /mirror/mcp (mirror_mcp.go): the attention and task tools of that host's own
-// Claude Code sessions — asks, and only the tasks those sessions created.
+// Claude Code sessions — asks, and their owner's task board (read, comment,
+// status; never complete), internal/api's taskScopeOf.
 //
 // 🔴 THE LOOKUP RUNS UNDER authz.System: mirror_tokens is under row-level
 // security and nobody is known until the token is found. What the token yields
@@ -482,6 +496,77 @@ func TargetOwner(ctx context.Context) int64 {
 	return o
 }
 
+// GrantWindow is one window a person's full-access session grant names
+// (internal/sessionshare, migration 0210): host, tmux session and window id
+// ("" for a per-session host's entry). Operate: the grant lets them type.
+type GrantWindow struct {
+	Host, Session, Window string
+	Operate               bool
+}
+
+// Grant is what a person's live session grants on ONE owner's sessions let a
+// request do: aimed at Owner (as ForOwner), for Person only, on Windows only.
+type Grant struct {
+	Owner, Person int64
+	Windows       []GrantWindow
+}
+
+// grantKey carries the Grant a request is aimed through (ForGrant).
+type grantKey struct{}
+
+// ForGrant is ctx aimed at g.Owner's hub entries THROUGH g (session sharing):
+// accessWindow then lets g.Person act on g's windows — and on nothing else of
+// g.Owner's — at the role each window grants. 🔴 IT GRANTS NOTHING TO ANY
+// OTHER PRINCIPAL, OR ON ANY OTHER WINDOW: access refuses a grant outright, and
+// only the window-taking methods (accessWindow) read it. internal/api sets it
+// in one place, its mirror route gate's grant arm (mirrorGrantGate); the
+// caller ledger (TestOnlyTheMirrorGrantGateAimsThroughAGrant) pins that.
+func ForGrant(ctx context.Context, g Grant) context.Context {
+	return context.WithValue(ForOwner(ctx, g.Owner), grantKey{}, g)
+}
+
+// grantOf is the Grant ctx is aimed through, if any.
+func grantOf(ctx context.Context) (Grant, bool) {
+	g, ok := ctx.Value(grantKey{}).(Grant)
+	return g, ok
+}
+
+// accessWindow is access for a method that names ONE window (host, session,
+// window): access's answer, or — when the principal reaches the target only
+// through a session grant (ForGrant) — the target, if and only if that
+// window is one the grant names, for the person it was redeemed by, at a role
+// the window grants (viewer: watch; operator: type). Anything else is
+// ErrNoPrincipal, as access answers.
+//
+// 🔴 THE WINDOW IS COMPARED EXACTLY: a request for the session's "active
+// window" ("") on a per-window host is refused, never resolved to the granted
+// one, so a grant cannot follow the session to another window.
+func accessWindow(ctx context.Context, need authz.TeamRole, host, session, window string) (int64, error) {
+	if o, err := access(ctx, need); err == nil {
+		return o, nil
+	}
+	own, err := owner(ctx)
+	if err != nil {
+		return 0, err
+	}
+	g, ok := grantOf(ctx)
+	if !ok || g.Person != own || g.Owner != TargetOwner(ctx) || g.Owner == own {
+		return 0, ErrNoPrincipal
+	}
+	for _, w := range g.Windows {
+		if w.Host != host || w.Session != session || w.Window != window {
+			continue
+		}
+		switch {
+		case need == authz.TeamViewer:
+			return g.Owner, nil
+		case need == authz.TeamOperator && w.Operate:
+			return g.Owner, nil
+		}
+	}
+	return 0, ErrNoPrincipal
+}
+
 // teamNeedsOpen is the roles a member's request may act on a TEAM host's
 // entries with, in this release. Team sharing 2b.3 opened viewing (a member
 // watches, reads and scrolls a team session); 2b.4 opens operating — typing
@@ -566,6 +651,19 @@ func (s *Service) VisibleHosts(ctx context.Context) []HostView {
 		}
 		out = append(out, s.hub.Hosts(m.Team)...)
 	}
+	// A request aimed through a session grant (ForGrant) lists the granted
+	// hosts of its owner too: the host only — its other windows are still
+	// refused by accessWindow, and listed for nothing else.
+	if g, ok := grantOf(ctx); ok && g.Person == o && g.Owner != o {
+		for _, h := range s.hub.Hosts(g.Owner) {
+			for _, w := range g.Windows {
+				if w.Host == h.Host {
+					out = append(out, h)
+					break
+				}
+			}
+		}
+	}
 	return out
 }
 
@@ -587,7 +685,7 @@ func (s *Service) AttachWindow(ctx context.Context, host, session, window string
 	if readOnly {
 		need = authz.TeamViewer
 	}
-	o, err := access(ctx, need)
+	o, err := accessWindow(ctx, need, host, session, window)
 	if err != nil {
 		return err
 	}
@@ -606,7 +704,7 @@ func (s *Service) Watch(ctx context.Context, host, session, gen string, offset i
 // WatchWindow is Watch on one window of the session; window == "" is the
 // session's active window. See Hub.WatchWindow.
 func (s *Service) WatchWindow(ctx context.Context, host, session, window, gen string, offset int64, out func(Msg) error) error {
-	o, err := access(ctx, authz.TeamViewer)
+	o, err := accessWindow(ctx, authz.TeamViewer, host, session, window)
 	if err != nil {
 		return err
 	}
@@ -622,7 +720,7 @@ func (s *Service) Paste(ctx context.Context, host, session, text string, target 
 // PasteWindow is Paste into one window of the session; window == "" is the
 // session's active window. See Hub.PasteWindow.
 func (s *Service) PasteWindow(ctx context.Context, host, session, window, text string, target PasteTarget, opts ...PasteOption) error {
-	o, err := access(ctx, authz.TeamOperator)
+	o, err := accessWindow(ctx, authz.TeamOperator, host, session, window)
 	if err != nil {
 		return err
 	}
@@ -634,7 +732,7 @@ func (s *Service) PasteWindow(ctx context.Context, host, session, window, text s
 // is the session's active window. See Hub.ScrollWindow — and why it needs no
 // fresh sign-in.
 func (s *Service) ScrollWindow(ctx context.Context, host, session, window string, lines int) error {
-	o, err := access(ctx, authz.TeamViewer)
+	o, err := accessWindow(ctx, authz.TeamViewer, host, session, window)
 	if err != nil {
 		return err
 	}
@@ -646,11 +744,38 @@ func (s *Service) ScrollWindow(ctx context.Context, host, session, window string
 // window): its commands and skills, as the host reports them. See Hub.CatalogWindow. No step-up: it reads names and descriptions,
 // and types nothing.
 func (s *Service) CatalogWindow(ctx context.Context, host, session, window string) (Catalog, error) {
-	o, err := access(ctx, authz.TeamOperator)
+	o, err := accessWindow(ctx, authz.TeamOperator, host, session, window)
 	if err != nil {
 		return Catalog{}, err
 	}
 	return s.hub.CatalogWindow(ctx, o, host, session, window)
+}
+
+// CairnArc is the Cairn arc read of the Claude Code session claudeSession in
+// one window of one of the caller's OWN host sessions (window == "" is the
+// session's active window). See Hub.CairnArc.
+//
+// 🔴 OWN HOSTS ONLY, NEVER A TEAM'S: it binds owner, not access, so a
+// principal aimed at a team (ForOwner) still reads only its own hosts — the
+// rule the chief's fleet reads follow (Hosts). A team host's arcs are its own
+// chief's, a later decision.
+func (s *Service) CairnArc(ctx context.Context, host, session, window, claudeSession string) (CairnArc, error) {
+	o, err := owner(ctx)
+	if err != nil {
+		return CairnArc{}, err
+	}
+	return s.hub.CairnArc(ctx, o, host, session, window, claudeSession)
+}
+
+// CairnSearch is the search of the store of the Claude Code session
+// claudeSession in one window of one of the caller's OWN host sessions, for
+// query. See Hub.CairnSearch; own hosts only, like CairnArc.
+func (s *Service) CairnSearch(ctx context.Context, host, session, window, claudeSession, query string) (CairnSearch, error) {
+	o, err := owner(ctx)
+	if err != nil {
+		return CairnSearch{}, err
+	}
+	return s.hub.CairnSearch(ctx, o, host, session, window, claudeSession, query)
 }
 
 // IsAttachRefusal reports whether err is one of the plugin's own refusals,

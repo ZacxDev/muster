@@ -71,6 +71,11 @@ func TestEveryKindsRefusalIsReachedOnItsOwn(t *testing.T) {
 		{"no image", func(c *config) { c.AgentCCImage = "" }, "MUSTER_AGENT_CC_IMAGE is not set"},
 		{"unpinned image", func(c *config) { c.AgentCCImage = "registry.example.test:5000/team/claude-code-agent" }, "must pin a tag or a digest"},
 		{"bad storage size", func(c *config) { c.AgentCCStorage = "lots" }, "invalid MUSTER_AGENT_CC_STORAGE_SIZE"},
+		{"bad ephemeral storage", func(c *config) { c.AgentCCEphemeral = "plenty" }, "invalid MUSTER_AGENT_CC_EPHEMERAL_STORAGE"},
+		{"negative ephemeral storage", func(c *config) { c.AgentCCEphemeral = "-1Gi" }, "invalid MUSTER_AGENT_CC_EPHEMERAL_STORAGE"},
+		{"cc ephemeral storage without the kind", func(c *config) {
+			c.AgentKinds, c.AgentCCImage, c.AgentCCAccountNames, c.AgentCCEphemeral = nil, "", nil, "5Gi"
+		}, "armed switch"},
 		{"empty pool", func(c *config) { c.AgentCCAccountNames = nil; c.AgentCCTokens = nil }, "pool is EMPTY"},
 		{"bad account name", func(c *config) { c.AgentCCAccountNames = []string{"work", "-bad"} }, `entry "-bad"`},
 		{"account twice", func(c *config) { c.AgentCCAccountNames = []string{"work", "work"} }, "listed twice"},
@@ -451,5 +456,29 @@ func TestTheNetworkBannerLineSaysWhetherAgentsAreConfined(t *testing.T) {
 	gw := provisionerTestConfig(provisionerNoop)
 	if out := renderBanner(t, gw, api.Extensions{Provisioner: bannerProvisioner(t, gw)}); strings.Contains(out, "claude-code network:") {
 		t.Errorf("a gateway-only deployment prints a claude-code network line:\n%s", out)
+	}
+}
+
+// TestTheEphemeralStorageBudgetIsReadDefaultedAndSwitchedOff:
+// MUSTER_AGENT_CC_EPHEMERAL_STORAGE reaches the claude-code spec configuration
+// as given; unset is 20Gi; any zero quantity is none. Literal values.
+func TestTheEphemeralStorageBudgetIsReadDefaultedAndSwitchedOff(t *testing.T) {
+	for raw, want := range map[string]string{"": "20Gi", "7Gi": "7Gi", "0": "", "0Gi": ""} {
+		env := map[string]string{envAgentCCEphemeral: raw}
+		cfg, err := loadConfig(func(k string) string { return env[k] })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.agentCCEphemeral(); got != want {
+			t.Errorf("%s=%q: resolved %q, want %q", envAgentCCEphemeral, raw, got, want)
+		}
+		cfg.AgentKinds, cfg.AgentCCImage = []string{"gateway", "claude-code"}, "ghcr.io/example-org/cc:1"
+		cc := claudeCodeSpecConfig(cfg)
+		if cc == nil {
+			t.Fatal("control: the claude-code kind is not enabled in the fixture")
+		}
+		if cc.EphemeralStorage != want {
+			t.Errorf("%s=%q: the spec configuration carries %q, want %q", envAgentCCEphemeral, raw, cc.EphemeralStorage, want)
+		}
 	}
 }

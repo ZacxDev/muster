@@ -63,7 +63,7 @@ const (
 )
 
 // AsksSearchPlaceholder is the box's hint.
-const AsksSearchPlaceholder = "Id or words"
+const AsksSearchPlaceholder = "Search asks"
 
 // AsksSearchRegionID is the results region's id: the live search's hx-target,
 // and the HX-Target header by which the server tells that request from a

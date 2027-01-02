@@ -44,6 +44,25 @@ const (
 	FailureBilling     = "billing_error"
 )
 
+// The codes of a not_submitted failure (cmd/ccd settleUnsubmitted): what
+// became of the text the CLI never reported taking. muster's chat offers
+// Retry for CodeInputCleared ALONE — the one where the text provably did not
+// run (internal/ui TurnFailureWords).
+const (
+	// CodeInputCleared: the text was still unsent in the input line, and ccd
+	// took it out. It did not run.
+	CodeInputCleared = "input_cleared"
+	// CodeUnconfirmed: ccd cannot say: the text left the input line with no
+	// submit of it, or the screen could not be read. It may have run.
+	CodeUnconfirmed = "unconfirmed"
+	// CodeInputNotEmpty (a not_ready): the input line already held text ccd
+	// did not type, so nothing was typed beside it.
+	CodeInputNotEmpty = "input_not_empty"
+	// CodeToolsNotConnected (a not_ready): the session's CLI had not connected
+	// to muster's tools in time, so nothing was typed (cmd/ccd toolgate.go).
+	CodeToolsNotConnected = "tools_not_connected"
+)
+
 type Failure struct {
 	Status   int    `json:"-"`
 	Type     string `json:"type"`
@@ -103,6 +122,15 @@ type Usage struct {
 	// conversation once per call; this is what the next call starts from.
 	// nil: not reported (a runtime that predates it), and omitted on the wire.
 	ContextTokens *int64 `json:"context_tokens,omitempty"`
+	// ContextWindow is the context window, in tokens, the CLI that ran the
+	// turn reported for its session (cmd/ccd statusline.go): what
+	// ContextTokens is a share of. nil: not known, and omitted on the wire.
+	ContextWindow *int64 `json:"context_window,omitempty"`
+	// Model is the model id the CLI that ran the turn reported for its session
+	// (cmd/ccd statusline.go: the status line's model.id) — the model a session
+	// on the CLI's default actually runs on. nil: not known, and omitted on the
+	// wire.
+	Model *string `json:"model,omitempty"`
 }
 
 // NativeToolItem is one tool call the agent ran itself during the turn,
@@ -119,6 +147,13 @@ type NativeToolItem struct {
 	// turn ended).
 	Status string `json:"status"`
 	Output string `json:"output,omitempty"`
+	// StartedAt and EndedAt are when the call was issued and when its result
+	// came back, Unix ms, from the runtime's own transcript; 0 when it does
+	// not know (opencode's messages carry no per-tool time). muster times the
+	// row from them: the stream is written only at the turn's end, so its
+	// arrival times say nothing about the tool.
+	StartedAt int64 `json:"started_at,omitempty"`
+	EndedAt   int64 `json:"ended_at,omitempty"`
 }
 
 // NewNativeToolItem is a NativeToolItem for call id with the given fields.
@@ -149,15 +184,10 @@ func buildResponse(id string, items []ReplyItem) responseObject {
 	return resp
 }
 
-// WriteResponse writes a settled turn. The REPLY is the text segments (each its
-// own message item; muster joins items with a blank line); tool calls are
-// streamed as native tool items.
-func WriteResponse(w http.ResponseWriter, id string, items []ReplyItem, stream bool) {
-	WriteResponseUsage(w, id, items, nil, stream)
-}
-
-// WriteResponseUsage is WriteResponse with the turn's token usage on
-// response.completed's response (nil: none, as WriteResponse writes).
+// WriteResponseUsage writes a settled turn. The REPLY is the text segments
+// (each its own message item; muster joins items with a blank line); tool
+// calls are streamed as native tool items. usage is the turn's token usage on
+// response.completed's response (nil: none).
 func WriteResponseUsage(w http.ResponseWriter, id string, items []ReplyItem, usage *Usage, stream bool) {
 	resp := buildResponse(id, items)
 	resp.Usage = usage

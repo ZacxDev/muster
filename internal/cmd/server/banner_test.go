@@ -20,8 +20,11 @@ import (
 	"github.com/ZacxDev/muster/internal/agentoutcome"
 	"github.com/ZacxDev/muster/internal/api"
 	"github.com/ZacxDev/muster/internal/asklog"
+	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/connectors"
 	"github.com/ZacxDev/muster/internal/githubapp"
+	"github.com/ZacxDev/muster/internal/lander"
+	"github.com/ZacxDev/muster/internal/managed"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/morning"
 	"github.com/ZacxDev/muster/internal/push"
@@ -279,9 +282,16 @@ func normaliseBannerLine(s string) string {
 // rather than papered over: see bannerExempt, which now has to NAME each
 // exclusion instead of gesturing at a parenthesised handful in prose.
 var bannerLedger = []string{
+	// The Lander: `lander: ON for <repo>, …`, or OFF.
+	envLander,
 	envDatabase,
+	// The chief's automatic primary rollover: `chief primary rollover: ON
+	// (…=<tokens>) — …`, INERT without a gateway or the usage store, or OFF (0).
+	envChiefPrimaryRolloverTokens,
 	// The outcome watchdog: `agent watchdog: ON — …` with all three, or OFF.
 	envAgentStuckNoReply, envAgentStuckSilent, envAgentWatchdogInterval,
+	// Sleeping agents: `agent sleep: ON — …` or OFF.
+	envAgentSleepAfter,
 	// The officer runtime: `officers: ON — n declared …` or `officers: OFF`.
 	envOfficers,
 	// The officer auto-restart: `officers: auto-restart ON — …` or OFF, both
@@ -294,6 +304,12 @@ var bannerLedger = []string{
 	// deploy mode <mode> …)` or `usage ping: OFF (<why>)`
 	// (TestTheBannerAndRegistrySayWhetherTheUsagePingRuns).
 	envUsagePing,
+	// The update check: `update check: ON — … to <host> …` or `update check:
+	// OFF (<why>)` (TestTheBannerAndRegistrySayWhetherTheUpdateCheckRuns).
+	envUpdateCheck,
+	// Opt-in error reports (errorreport.go): the `error reports:` line, ON
+	// naming the intake's host or OFF naming why.
+	envErrorReportURL,
 	// The Agents list's Idle section: one line in both directions (ON with the
 	// threshold / OFF).
 	envAgentsIdleAfter,
@@ -467,18 +483,21 @@ var bannerLedger = []string{
 	// 30 s and, where the chief's nudges classify, the same classifier runs on
 	// it — so the log must say which state this is.
 	envSessionState,
+	// MANAGED SESSIONS ARE LEDGERED: ON, muster types a saved prompt into the
+	// sessions their owners chose — so the log must say which state this is.
+	envManagedSessions,
 	// THE FLEET DIGEST IS LEDGERED: ON, the chief panel draws a card over
 	// every one of the owner's sessions and fleet_list reads their stops and
 	// pull requests (the GitHub App) — so the log must say which state this is.
 	envFleetDigest,
-	// FLEET PROPOSALS ARE LEDGERED: ON, the chief proposes texts into the
-	// owner's sessions (sent on the owner's tap) and the fleet judges the
-	// owner's stops in place of the chief's nudges — so the log must say which
-	// state this is.
-	envFleetOrchestration,
-	// THE MORNING REPORT IS LEDGERED: ON, every person gets a push each
-	// morning built from their sessions, tasks and questions — so the log must
-	// say which state this is, and at what time.
+	// THE CHIEF'S CAIRN ARC READ IS LEDGERED: ON, the chief may ask any of the
+	// owner's hosts to read a session's arc from the store that host routes it
+	// to — so the log must say which state this is.
+	envFleetCairn,
+	// THE MORNING REPORT IS LEDGERED: ON, every person gets a report each
+	// morning built from their sessions, tasks and questions (pushed only with
+	// MUSTER_MORNING_REPORT_PUSH=1) — so the log must say which state this is,
+	// and at what time.
 	envMorningReport,
 	// THE DIAL GUARD IS LEDGERED: ON, postgres connectors refuse non-public
 	// databases; OFF, they reach whatever address they name — so the log must
@@ -517,12 +536,18 @@ var bannerLedger = []string{
 var bannerExempt = map[string]string{
 	envOIDCClientSecretFile: "a _FILE twin (secretfiles.go): it only says where its variable's value is read from, and the value it " +
 		"yields is announced on that variable's own line (the single sign-on line, ON or OFF); an unreadable file refuses boot",
+	envErrorReportToken: "a credential: never printed; the `error reports: ON` line it completes names the intake's host only " +
+		"(envErrorReportURL is ledgered)",
 	envUsagePingURL: "the collector's host is printed on the `usage ping: ON` line, whichever URL is in force (the default's " +
 		"or this one's); off, nothing is sent, so where it would go is not the state — and a malformed URL refuses boot",
+	envUpdateCheckURL: "the host asked is printed on the `update check: ON` line, whichever URL is in force (GitHub's or this " +
+		"one's); off, nothing is asked, so where it would go is not the state — and a malformed URL refuses boot",
 	envUsagePingDeploy: "set by deploy/docker-compose.yml, never by an operator: its value is printed on the `usage ping: ON` " +
 		"line as the deploy mode; off, it is not sent",
 	envMorningReportTZ: "printed with its value on the `morning report: ON` line; off, the report does not run, and a bad value " +
 		"refuses boot either way",
+	envMorningReportPush: "printed on the `morning report: ON` line, which says whether the report is pushed or NOT PUSHED; off, " +
+		"the report does not run, so it pushes nothing whatever this says",
 	envDatabaseFile: "a _FILE twin (secretfiles.go): it only says where its variable's value is read from, and the value it yields is " +
 		"announced on that variable's own line (set, or unset), so a second line would say the same thing twice; an unreadable " +
 		"file refuses boot",
@@ -564,12 +589,22 @@ var bannerExempt = map[string]string{
 		"poller's ON line; refused at boot without " + envCCUsagePushURL + ", which is refused with the poller off",
 	envCCUsagePollInterval: "printed with its value on the `claude account usage: ON` line; refused at boot with the poller off, " +
 		"whose OFF line names " + envCCUsagePoll,
+	envLanderAppKey:     "a secret; a Lander without it refuses the boot, and its line names " + envLander,
+	envLanderReviewKey:  "a secret; a Lander without it refuses the boot, and its line names " + envLander,
 	envPagesUploadBytes: "printed with its value on the `shareable pages: ON` line; it means nothing with pages off, whose OFF line names " + envPages,
-	envAskLogTextTTL:    "printed with its value on the `ask log: ON` line; it means nothing with the log off, whose OFF line names " + envAskLog,
+	envPagesAssetMaxBytes: "printed with its value (the cap in force) on the `shareable pages: ON` line; it means nothing with pages off, " +
+		"whose OFF line names " + envPages,
+	envPagesAssetsMaxBytes: "printed with its value (the cap in force) on the `shareable pages: ON` line; it means nothing with pages off, " +
+		"whose OFF line names " + envPages,
+	envPagesAssetsMaxCount: "printed with its value (the cap in force) on the `shareable pages: ON` line; it means nothing with pages off, " +
+		"whose OFF line names " + envPages,
+	envAskLogTextTTL: "printed with its value on the `ask log: ON` line; it means nothing with the log off, whose OFF line names " + envAskLog,
 	envAskLogClassify: "printed on the `ask log: ON` line in both its states (ON / off, naming itself); it means nothing with the " +
 		"log off, whose OFF line names " + envAskLog,
 	envChiefRuntime: "set, the compose driver logs `chief runtime: COMPOSE (MUSTER_CHIEF_RUNTIME=compose) — …` at boot " +
-		"(buildComposeDriver, pinned by TestTheComposeChiefIsWrittenWhereItsContainerReadsIt); unset there is no Compose " +
+		"(buildComposeDriver, pinned by TestTheComposeChiefIsWrittenWhereItsContainerReadsIt); set to host, buildApp logs " +
+		"`chief runtime: HOST (MUSTER_CHIEF_RUNTIME=host) — …` (unset with no agent provisioner, the default since three " +
+		"components PR 5c, the same line says it is the default); none, and unset beside a provisioner, there is no Compose " +
 		"chief, and the Features page and `muster doctor` report the chief's state with its reason. It is not on the " +
 		"shared ON fixture because it refuses that fixture's own agent-plane variables",
 	envChiefSpecDir: "printed with its value on the `chief runtime: COMPOSE` line; it means nothing without " +
@@ -584,12 +619,19 @@ var bannerExempt = map[string]string{
 		"chats may reach their models through the LLM proxy …` at boot, naming the caps (boot is refused without the key or a " +
 		"database, so that is the one ON line); unset, every request carrying X-Muster-Chief-Session is refused 400 and " +
 		"nothing else changes, nothing new to announce; the Features page lists it under Chief session runtimes",
+	envCodexContainers: "set to 1, api.EnableCodexContainers logs `codex containers: ON, …`; anything but 1 with a setting of its own is refused at boot",
+	envCodexOpenAIKey:  "a secret, never printed; named on the `codex containers: ON` line, and refused at boot without MUSTER_CODEX_CONTAINERS=1",
+	envCodexDailyUSD:   "printed with its value on the `codex containers: ON` line; refused at boot without MUSTER_CODEX_CONTAINERS=1",
+	envCodexChatUSD: "printed on the `codex containers: ON` line in both its states (its value, or `no limit on one chat`); refused at boot " +
+		"without MUSTER_CODEX_CONTAINERS=1",
 	envChiefSessionsKey: "a secret, never printed; named on the `chief sessions:` ON line, and refused at boot without " +
 		"MUSTER_CHIEF_SESSIONS_OPENROUTER=1 or when it equals MUSTER_AGENT_OPENROUTER_KEY",
 	envChiefSessionsDailyUSD: "printed with its value on the `chief sessions:` ON line; refused at boot without " +
 		"MUSTER_CHIEF_SESSIONS_OPENROUTER=1",
 	envChiefSessionsSessionUSD: "printed on the `chief sessions:` ON line in both its states (its value, or `no per-session " +
 		"cap`); refused at boot without MUSTER_CHIEF_SESSIONS_OPENROUTER=1",
+	envChiefFallbackModel: "printed on the `chief sessions:` ON line in both its states (the model Continue on OpenRouter " +
+		"starts on, or `the chief's last used`); refused at boot without MUSTER_CHIEF_SESSIONS_OPENROUTER=1",
 	envTestLLMUpstream: "TEST ONLY: announced on its own loud `llm proxy: 🔴 the chief's upstream is OVERRIDDEN …` line " +
 		"when set; unset (every real deployment) there is nothing to announce, and it is refused without the Compose chief runtime",
 	envChiefClaudeToken: "a secret, never printed; which credential the chief runs on is the Account page's to say, " +
@@ -608,11 +650,18 @@ var bannerExempt = map[string]string{
 		"it means nothing with the sweep off",
 	envChiefDispatchOwners: "counted on the `task routing: ON with DISPATCH` line (with the caps), named on the ON line " +
 		"when empty, and on a `chief dispatch: INERT` line when set with task routing off",
+	envOfficerDispatchLive: "printed with its VALUE (the default when unset) on the `officer lane:` line whenever task routing " +
+		"and its ledger are on; it has no OFF state (an out-of-bounds value refuses to boot in loadConfig), and with task routing off nothing reads it",
+	envOfficerDispatchPerDay: "printed with its VALUE (the default when unset) on the `officer lane:` line whenever task routing " +
+		"and its ledger are on; it has no OFF state (an out-of-bounds value refuses to boot in loadConfig), and with task routing off nothing reads it",
 	envChiefDispatchModels: "a list of OpenRouter ids for a card's options with no OFF state: unset is the default list, a " +
 		"malformed entry refuses to boot in loadConfig, and it turns nothing on — mirrored opencode dispatch is on per host (its hello)",
 	envStepUpWindow: "printed with its VALUE on the `mirrored sessions: ENABLED` line, the one plugin whose " +
-		"writes it gates; it has no OFF state (unset is the 30m default, an out-of-bounds value refuses to " +
+		"writes it gates; it has no OFF state (unset is the 1h default, an out-of-bounds value refuses to " +
 		"boot in loadConfig), and with the plugin off nothing reads it",
+	envStepUpMaxAge: "printed with its VALUE on the `mirrored sessions: ENABLED` line beside " + envStepUpWindow +
+		"; it has no OFF state (unset is the 12h default, an out-of-bounds value or one below the window " +
+		"refuses to boot in loadConfig), and with the plugin off nothing reads it",
 	envLiveHeartbeat: "a tuning interval with no OFF state: unset is ui.DefaultLiveHeartbeat (15s), an " +
 		"out-of-bounds value refuses to boot in loadConfig, and it turns no feature on or off — it sets how " +
 		"often live streams beat and so how soon a page notices a dead one",
@@ -624,6 +673,7 @@ var bannerExempt = map[string]string{
 	envAgentCCAccounts:    "printed on the claude-code arm of the `agent kinds:` line (names only); same reason as " + envAgentCCImage,
 	envAgentCCTokenPrefix: "a PREFIX naming subscription credentials: the banner names the prefix and never a value (TestTheKindsBannerLineNamesAccountsNeverTokens)",
 	envAgentCCStorage:     "an optional size for the claude-code volume; refused at boot without the kind, defaulted with it (agentspec.DefaultClaudeCodeStorage)",
+	envAgentCCEphemeral:   "an optional ephemeral-storage budget for claude-code containers; refused at boot without the kind or unparseable, defaulted with it (defaultAgentCCEphemeral)",
 	envAgentCCCooldown: "an optional limit of the claude-code account pool; refused at boot without the kind, defaulted " +
 		"with it (ccpool.DefaultCooldown, config.ccPoolLimits), so there is no OFF state to announce",
 	envAgentCCMaxJobs: "an optional, opt-in limit of the claude-code account pool (unset is no cap, config.ccPoolLimits); " +
@@ -664,6 +714,21 @@ var bannerExempt = map[string]string{
 		"pointing GitHub calls at the pickers spec's fake; the shipped binary has no reader",
 	envE2EOpenRouterModels: "the same: a browser-test fixture read ONLY by a `-tags e2eterm` build (e2eupstreams.go), " +
 		"pointing the model search at the pickers spec's fake catalogue; the shipped binary has no reader",
+	envPreviewChatProvisioningKeyFile: "a secret's FILE, its contents never printed; set, enablePreviewChat logs `preview chat: " +
+		"on, model …, $… a preview a UTC day, on one minted OpenRouter key limited to $…` at boot (boot is refused without " +
+		"a database, the encryption key or the viewer plugins, so that is the one ON line); unset, every chat says it is not " +
+		"set up and nothing else changes",
+	envPreviewChatKeyLimitUSD: "printed with its value on the `preview chat: on` line; refused at boot without the management " +
+		"key's file",
+	envPreviewChatDailyUSD: "printed with its value on the `preview chat: on` line; refused at boot without the management " +
+		"key's file",
+	envPreviewChatVisionModel: "printed with its value on the `preview chat: on` line; refused at boot without the management " +
+		"key's file",
+	envPreviewChatModels: "printed with its value on the `preview chat: on` line; refused at boot without the management " +
+		"key's file",
+	envE2EOpenRouterAPI: "the same: a browser-test fixture read ONLY by a `-tags e2eterm` build (e2eupstreams.go), " +
+		"pointing the preview chats' key minting and model calls at the preview chat spec's fake OpenRouter; the shipped " +
+		"binary has no reader",
 	envE2ESuggestURL: "the same: a browser-test fixture read ONLY by a `-tags e2eterm` build (e2eupstreams.go), " +
 		"pointing the suggested replies' model at the chip row spec's fake; the shipped binary has no reader",
 	envE2ECharterSummaryURL: "the same: a browser-test fixture read ONLY by a `-tags e2eterm` build (e2eupstreams.go), " +
@@ -711,6 +776,11 @@ var bannerExempt = map[string]string{
 		"a value it refuses stops the boot",
 	envSuggestModel: "a tuning value with no OFF state, listed among suggested replies' settings on the Features page; " +
 		"an unknown model shows up as a failed generation, not at boot",
+	envAskHeadlines: "an ask's headline summary switch, listed among suggested replies' settings on the Features page " +
+		"(the summary rides on that opt-in); off only stops a background model call, an ask still shows its " +
+		"first sentence, and a value it refuses stops the boot",
+	envAskHeadlineModel: "a tuning value with no OFF state, listed among suggested replies' settings on the Features page; " +
+		"an unknown model shows up as a failed summary (logged), not at boot",
 	envFocusModel: "a tuning value with no OFF state, listed among session focus's settings on the Features page; " +
 		"an unknown model shows up as a failed refresh recorded on each session's focus, not at boot",
 	envFocusInterval: "the focus refresher announces its own state with the VALUE when it starts " +
@@ -914,7 +984,9 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 		OfficerAutoRestart: officers.AutoRestart{After: 7 * time.Minute, MaxPerDay: 3},
 		// The usage ping: on here (with the pool below); undecided, so off,
 		// in the OFF render.
-		UsagePing: usageping.Decision{On: true},
+		UsagePing: usageping.Decision{On: true}, UpdateCheck: usageping.Decision{On: true},
+		// Opt-in error reports: on here (with the pool below); unset, off.
+		ErrorReportURL: "https://intake.example.test/api/error-reports", ErrorReportToken: "mst_banner-test",
 
 		AgentProvisioner: provisionerNoop,
 		AgentImageRepo:   "registry.example.test/muster/agent-runtime",
@@ -932,7 +1004,7 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 		// fixture carries it for the same reason it carries the sentinel: without it
 		// this is not a configuration the binary would boot on, and the CHAT: WIRED
 		// arm — the only place the bundle's state is reported — would be rendered
-		// from an invalid config. bannerGateway runs the real buildGateway over this
+		// from an invalid config. bannerGateway runs the real buildGatewayWith over this
 		// value, so an incomplete fixture is not merely unrealistic.
 		AgentRuntimeConfig:  fixtureRuntimeConfigTemplate,
 		AgentRuntimeInstall: fixtureRuntimeInstallScript,
@@ -990,15 +1062,20 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 		ChiefSessionRuntimes: []string{"claude-code"},
 		// The chief's stall nudges: the banner branches on ext.ChiefNudge (below).
 		ChiefNudges:          true,
+		Lander:               &api.LanderConfig{Config: lander.Config{Repo: "acme/widgets", Base: "main", AppID: 1, Mode: lander.ModeShadow}},
+		ManagedSessions:      true,
 		ChiefNudgeIdle:       15 * time.Minute,
 		ChiefNudgeHourlyCap:  4,
 		ChiefNudgeLiveOwners: map[int64]bool{1: true},
+		// The automatic primary rollover: the banner branches on
+		// ext.ChiefPrimaryRolloverTokens and ext.ChiefUsage (below).
+		ChiefPrimaryRolloverTokens: 200_000,
 		// Session state: the banner branches on ext.Episodes (below).
 		SessionState: true,
 		// The fleet digest: the banner branches on ext.FleetDigest (below).
 		FleetDigest: true,
-		// Fleet proposals: the banner branches on ext.FleetPropose (below).
-		FleetPropose: true,
+		// The Cairn arc read: the banner branches on ext.FleetCairn (below).
+		FleetCairn: true,
 		// The morning report: the banner branches on ext.MorningReport (below).
 		MorningReport: true,
 		// The dial guard: the banner branches on ext.DialGuard (below).
@@ -1066,9 +1143,15 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 		TaskRouting:     &api.TaskRouting{DispatchOwners: map[int64]bool{1: true}},
 		SessionRuntimes: []string{"claude-code"},
 		ChiefNudge:      &api.ChiefNudges{Idle: 15 * time.Minute, HourlyCap: 4, Live: map[int64]bool{1: true}},
+		Managed:         managed.NewPG(nil),
+
+		// The automatic primary rollover: ON is a threshold and the usage store.
+		ChiefPrimaryRolloverTokens: on.ChiefPrimaryRolloverTokens,
+		ChiefUsage:                 chiefusage.NewPG(nil),
+
 		Episodes:        sessionstate.NewPG(nil),
 		FleetDigest:     true,
-		FleetPropose:    true,
+		FleetCairn:      true,
 		MorningReport:   &api.MorningReport{Store: morning.NewPG(nil), Schedule: morning.Schedule{Hour: 8, Loc: time.UTC}},
 		AskLog:          &api.AskLog{Store: asklog.NewPG(nil), TextTTL: 72 * time.Hour},
 		Pages:           pages.NewPG(nil),

@@ -550,3 +550,28 @@ func TestThePaneIsTheValueClaudeCodeSends(t *testing.T) {
 		t.Fatalf("an odd value: %s", text)
 	}
 }
+
+// TestTheProxyPassesOnAnOfficersSpawnKindAndNothingElse: a request whose
+// X-Muster-Spawn-Kind is "officer" (an officer spawn's --mcp-config expands
+// it) reaches muster with that one constant value, on a list and on a call;
+// any other value, or none, reaches it with no such header (controls).
+func TestTheProxyPassesOnAnOfficersSpawnKindAndNothingElse(t *testing.T) {
+	for _, c := range []struct{ sent, want string }{{"officer", "officer"}, {" officer ", "officer"}, {"chief", ""}, {"officer\x00x", ""}, {"", ""}} {
+		up, srv := newUpstream(t, func(w http.ResponseWriter) { _, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`) })
+		p := proxyFor(srv.URL)
+		hdr := map[string]string{"Authorization": "Bearer " + proxySecret, MCPPaneHeader: "%7", MCPTmuxHeader: proxyTMUX}
+		if c.sent != "" {
+			hdr[mirror.MCPSpawnKindHeader] = c.sent
+		}
+		post(t, p, hdr)
+		postBody(t, p, hdr, proxyCall)
+		if up.n() != 2 {
+			t.Fatalf("%q: muster was called %d times, want 2", c.sent, up.n())
+		}
+		for i, r := range up.calls {
+			if got := r.Header.Get(mirror.MCPSpawnKindHeader); got != c.want {
+				t.Errorf("%q, request %d: muster got %s %q, want %q", c.sent, i, mirror.MCPSpawnKindHeader, got, c.want)
+			}
+		}
+	}
+}

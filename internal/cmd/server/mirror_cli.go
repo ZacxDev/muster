@@ -38,6 +38,11 @@ e.g. kubectl exec deploy/muster -c muster -- /muster-server mirror token create 
 // credential that reaches an operator's terminals. This path needs the
 // database's own credential — i.e. access to wherever the server runs — and adds
 // no HTTP route at all.
+//
+// The one HTTP path that mints a personal host token is joining a machine from
+// the browser (internal/api host_join.go, `muster host join`), and it answers
+// this comment's hazard: it takes ONLY an owner's browser session with a fresh
+// sign-in, never the hook token or any other bearer credential.
 func runMirrorCLI(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	if len(args) < 2 || args[0] != "token" {
 		fmt.Fprint(stderr, mirrorCLIUsage)

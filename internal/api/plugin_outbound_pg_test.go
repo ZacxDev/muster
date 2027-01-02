@@ -21,11 +21,14 @@ import (
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/dbtest"
+	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/officers/usage"
+	"github.com/ZacxDev/muster/internal/pages"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/push"
+	"github.com/ZacxDev/muster/internal/sse"
 	"github.com/ZacxDev/muster/internal/uploads"
 	"github.com/ZacxDev/muster/internal/uploads/uploadstest"
 	"github.com/ZacxDev/muster/internal/users"
@@ -72,6 +75,9 @@ type outboundWorld struct {
 	pusher *payloadPusher
 	// personal is user 1's own personal API token, once minted (ownerToken).
 	personal string
+	// phone records what user 1's paired phone was sent (payload v2), when
+	// the fixture asked for it (outboundFixture.phone).
+	phone *v2Pusher
 }
 
 // call runs an officer tool as the world's instance: through the agent door
@@ -140,11 +146,40 @@ type outboundFixture struct {
 	// (createAndDispatchAgent), so a test must never swap them after.
 	provisioner Provisioner
 	gateway     Gateway
+	// phone, when set, gives the server a push service and user 1 a paired
+	// PHONE (payload v2, recorded on the world's phone) — instead of pushes.
+	phone bool
+	// phoneStore, when set with phone, wraps the phone's push store (what
+	// its devices advertise: phone_draft_media_pg_test.go).
+	phoneStore func(push.Store) push.Store
 	// pushes, when set, gives the server a push service and user 1 a device
 	// (retryEP), recorded on the world's pusher — configured BEFORE anything
 	// starts: UseExtensions after the officer fleet started races its
 	// goroutines' reads of s.ext (production calls it once, before serving).
 	pushes bool
+	// pages, when set, gives the server the pages store (officer_page_pg_test:
+	// an officer's own page).
+	pages bool
+	// notes, when set, gives the server the tasks store
+	// (officer_task_create_pg_test: an officer's own tasks).
+	notes bool
+	// bus, when set, is the server's event bus (from New, so nothing races
+	// its assignment): a test subscribes to read what was broadcast.
+	bus *sse.Broadcaster
+	// transcriber, when set, is the server's speech-to-text service (set
+	// before anything starts, as pushes): a message box draws its mic.
+	transcriber Transcriber
+	// reachPublic is OfficersConfig.InstancesReachPublic: the officer's
+	// instances may fetch a link on muster's public URL (false, the zero
+	// value: egress-locked pods, the chat's paperclip muted).
+	reachPublic bool
+	// reachConnect is OfficersConfig.InstancesReachConnect: a locked
+	// officer's instances reach muster's connect surface, where a chat's
+	// files are fetched instead (officer_chat_files.go).
+	reachConnect bool
+	// uploads, when set, is the server's upload service in place of the
+	// world's bare one (a store and a signer: a chat's attachments).
+	uploads *uploads.Service
 }
 
 func newOutboundWorldWith(t *testing.T, grant bool, fx outboundFixture) *outboundWorld {
@@ -156,7 +191,7 @@ func newOutboundWorldWith(t *testing.T, grant bool, fx outboundFixture) *outboun
 	wipe := func() {
 		dbtest.OwnerExec(t, dsn, `TRUNCATE officer_contact_events, officer_contacts, officer_schedules, officer_items, officer_defs, officer_types RESTART IDENTITY`)
 		dbtest.OwnerExec(t, dsn, `DELETE FROM plugins WHERE name IN ('`+outboundPluginName+`', 'example-other', 'example-mint', 'example-paired', 'example-late')`)
-		dbtest.OwnerExec(t, dsn, `DELETE FROM attention_asks WHERE asker_label LIKE 'officer %'`)
+		dbtest.OwnerExec(t, dsn, `DELETE FROM attention_asks WHERE asker_label LIKE 'officer %' OR phone_decision IS NOT NULL`)
 		dbtest.OwnerExec(t, dsn, `TRUNCATE plugin_pair_requests, plugin_pair_decoys`)
 	}
 	wipe()
@@ -192,15 +227,27 @@ func newOutboundWorldWith(t *testing.T, grant bool, fx outboundFixture) *outboun
 	store := builtin.NewStore(f.pool)
 	ps := plugins.NewPG(f.pool).WithAgentDenyWords(fx.denyWords)
 	objs := &uploadstest.Objects{}
-	srv := New(nil, AuthConfig{HookToken: connTestHookToken, ServiceToken: connTestServiceToken, UIPassword: connTestPassword}, log.New(io.Discard, "", 0))
+	srv := New(fx.bus, AuthConfig{HookToken: connTestHookToken, ServiceToken: connTestServiceToken, UIPassword: connTestPassword}, log.New(io.Discard, "", 0))
 	ext := Extensions{Agents: agents.NewPG(f.pool), Connectors: f.store, Provisioner: stubProvisioner{}, Kinds: stubKinds{pick: "acct-one"},
 		Attention: attention.NewPG(f.pool), Plugins: ps, Users: users.NewPG(f.pool),
 		Uploads: &uploads.Service{Objects: objs}, APITokens: apitokens.NewPG(f.pool)}
+	if fx.uploads != nil {
+		ext.Uploads = fx.uploads
+	}
+	if fx.pages {
+		ext.Pages = pages.NewPG(f.pool)
+	}
+	if fx.notes {
+		ext.Notes = notes.NewPG(f.pool)
+	}
 	if fx.provisioner != nil {
 		ext.Provisioner = fx.provisioner
 	}
 	if fx.gateway != nil {
 		ext.Gateway = fx.gateway
+	}
+	if fx.transcriber != nil {
+		ext.Transcriber = fx.transcriber
 	}
 	var pusher *payloadPusher
 	if fx.pushes {
@@ -208,6 +255,17 @@ func newOutboundWorldWith(t *testing.T, grant bool, fx outboundFixture) *outboun
 		pusher = &payloadPusher{}
 		claim(t, store, 1, retryEP)
 		ext.Push = push.NewService(store, pusher, push.VAPIDConfig{PublicKey: "k"}, log.New(io.Discard, "", 0))
+	}
+	var phone *v2Pusher
+	if fx.phone {
+		store := androidPush{&memPush{}}
+		phone = &v2Pusher{}
+		claim(t, store, 1, ep("phone-"+strconv.FormatInt(time.Now().UnixNano(), 36)))
+		var st push.Store = store
+		if fx.phoneStore != nil {
+			st = fx.phoneStore(store)
+		}
+		ext.Push = push.NewService(st, phone, push.VAPIDConfig{PublicKey: "k"}, log.New(io.Discard, "", 0))
 	}
 	var hm *hostOfficerMirror
 	if onHost {
@@ -227,7 +285,7 @@ func newOutboundWorldWith(t *testing.T, grant bool, fx outboundFixture) *outboun
 	if err := store.PutDef(ctx, 1, builtin.Def{Officer: builtinOfficerID, Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	ocfg := OfficersConfig{Officers: list, InstallSession: discardSession, Builtin: store}
+	ocfg := OfficersConfig{Officers: list, InstallSession: discardSession, Builtin: store, InstancesReachPublic: fx.reachPublic, InstancesReachConnect: fx.reachConnect}
 	if fx.usage != nil {
 		ocfg.UsageSource, ocfg.NoUsageRun = fx.usage, true
 	}
@@ -238,7 +296,7 @@ func newOutboundWorldWith(t *testing.T, grant bool, fx outboundFixture) *outboun
 		t.Fatal(err)
 	}
 	w := &outboundWorld{t: t, f: f, srv: srv, h: srv.Handler(), store: store, ps: ps, objects: objs, ctx: ctx, other: other, onHost: onHost, mirror: hm,
-		pusher: pusher}
+		pusher: pusher, phone: phone}
 	if onHost {
 		w.agent, w.spawn = startHostInstance(t, srv, hm, ocfg.HostSpawns.(*officers.MemHostSpawnStore), builtinOfficerID)
 	} else {
@@ -903,7 +961,7 @@ func TestAResultSettlesTheOfficersItem(t *testing.T) {
 		t.Fatalf("the item after filing: %s held by %q; want waiting with no holder", st, holder)
 	}
 	if out := w.srv.dispatchAgentTool(w.ctx, w.agent, officers.ToolComplete, `{"item_id":"`+strconv.FormatInt(item, 10)+
-		`","outcome":"done","summary":"filed the draft"}`); !isToolErr(out) || !strings.Contains(out, "waits on the outbound draft filed for it") {
+		`","headline":"Finished the item","outcome":"done","summary":"filed the draft"}`); !isToolErr(out) || !strings.Contains(out, "waits on the outbound draft filed for it") {
 		t.Fatalf("complete while its draft is out: %s; want refused naming the draft", out)
 	}
 	if out := w.srv.dispatchAgentTool(w.ctx, w.agent, officers.ToolRelease, `{"item_id":"`+strconv.FormatInt(item, 10)+`"}`); !isToolErr(out) {

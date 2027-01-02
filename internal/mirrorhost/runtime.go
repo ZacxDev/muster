@@ -7,17 +7,20 @@ import (
 )
 
 // THE RUNTIME INTERFACE, HOST HALF: one implementation per agent CLI this
-// host knows — Claude Code and opencode — and every per-runtime decision the
+// host knows — Claude Code, opencode and Codex — and every per-runtime decision the
 // host makes goes through it, never through a comparison with a runtime's
 // name:
 //
 //   - DETECTION, SESSION RESOLUTION AND STATUS: LocatePanes (every runtime);
 //   - the RENDERED VIEW SOURCE: viewSource (Claude Code's transcript tail,
-//     opencode's server API), chosen by the window a watch names;
+//     opencode's server API, Codex's session file), chosen by the window a watch names;
 //   - the PROMPT CAPABILITY: answerer, for a runtime whose answers are its
-//     own (opencode's asks, by Msg.Runtime);
+//     own (opencode's asks and Codex's, by Msg.Runtime);
 //   - the PASTE GUARD: pasteGuard, a runtime whose panes the host's one
-//     typing path (typeInto) refuses (opencode).
+//     typing path (typeInto) refuses (opencode; Codex, but not to the
+//     Terminal view's box);
+//   - the GATED SEND: gatedSender, a runtime's own way to take a message
+//     (opencode's API, Codex's queue command).
 //
 // The server's half is mirror.RuntimeSpec; what muster may do with a
 // runtime's windows is its Caps there (mirror.LookupRuntime), and tests pin
@@ -26,8 +29,8 @@ import (
 
 // Runtime is one agent CLI this host knows.
 type Runtime interface {
-	// Name is the runtime's wire name: mirror.RuntimeClaude or
-	// mirror.RuntimeOpenCode.
+	// Name is the runtime's wire name: mirror.RuntimeClaude,
+	// mirror.RuntimeOpenCode or mirror.RuntimeCodex.
 	Name() string
 	// LocatePanes maps each of panes that this runtime CLAIMS — by the
 	// process running in it, never by #{pane_current_command} — to the agent
@@ -56,6 +59,19 @@ type viewSource interface {
 // names it), never by keys into Claude Code's picker.
 type answerer interface {
 	answer(h *hostSide, m mirror.Msg)
+	// form answers a request for the whole of an ask (mirror.TypeOpenCodeForm).
+	form(h *hostSide, m mirror.Msg)
+}
+
+// askForm answers a form request the way its runtime does (Msg.Runtime).
+func (h *hostSide) askForm(m mirror.Msg) {
+	if r, ok := runtimeNamed(m.Runtime); ok {
+		if a, ok := r.(answerer); ok {
+			a.form(h, m)
+			return
+		}
+	}
+	_ = h.send(mirror.Msg{Type: mirror.TypeOpenCodeFormed, ID: m.ID, Error: "no such ask"})
 }
 
 // pasteGuard is a Runtime whose panes the host paste guard refuses
@@ -67,6 +83,10 @@ type pasteGuard interface {
 	owns(rule string) bool
 	refusal() error
 	refusalKind() string
+	// terminalTypes reports whether the Terminal view's box may type into its
+	// panes all the same (typeIntoTerminal): the person is typing into the
+	// program they see. Every other door is refused.
+	terminalTypes() bool
 	// label is how the host's log names the runtime.
 	label() string
 }
@@ -75,7 +95,7 @@ type pasteGuard interface {
 // listing (routing a message, the paste guard, capabilities) ask them; the
 // guard asks them in THIS order. The runtimes that claim panes, with their
 // locators, are Tmux.runtimes.
-var knownRuntimes = []Runtime{claudeRuntime{}, openCodeRuntime{}}
+var knownRuntimes = []Runtime{claudeRuntime{}, openCodeRuntime{}, codexRuntime{}}
 
 // runtimeNamed is the known runtime called name.
 func runtimeNamed(name string) (Runtime, bool) {
@@ -139,6 +159,7 @@ func (openCodeRuntime) viewer(h *hostSide) (func(context.Context, mirror.Msg) bo
 // answer relays an answer to an opencode ask through the opencode server
 // (opencode_asks.go).
 func (openCodeRuntime) answer(h *hostSide, m mirror.Msg) { h.answerOpenCode(m) }
+func (openCodeRuntime) form(h *hostSide, m mirror.Msg)   { h.openCodeForm(m) }
 
 func (openCodeRuntime) shape(p procInfo) (string, bool) {
 	if openCodeShape(p) {
@@ -150,6 +171,7 @@ func (openCodeRuntime) shape(p procInfo) (string, bool) {
 func (openCodeRuntime) owns(rule string) bool { return rule == ruleOpenCode }
 func (openCodeRuntime) refusal() error        { return ErrOpenCodePane }
 func (openCodeRuntime) refusalKind() string   { return mirror.PasteRefusalOpenCode }
+func (openCodeRuntime) terminalTypes() bool   { return false }
 func (openCodeRuntime) label() string         { return "opencode" }
 
 // SourceProcess: an AgentPane found by its process alone, with no session
@@ -158,9 +180,9 @@ const SourceProcess = "process"
 
 // runtimes is t's runtimes that LOCATE panes, in the order they claim one:
 // Claude Code first, so a pane that runs both is the Claude window it always
-// was; then opencode.
+// was; then opencode, then Codex.
 func (t Tmux) runtimes() []Runtime {
-	return []Runtime{t.claudeRuntime(), t.openCodeRuntime()}
+	return []Runtime{t.claudeRuntime(), t.openCodeRuntime(), t.codexRuntime()}
 }
 
 func (t Tmux) openCodeRuntime() openCodeRuntime {
@@ -178,7 +200,7 @@ func attachAgents(windows []WindowInfo, procs map[int]procInfo, children map[int
 		var free []pane
 		for _, w := range windows {
 			if w.Claude == nil && w.Agent == nil {
-				free = append(free, pane{Session: w.Session, ID: w.Pane, PID: w.PanePID, TTY: w.TTY})
+				free = append(free, pane{Session: w.Session, ID: w.Pane, PID: w.PanePID, TTY: w.TTY, Dispatch: w.Dispatch})
 			}
 		}
 		if len(free) == 0 {

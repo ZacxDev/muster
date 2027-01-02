@@ -109,14 +109,23 @@ type InternalHTTPSettings struct {
 	PathPrefix       string `json:"path_prefix,omitempty"`
 	MaxResponseBytes int    `json:"max_response_bytes,omitempty"`
 	TimeoutSeconds   int    `json:"timeout_seconds,omitempty"`
+	// Methods narrows the methods a call may use to a subset of
+	// InternalHTTPMethods (e.g. ["GET"] for a read-only service); left out,
+	// every one of them.
+	Methods []string `json:"methods,omitempty"`
 }
 
 // InternalHTTP is one configured internal_http connector. It is a [Virtual]
 // (presented by WithVirtual) and it performs the calls ([InternalHTTP.Do]).
 type InternalHTTP struct {
-	name     string
-	base     *url.URL
-	prefix   string
+	name   string
+	base   *url.URL
+	prefix string
+	// methods are the methods a call may use (InternalHTTPSettings.Methods,
+	// or every one of InternalHTTPMethods); narrowed is whether the
+	// declaration named them (only then are they part of Destination).
+	methods  []string
+	narrowed bool
 	maxBytes int
 	timeout  time.Duration
 	token    string
@@ -172,7 +181,7 @@ func ParseInternalHTTP(raw string, getenv func(string) string) ([]*InternalHTTP,
 	dec.DisallowUnknownFields()
 	var decl []InternalHTTPSettings
 	if err := dec.Decode(&decl); err != nil {
-		return nil, fmt.Errorf("must be a JSON array of {\"name\", \"base_url\", \"path_prefix\", \"max_response_bytes\", "+
+		return nil, fmt.Errorf("must be a JSON array of {\"name\", \"base_url\", \"path_prefix\", \"methods\", \"max_response_bytes\", "+
 			"\"timeout_seconds\"} (the token is never declared here: it is %s<NAME>): %v", InternalHTTPTokenEnvPrefix, err)
 	}
 	seen := map[string]bool{}
@@ -222,6 +231,37 @@ func NewInternalHTTP(d InternalHTTPSettings, token string) (*InternalHTTP, error
 		return nil, fmt.Errorf("internal_http connector %q: path_prefix %q must be /segment/…/ (letters, digits, '.', '_', "+
 			"'~', '-'; no '.' or '..' segment), e.g. /v1/", name, prefix)
 	}
+	methods := InternalHTTPMethods
+	if d.Methods != nil {
+		if len(d.Methods) == 0 {
+			return nil, fmt.Errorf("internal_http connector %q: methods is one or more of %s, or left out for all of them",
+				name, strings.Join(InternalHTTPMethods, ", "))
+		}
+		named := map[string]bool{}
+		for _, m := range d.Methods {
+			m = strings.ToUpper(strings.TrimSpace(m))
+			known := false
+			for _, ok := range InternalHTTPMethods {
+				known = known || ok == m
+			}
+			if !known {
+				return nil, fmt.Errorf("internal_http connector %q: method %q is not one of %s", name, m,
+					strings.Join(InternalHTTPMethods, ", "))
+			}
+			if named[m] {
+				return nil, fmt.Errorf("internal_http connector %q: method %s is named twice", name, m)
+			}
+			named[m] = true
+		}
+		// in InternalHTTPMethods' order, so the fingerprint and every line
+		// naming them read the same however the declaration orders them
+		methods = nil
+		for _, m := range InternalHTTPMethods {
+			if named[m] {
+				methods = append(methods, m)
+			}
+		}
+	}
 	maxBytes := d.MaxResponseBytes
 	if maxBytes == 0 {
 		maxBytes = InternalHTTPDefaultMaxResponseBytes
@@ -246,7 +286,7 @@ func NewInternalHTTP(d InternalHTTPSettings, token string) (*InternalHTTP, error
 	if err := ValidateSecret(token); err != nil {
 		return nil, fmt.Errorf("internal_http connector %q: %s: %w", name, InternalHTTPTokenEnv(name), err)
 	}
-	ih := &InternalHTTP{name: name, base: base, prefix: prefix, maxBytes: maxBytes, timeout: timeout, token: token,
+	ih := &InternalHTTP{name: name, base: base, prefix: prefix, methods: methods, narrowed: d.Methods != nil, maxBytes: maxBytes, timeout: timeout, token: token,
 		red: newRedactor(secretForms(Connector{Scheme: SchemeBearer}, token))}
 	ih.client = &http.Client{
 		Timeout: timeout,
@@ -280,6 +320,18 @@ func (ih *InternalHTTP) BaseURL() string { return ih.base.String() }
 // PathPrefix is the configured path prefix.
 func (ih *InternalHTTP) PathPrefix() string { return ih.prefix }
 
+// Methods are the methods a call may use, in InternalHTTPMethods' order.
+func (ih *InternalHTTP) Methods() []string { return append([]string(nil), ih.methods...) }
+
+// MethodsText is Methods as a sentence's list: "GET", "GET and POST",
+// "GET, POST and DELETE".
+func (ih *InternalHTTP) MethodsText() string {
+	if len(ih.methods) == 1 {
+		return ih.methods[0]
+	}
+	return strings.Join(ih.methods[:len(ih.methods)-1], ", ") + " and " + ih.methods[len(ih.methods)-1]
+}
+
 // MaxResponseBytes is the response cap.
 func (ih *InternalHTTP) MaxResponseBytes() int { return ih.maxBytes }
 
@@ -291,12 +343,18 @@ func (ih *InternalHTTP) Timeout() time.Duration { return ih.timeout }
 const destinationPrefix = "internal_http:"
 
 // Destination is the fingerprint of where the connector's calls go: its base
-// URL and its path prefix. An approval records it (GrantScope) and
+// URL and its path prefix, and its methods when the declaration narrows them
+// (a declaration without `methods` keeps the fingerprint it had before the
+// field existed, so no grant re-opens on the upgrade). An approval records it (GrantScope) and
 // ReconcileGrant re-opens one recorded for another. It is a hash, so the grant
 // row and any line quoting it never carry the address itself. The token is
 // deliberately not in it: rotating the token changes no destination.
 func (ih *InternalHTTP) Destination() string {
-	sum := sha256.Sum256([]byte(ih.base.String() + "\n" + ih.prefix))
+	dest := ih.base.String() + "\n" + ih.prefix
+	if ih.narrowed {
+		dest += "\nmethods " + strings.Join(ih.methods, ",")
+	}
+	sum := sha256.Sum256([]byte(dest))
 	return destinationPrefix + hex.EncodeToString(sum[:12])
 }
 
@@ -544,11 +602,11 @@ func (ih *InternalHTTP) do(ctx context.Context, req InternalHTTPRequest) (Intern
 	res := InternalHTTPResult{MaxBytes: ih.maxBytes}
 	method := strings.ToUpper(strings.TrimSpace(req.Method))
 	allowed := false
-	for _, m := range InternalHTTPMethods {
+	for _, m := range ih.methods {
 		allowed = allowed || m == method
 	}
 	if !allowed {
-		return res, "-", 0, refusal("method", "method %q is not one of %s", req.Method, strings.Join(InternalHTTPMethods, ", "))
+		return res, "-", 0, refusal("method", "method %q is not one of %s", req.Method, strings.Join(ih.methods, ", "))
 	}
 	path, err := NormalizeInternalPath(ih.prefix, req.Path)
 	if err != nil {

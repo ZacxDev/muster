@@ -26,6 +26,11 @@ import (
 // The height cap is THIS function's (maxHeight, inline); a popover carries no
 // max-height class of its own, which this inline style would silently beat.
 //
+// 🔴 "THE VIEWPORT" IS THE PART A PERSON CAN SEE: the visual viewport
+// (keyboardViewportJS), not innerHeight. A keyboard that overlays the page
+// (iOS) shrinks only the visual viewport, and a menu placed by innerHeight
+// ran on under it. A menu marked MenuFillAttr takes that whole height.
+//
 // 🔴 IT RE-PLACES WHENEVER THE MENU CAN HAVE MOVED, GROWN, OR LOST ITS POSITION,
 // NOT ONLY ON OPEN. Three separate causes, each with its own observer because
 // no one of them sees the others:
@@ -90,6 +95,14 @@ func floatingMenuScript() g.Node { return staticScript(floatingMenuScriptSrc) }
 // floating menu they start in (see above).
 const MenuKeepOpenAttr = "data-menu-keep-open"
 
+// MenuFillAttr, on an open menu, places it over the whole VISIBLE height from
+// its top (over its trigger) instead of on one side of the trigger: what a
+// model search sets while it is typed into and the menu could not hold it
+// whole (openRouterPickScript) — with a phone's keyboard open, the side of the
+// "+" that the menu was given left its field at the very bottom and its
+// matches below the screen.
+const MenuFillAttr = "data-menu-fill"
+
 // floatingMenuScriptSrc is the path floatingMenuScript's code is served at, /static/js/floating-menu.js (static_script.go).
 var floatingMenuScriptSrc = staticJS("floating-menu", `
 (function () {
@@ -102,16 +115,29 @@ var floatingMenuScriptSrc = staticJS("floating-menu", `
     if (m.hasAttribute('data-menu-open')) return true;
     try { return m.matches(':popover-open'); } catch (e) { return false; }
   }
+`+keyboardViewportJS+`
+  // seen is the part of the layout viewport a person can see: its top and
+  // bottom in layout pixels. An on-screen keyboard that only overlays the page
+  // (iOS) shrinks the visual viewport and never innerHeight, so a menu placed
+  // by innerHeight alone ran on under the keyboard (kbMeasure). Under a pinch
+  // zoom, the layout viewport as before.
+  function seen() {
+    var vh = window.innerHeight, k = kbMeasure(kbWin());
+    if (!k) return { top: 0, bottom: vh };
+    var bottom = Math.min(vh, k.bottom);
+    return { top: Math.max(0, bottom - k.h), bottom: bottom };
+  }
   function place(m) {
     if (!m || !m.id || !isOpen(m)) return;
     var t = document.querySelector('[popovertarget="' + m.id + '"], [data-menu-trigger="' + m.id + '"]');
     if (!t) return;
     var r = t.getBoundingClientRect();
-    var vw = document.documentElement.clientWidth, vh = window.innerHeight;
+    var view = seen();
+    var vw = document.documentElement.clientWidth, vh = view.bottom, vtop = view.top;
     m.style.position = 'fixed';
     m.style.inset = 'auto';
     m.style.margin = '0';
-    m.style.maxHeight = (vh - 2 * EDGE) + 'px';
+    m.style.maxHeight = (vh - vtop - 2 * EDGE) + 'px';
     m.style.overflowY = 'auto';
     var w = m.offsetWidth, h = m.offsetHeight;
     // Right edges aligned (a trigger at the right of its row), or — for a
@@ -120,7 +146,15 @@ var floatingMenuScriptSrc = staticJS("floating-menu", `
     // viewport.
     var x = m.getAttribute('data-menu-align') === 'start' ? r.left : r.right - w;
     var left = Math.max(EDGE, Math.min(x, vw - w - EDGE));
-    var below = vh - EDGE - (r.bottom + GAP), above = r.top - GAP - EDGE;
+    // FILLING (MenuFillAttr): the whole visible height from its top, over its
+    // trigger — the side of the trigger it would take could not hold it.
+    if (m.hasAttribute('`+MenuFillAttr+`')) {
+      m.style.left = left + 'px';
+      m.style.top = (vtop + EDGE) + 'px';
+      m.style.visibility = 'visible';
+      return;
+    }
+    var below = vh - EDGE - (r.bottom + GAP), above = r.top - GAP - EDGE - vtop;
     var top;
     if (h <= below) {
       top = r.bottom + GAP;
@@ -133,7 +167,7 @@ var floatingMenuScriptSrc = staticJS("floating-menu", `
       h = m.offsetHeight;
       top = below >= above ? r.bottom + GAP : r.top - GAP - h;
     } else {
-      top = Math.max(EDGE, vh - h - EDGE);
+      top = Math.max(vtop + EDGE, vh - h - EDGE);
     }
     m.style.left = left + 'px';
     m.style.top = top + 'px';
@@ -191,12 +225,18 @@ var floatingMenuScriptSrc = staticJS("floating-menu", `
   });
   window.addEventListener('resize', placeAll);
   document.addEventListener('scroll', placeAll, { capture: true, passive: true });
+  // A keyboard opening or closing over the page (seen above).
+  var kv = kbWin().visualViewport;
+  if (kv) {
+    kv.addEventListener('resize', placeAll);
+    kv.addEventListener('scroll', placeAll);
+  }
   document.addEventListener('htmx:beforeRequest', function (e) {
     var el = e.target;
     // A request that only fills the menu itself (the OpenRouter model
     // search's matches, data-menu-keep-open) keeps it open: closing it would
     // hide the very answer it asked for.
-    if (el && el.closest && el.closest('[` + MenuKeepOpenAttr + `]')) return;
+    if (el && el.closest && el.closest('[`+MenuKeepOpenAttr+`]')) return;
     var m = el && el.closest && el.closest('[data-floating-menu]');
     if (m && isOpen(m)) { try { m.hidePopover(); } catch (err) {} }
   });

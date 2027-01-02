@@ -15,9 +15,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/ZacxDev/muster/internal/agentgateway"
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/ccpool"
 	"github.com/ZacxDev/muster/internal/jobs"
+	"github.com/ZacxDev/muster/internal/repeatlog"
 )
 
 // THE MACHINE JOB API (internal/jobs, migration 0037): an external orchestrator
@@ -525,8 +527,12 @@ func (k *keyedLocks) lock(key string) func() {
 // not tried again for the rest of blocked: every worker on that account would
 // get the same answer. It reports whether a worker is now off its account —
 // moved by this call, or found already moved by another server. When none
-// moves it logs ONE line naming why each worker tried was not.
+// moves it logs ONE line naming why each worker tried was not — once per
+// (owner, pool) until that line changes, a worker of the pool is moved, or
+// repeatlog.Every passes: with every account cooling, every submission lands
+// here and the line flooded the log for days (2026-12-03).
 func (s *Server) failoverBlockedWorker(ctx context.Context, pool string, blocked []blockedWorker) bool {
+	scope := strconv.FormatInt(callerID(ctx), 10) + "/" + pool
 	noTarget := map[string]bool{}
 	var why []string
 	for _, b := range blocked {
@@ -542,6 +548,7 @@ func (s *Server) failoverBlockedWorker(ctx context.Context, pool string, blocked
 			"a submission to worker pool "+strconv.Quote(pool)+" found every worker's Claude account unusable")
 		release()
 		if res.Moved {
+			s.poolNoFailoverLog.Reset(scope)
 			s.logger.Printf("jobs: pool %q: worker %s failed over from %s to %s (its account %s) so the job is not refused",
 				pool, b.a.Name, b.a.CCAccount, res.To, b.failure)
 			return true
@@ -552,7 +559,10 @@ func (s *Server) failoverBlockedWorker(ctx context.Context, pool string, blocked
 		why = append(why, b.a.Name+" ("+res.Why+")")
 	}
 	if len(why) > 0 {
-		s.logger.Printf("jobs: pool %q: no worker failed over: %s", pool, strings.Join(why, "; "))
+		line := fmt.Sprintf("jobs: pool %q: no worker failed over: %s", pool, strings.Join(why, "; "))
+		if ok, n := s.poolNoFailoverLog.Allow(scope, line, s.jobClock()); ok {
+			s.logger.Print(line + repeatlog.Note(n))
+		}
 	}
 	return false
 }
@@ -1006,6 +1016,9 @@ type ownJob struct {
 	// call on a job runs under it (row-level security).
 	ctx     context.Context
 	started bool
+	// hold is the started_at this process's last Start of the job returned
+	// (markHeld): what its Finish names. Zero until a Start has returned.
+	hold time.Time
 	// adopted: taken from the queue, not accepted by this process (adopt).
 	adopted bool
 }
@@ -1062,6 +1075,15 @@ func (o *ownJobs) markStarted(id int64) {
 	}
 }
 
+// markHeld records the started_at a Start of job id by this process returned.
+func (o *ownJobs) markHeld(id int64, startedAt time.Time) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if j, ok := o.m[id]; ok {
+		j.hold = startedAt
+	}
+}
+
 func (o *ownJobs) drop(id int64) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -1090,11 +1112,20 @@ func (s *Server) FailOwnJobs(timeout time.Duration) int {
 		id      int64
 		ctx     context.Context
 		started bool
+		hold    time.Time
 	}
 	s.ownJobs.mu.Lock()
 	var list []pending
 	for id, j := range s.ownJobs.m {
-		list = append(list, pending{id, j.ctx, j.started})
+		// 🔴 A JOB TAKEN FROM THE QUEUE AND NOT STARTED HERE IS LEFT QUEUED for
+		// another server, as runJob's stopping check leaves it: it was not
+		// accepted here, and it may be one an account failover re-queued after
+		// its turn ran elsewhere, which ShutdownQueuedError ("nothing was sent")
+		// would misdescribe.
+		if j.adopted && !j.started {
+			continue
+		}
+		list = append(list, pending{id, j.ctx, j.started, j.hold})
 	}
 	s.ownJobs.mu.Unlock()
 	deadline := time.Now().Add(timeout)
@@ -1107,13 +1138,17 @@ func (s *Server) FailOwnJobs(timeout time.Duration) int {
 		ctx, cancel := context.WithDeadline(context.WithoutCancel(p.ctx), deadline)
 		var ok bool
 		var err error
-		if !p.started {
-			// 🔴 A JOB THIS PROCESS NEVER STARTED IS FAILED ONLY WHILE IT IS
+		if p.hold.IsZero() {
+			// 🔴 A JOB THIS PROCESS HOLDS NO START OF IS FAILED ONLY WHILE IT IS
 			// STILL QUEUED: the queue is the table (jobs_queue.go), so another
 			// process may have started it since, and its run is not ours to end.
+			// That includes a job whose Start is still in flight (started, no
+			// hold yet): if that Start wins, the deadline reaper ends the job.
 			ok, err = s.ext.Jobs.FinishQueued(ctx, p.id, jobs.Failed(jobs.ReasonInterrupted, msg))
 		} else {
-			ok, err = s.ext.Jobs.Finish(ctx, p.id, jobs.Failed(jobs.ReasonInterrupted, msg))
+			// Fenced on this process's own start (jobs.Store.Finish), so a job
+			// another server has started again since is left to that server.
+			ok, err = s.ext.Jobs.Finish(ctx, p.id, p.hold, jobs.Failed(jobs.ReasonInterrupted, msg))
 		}
 		cancel()
 		switch {
@@ -1264,15 +1299,17 @@ func (s *Server) runJob(ctx context.Context, j jobs.Job) {
 	}()
 	release := s.jobLanes.lock(j.AgentID)
 	defer release()
-	// held: this runner has started the job (Start succeeded), and so holds it
-	// until its outcome is recorded, an account failover's re-queue included.
+	// hold: the started_at of this runner's last Start of the job (zero until
+	// one succeeded). The runner holds the job from then until its outcome is
+	// recorded, an account failover's re-queue included.
 	//
 	// 🔴 UNTIL THEN THE JOB IS THE TABLE'S, NOT THIS RUNNER'S: another server
 	// may have started it since this one read it. Every outcome written before
 	// Start is therefore FinishQueued, which changes nothing once the job has
 	// started anywhere; an unconditional Finish there would end the winner's
-	// running job and drop its real result.
-	held := false
+	// running job and drop its real result. After Start, Finish names the hold,
+	// so a job another server has started again since is not ours to end either.
+	var hold time.Time
 	finish := func(o jobs.Outcome) {
 		pause := s.jobFinishBackoff
 		if pause <= 0 {
@@ -1280,14 +1317,22 @@ func (s *Server) runJob(ctx context.Context, j jobs.Job) {
 		}
 		for attempt := 1; ; attempt++ {
 			fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jobFinishTimeout)
+			var ok bool
 			var err error
-			if held {
-				_, err = s.ext.Jobs.Finish(fctx, j.ID, o)
+			if !hold.IsZero() {
+				ok, err = s.ext.Jobs.Finish(fctx, j.ID, hold, o)
 			} else {
-				_, err = s.ext.Jobs.FinishQueued(fctx, j.ID, o)
+				ok, err = s.ext.Jobs.FinishQueued(fctx, j.ID, o)
 			}
 			cancel()
 			if err == nil {
+				if !ok && !hold.IsZero() {
+					// 🔴 THIS RUNNER'S OUTCOME IS LOST, and says so: the job ended
+					// already (the reaper, a shutdown) or another server started it
+					// again. Status and reason only, never the outcome's text.
+					s.logger.Printf("jobs: %d: outcome %s/%s not recorded: this runner no longer holds the job "+
+						"(another server started it again, or it already ended)", j.ID, o.Status, o.Reason)
+				}
 				return
 			}
 			if attempt >= jobFinishAttempts {
@@ -1347,7 +1392,7 @@ func (s *Server) runJob(ctx context.Context, j jobs.Job) {
 	// Marked BEFORE the row moves, so a shutdown racing the move reports the
 	// cautious "the agent may have done the work", never "nothing was sent".
 	s.ownJobs.markStarted(j.ID)
-	started, err := s.ext.Jobs.Start(ctx, j.ID, a.CCAccount, sess.ID)
+	startedAt, started, err := s.ext.Jobs.Start(ctx, j.ID, a.CCAccount, sess.ID)
 	if err != nil {
 		s.logger.Printf("jobs: %d: start: %v", j.ID, err)
 		finish(jobs.Failed(jobs.ReasonInternal, "could not mark the job running"))
@@ -1357,7 +1402,8 @@ func (s *Server) runJob(ctx context.Context, j jobs.Job) {
 		// Not queued any more: something else already finished it.
 		return
 	}
-	held = true
+	hold = startedAt
+	s.ownJobs.markHeld(j.ID, hold)
 	for {
 		jctx, cancel := context.WithTimeout(ctx, s.jobTimeout(j))
 		o := s.runJobTurn(jctx, a, sess, j)
@@ -1372,7 +1418,7 @@ func (s *Server) runJob(ctx context.Context, j jobs.Job) {
 			return
 		}
 		a = next
-		started, err := s.ext.Jobs.Start(ctx, j.ID, a.CCAccount, sess.ID)
+		startedAt, started, err := s.ext.Jobs.Start(ctx, j.ID, a.CCAccount, sess.ID)
 		if err != nil {
 			s.logger.Printf("jobs: %d: start again after an account failover: %v", j.ID, err)
 			finish(jobs.Failed(jobs.ReasonInternal, "could not mark the job running again after its agent's account failover"))
@@ -1381,6 +1427,8 @@ func (s *Server) runJob(ctx context.Context, j jobs.Job) {
 		if !started {
 			return
 		}
+		hold = startedAt
+		s.ownJobs.markHeld(j.ID, hold)
 	}
 }
 
@@ -1451,16 +1499,29 @@ func (s *Server) runJobTurn(ctx context.Context, a agents.Agent, sess agents.Cha
 	// Held open for the outcome watchdog while it runs (a long job is working,
 	// not silent), and judged as nothing: a job's reply is its result.
 	var reply string
+	sentAt := time.Now()
 	for retry := 0; ; retry++ {
 		var err error
+		began := s.now()
 		reply, err = func() (string, error) {
 			defer s.OutcomeHold(a)()
 			return s.ext.Gateway.Chat(turnCtx, a, sess.SessionKey, j.Prompt, nil)
 		}()
+		// A job is a chief turn that never passes the chief turn recorder:
+		// its answer is the chief's recovery all the same (chiefTurnAnswered).
+		if err == nil {
+			s.jobChiefAnswered(store, a, began, reply)
+		}
 		if reply != "" {
 			_, _ = s.ext.Agents.AddChatMessage(store, agents.ChatMessage{AgentID: a.ID, SessionID: sess.ID, Role: "assistant", Content: reply})
 		}
 		o = jobs.Classify(reply, err, expired())
+		if agentgateway.Unsent(err) == agentgateway.UnsentNotReady && time.Since(sentAt) < orDuration(s.jobNotReadyWait, JobNotReadyWait) &&
+			waitOut(ctx, orDuration(s.jobNotReadyPoll, JobNotReadyPoll)) {
+			s.logger.Printf("jobs: %d: %s's session was not ready and nothing was typed; sending the job's turn again: %s", j.ID, a.Name, o.Error)
+			retry-- // not one of the rate limit's retries
+			continue
+		}
 		if !transientRateLimit(o) || retry >= JobRateLimitRetries || !s.waitJobRateLimit(ctx, retry) {
 			break
 		}
@@ -1504,6 +1565,37 @@ func (s *Server) runJobTurn(ctx context.Context, a agents.Agent, sess agents.Cha
 	return o
 }
 
+// A job's turn refused `not_ready` is sent again: the refusal is ccd's typed
+// one, given BEFORE it types anything (agentgateway.Unsent), so the job cannot
+// run twice. A session that is starting, or whose CLI ccd is restarting because
+// it never connected to muster's tools (cmd/ccd toolgate.go), is ready within
+// seconds. Every JobNotReadyPoll until JobNotReadyWait after the first send, or
+// the job's own timeout; then the job fails not_ready.
+const (
+	JobNotReadyWait = 3 * time.Minute
+	JobNotReadyPoll = 5 * time.Second
+)
+
+// orDuration is d, or def when d is not set.
+func orDuration(d, def time.Duration) time.Duration {
+	if d > 0 {
+		return d
+	}
+	return def
+}
+
+// waitOut waits d out; false when ctx ended first.
+func waitOut(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
 // A job's turn that fails with a TRANSIENT rate limit — rate_limited that is
 // not the account's usage limit (jobs.Outcome.AccountFailure empty: no
 // usage_limit mark, not the limit menu's 409) — is sent again on the SAME
@@ -1531,18 +1623,7 @@ func transientRateLimit(o jobs.Outcome) bool {
 // transient rate limit, and reports false when ctx (the job's timeout) ended
 // first.
 func (s *Server) waitJobRateLimit(ctx context.Context, retry int) bool {
-	wait := s.jobRateLimitBackoff
-	if wait <= 0 {
-		wait = JobRateLimitBackoff
-	}
-	t := time.NewTimer(wait << retry)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-t.C:
-		return true
-	}
+	return waitOut(ctx, orDuration(s.jobRateLimitBackoff, JobRateLimitBackoff)<<retry)
 }
 
 // JobModelUnconfirmedError is a model job's error when its turn's answer did

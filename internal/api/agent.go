@@ -51,8 +51,19 @@ func (s *Server) requireAgentToken(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		ctx := context.WithValue(r.Context(), agentCtxKey{}, a)
+		if s.codexAgentModel(a) != "" {
+			// 🔴 Codex asks its owner before it writes to an outside tracker, and nothing asks
+			// here: such a write is refused (queueIfReference), and the tool does ask.
+			ctx = context.WithValue(ctx, localTaskOnlyKey{}, true)
+		}
 		s.admit(w, r.WithContext(ctx), next, p)
 	}
+}
+
+// agentTaskWentUpstream answers a write that requireAgentToken's mark refused.
+func (s *Server) agentTaskWentUpstream(w http.ResponseWriter) {
+	s.writeJSON(w, http.StatusForbidden, map[string]any{"error": "this task belongs to an outside tracker, and an agent that runs Codex writes there only once " +
+		"its owner confirms it: use muster's task_comment or task_set_status tool, which asks them. Nothing was written"})
 }
 
 // agentFromContext returns the agent attached by requireAgentToken.
@@ -119,6 +130,10 @@ func (s *Server) handleAgentTaskComment(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			s.writeJSON(w, http.StatusNotFound, map[string]any{"error": "task not found"})
+			return
+		}
+		if errors.Is(err, errTaskWentUpstream) {
+			s.agentTaskWentUpstream(w)
 			return
 		}
 		s.logger.Printf("agent: comment task %d: %v", id, err)
@@ -195,6 +210,10 @@ func (s *Server) handleAgentTaskStatus(w http.ResponseWriter, r *http.Request) {
 			s.writeJSON(w, http.StatusNotFound, map[string]any{"error": "task not found"})
 			return
 		}
+		if errors.Is(err, errTaskWentUpstream) {
+			s.agentTaskWentUpstream(w)
+			return
+		}
 		s.logger.Printf("agent: set status task %d: %v", id, err)
 		s.writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "could not update status"})
 		return
@@ -255,6 +274,12 @@ func toolErr(format string, args ...any) string {
 // 🔴 A confirmed step-up call's wake never relays a refusal carrying it
 // (stepUpToolRefusal), whatever its tool's entry in stepUpRefusalRelay says.
 const toolErrOutsideTextKey = "outside_text"
+
+// toolErrOwnTextKey marks a tool refusal whose "error" is muster's own words
+// plus the owner's own host's fixed text (spawnRefusal's, for a host's
+// refusal of a start): the only refusals a stepUpRelayOwnMarked tool's
+// confirmed step-up call relays to its session (stepUpToolRefusal).
+const toolErrOwnTextKey = "own_text"
 
 // toolErrOutsideText is toolErr for a refusal that quotes an outside party's
 // free text: the same {error}, plus toolErrOutsideTextKey: true.
@@ -352,9 +377,8 @@ type agentTool struct {
 	// officer.
 	officerOnly bool
 	// personChiefOnly: offered to, and callable by, a PERSON's chief alone —
-	// never a team's (the fleet tools: "a team's chief gets none of these tools
-	// in v1"). Enforced in the listing (toolsFor) and again at the call
-	// (dispatchFleetTool).
+	// never a team's. Enforced in the listing (toolsFor) and again at the call
+	// (each tool's own handler).
 	personChiefOnly bool
 }
 
@@ -449,6 +473,11 @@ func (s *Server) agentTools() []agentTool {
 		for _, d := range focusToolDefs(s.ext.FleetDigest) {
 			tools = append(tools, agentTool{def: d, mcp: true, chiefOnly: true})
 		}
+		// fleet_find (fleet_find.go): which live session is on a named repo,
+		// pull request, branch or task, from identifiers muster recorded — the
+		// focus tools' exact sibling, offered with them. Chief-only and on MCP
+		// for their reasons; it reads the owner's whole fleet and calls no model.
+		tools = append(tools, agentTool{def: fleetFindToolDef(), mcp: true, chiefOnly: true})
 		// sessions_overview (sessions_overview.go): what every live session is
 		// doing now, transcripts included. Chief-only and on MCP for the focus
 		// tools' reasons; it reads the owner's whole fleet.
@@ -458,6 +487,11 @@ func (s *Server) agentTools() []agentTool {
 		// about from its view (view_chief.go). Chief-only and on MCP for the
 		// overview's reasons; read-only.
 		tools = append(tools, agentTool{def: sessionContextToolDef(), mcp: true, chiefOnly: true})
+		// session_rename (session_rename.go): the chief renames one of its
+		// owner's sessions through the routes' own writer, applied at once.
+		// Chief-only and on MCP for session_context's reasons; a PERSON's
+		// chief's only: no one renames a team's agent from its page.
+		tools = append(tools, agentTool{def: sessionRenameToolDef(), mcp: true, chiefOnly: true, personChiefOnly: true})
 		// user_messages (user_messages.go): the owner's own messages to many
 		// sessions, each with what came of it. Chief-only and on MCP for the
 		// overview's reasons; read-only.
@@ -467,15 +501,15 @@ func (s *Server) agentTools() []agentTool {
 		// reasons; it reads the owner's whole fleet.
 		tools = append(tools, agentTool{def: fleetReportToolDef(), mcp: true, chiefOnly: true})
 	}
-	// Fleet proposals (fleet_actions.go), only with
-	// MUSTER_FLEET_ORCHESTRATION=propose: the chief proposes what to send
-	// its owner's sessions; only the owner's tap on the card sends it.
-	// Chief-only and on MCP, like the focus tools: they reach the owner's
-	// whole fleet.
-	if s.fleetProposeOn() {
-		for _, d := range fleetWriteToolDefs() {
-			tools = append(tools, agentTool{def: d, mcp: true, chiefOnly: true, personChiefOnly: true})
-		}
+	// session_arc (session_arc.go), only with MUSTER_FLEET_CAIRN on: which
+	// recorded Cairn arc one of the owner's sessions belongs to, read by the
+	// session's own host. Chief-only and on MCP for session_context's reasons;
+	// a PERSON's chief's only: a team host's arcs are a later decision.
+	if s.ext.FleetCairn && s.ext.Mirror != nil {
+		tools = append(tools, agentTool{def: sessionArcToolDef(), mcp: true, chiefOnly: true, personChiefOnly: true})
+		// session_cairn_search (session_cairn_search.go): the same gate and
+		// audience — one of the owner's sessions' store, searched by its host.
+		tools = append(tools, agentTool{def: sessionCairnSearchToolDef(), mcp: true, chiefOnly: true, personChiefOnly: true})
 	}
 	// Session routing (session_routes.go), only with MUSTER_SESSION_ROUTING on,
 	// with or without plugins: the chief hands a mirrored session the owner's
@@ -487,6 +521,13 @@ func (s *Server) agentTools() []agentTool {
 		// route_many (route_many.go): one owner request to several sessions,
 		// answered in one digest. MCP only: it is always owner_asked.
 		tools = append(tools, agentTool{def: routeManyToolDef(), mcp: true, mcpOnly: true, chiefOnly: true})
+		// call_invite (call_invite.go): pull one of the owner's sessions into
+		// the HQ call the chief is in. Only with the connector store, whose
+		// owner's `hq` connector checks the invite with HQ. MCP only: only a
+		// Claude Code chief has the hq server whose call it joins.
+		if s.ext.Connectors != nil {
+			tools = append(tools, agentTool{def: callInviteToolDef(), mcp: true, mcpOnly: true, chiefOnly: true})
+		}
 	}
 	// Task routing (task_routing.go), only with MUSTER_TASK_ROUTING on: the
 	// chief decides what happens to a task a plugin handed it — the attention
@@ -501,6 +542,13 @@ func (s *Server) agentTools() []agentTool {
 		// agent_dispatch, chief-only and on MCP like it.
 		if chiefDispatchOn(s.ext) {
 			tools = append(tools, agentTool{def: reposListToolDef(), mcp: true, chiefOnly: true})
+			// chief_slots_card (chief_slots_card.go): the owner's card of the
+			// agents holding the chief's live slots, each with the owner's
+			// Stop. It only raises the card. Chief-only and on MCP, with
+			// agent_dispatch.
+			if s.ext.Attention != nil {
+				tools = append(tools, agentTool{def: chiefSlotsToolDef(), mcp: true, chiefOnly: true})
+			}
 		}
 		// succession_propose (succession.go): the chief proposes a session that
 		// continues the one its owner asked about from its view; only the owner's
@@ -528,6 +576,9 @@ func (s *Server) agentTools() []agentTool {
 		for _, d := range taskToolDefs() {
 			tools = append(tools, agentTool{def: d, mcp: true})
 		}
+		// task_attach (task_attach.go): files onto the task the agent was
+		// started for. Not the chief's: it was started for no task.
+		tools = append(tools, agentTool{def: taskAttachToolDef(s.askUploadsOff() == ""), mcp: true, notChief: true})
 		for _, d := range chiefAttentionToolDefs() {
 			tools = append(tools, agentTool{def: d, mcp: true, chiefOnly: true})
 		}
@@ -610,17 +661,42 @@ func (s *Server) toolsFor(ctx context.Context, a agents.Agent) []agentTool {
 			if !officer || !s.officerToolServed(o, t.def.Name) {
 				continue
 			}
+			// officer_propose_instructions: only to a call from its owner's
+			// chat (officers.OperatorChatOnlyTool) — never the primary, which
+			// works the queue and reads outside content
+			if officers.OperatorChatOnlyTool(t.def.Name) {
+				if _, ok := operatorChatUserOf(ctx, o); !ok {
+					continue
+				}
+			}
 			// officer_post_draft: also its type's outbound_drafts grant, read now
-			if (t.def.Name == officers.ToolPostDraft || t.def.Name == officers.ToolContentDue) && !s.officerOutboundGranted(ctx, o) {
+			if (t.def.Name == officers.ToolPostDraft || t.def.Name == officers.ToolContentDue || t.def.Name == officers.ToolPostReadback || t.def.Name == officers.ToolPostMetrics || t.def.Name == officers.ToolScoreboard) && !s.officerOutboundGranted(ctx, o) {
 				continue
 			}
 			// the contact tools: also its type's contacts grant, read now
 			if isContactTool(t.def.Name) && !s.officerContactsGranted(ctx, o) {
 				continue
 			}
+			// officer_page_publish: only while pages are on (its page is in
+			// the pages store; officer_page.go refuses it otherwise)
+			if t.def.Name == officers.ToolPagePublish && !s.pagesOn() {
+				continue
+			}
+			// officer_task_create and officer_task_handoff: only while
+			// muster's tasks store is on (each refuses otherwise)
+			if isOfficerTaskTool(t.def.Name) && !s.officerTasksOn() {
+				continue
+			}
 			// the definition as o's pool is offered it (officer_complete's
 			// outcomes and investigation differ per pool)
 			t.def = officerToolDefFor(o, t.def)
+		}
+		// attention_ask, as a builtin officer's instance is offered it: with
+		// the ask contract's properties (officer_ask_contract.go)
+		if t.def.Name == attentionAskTool {
+			if o, _, officer := s.officerOf(a); officer && o.IsBuiltin() {
+				t.def = withAskContractProps(t.def)
+			}
 		}
 		if t.chiefOnly || t.notChief {
 			decide()
@@ -637,6 +713,21 @@ func (s *Server) toolsFor(ctx context.Context, a agents.Agent) []agentTool {
 			if team {
 				continue
 			}
+		}
+		// page_get and page_list say they read every page the owner can only
+		// to the acting chief, the one caller they do so for (page_tools.go
+		// pageReadsOwners); the mirror door, which cannot tell its sessions
+		// apart in a listing, says so conditionally instead.
+		if t.def.Name == pageGetTool || t.def.Name == pageListTool {
+			if decide(); acting {
+				t.def = withPageChiefReadNote(t.def)
+			}
+		}
+		// The fleet-wide reads say they carry arc lines only under the
+		// predicate the lines themselves are shown by (fleet_arc.go:
+		// fleetArcsOn — the flag on, and not a team's principal).
+		if fleetArcsToolDescribed[t.def.Name] && s.ext.Mirror != nil && s.fleetArcsOn(ctx) {
+			t.def = withFleetArcsNote(t.def)
 		}
 		out = append(out, t)
 	}
@@ -958,18 +1049,29 @@ func (s *Server) gatewayTurn(ctx context.Context, a agents.Agent, sessionKey, te
 	// `muster chief ask`'s turn too (countSessionTurn). Deferred before the
 	// telemetry, so it ends after the turn's usage row is written (chatTurn).
 	defer s.countSessionTurn(a, sessionKey)()
+	// The primary on OpenRouter: the same check as chatTurn's
+	// (guardPrimaryTurn, chief_primary_model.go), so `muster chief ask` is
+	// never sent where the spend door would refuse it either.
+	finishPrimary, err := s.guardPrimaryTurn(ctx, a, sessionKey)
+	if err != nil {
+		return "", err
+	}
+	// Applied at each return, never deferred: the usage recorder (deferred
+	// below) must see a re-queued turn as re-queued (chatTurn's note).
 	var emit agents.StreamEmit
 	if ctx2, usage := s.beginChiefTurnUsage(ctx, a, sessionKey); usage != nil {
 		ctx, emit = ctx2, usage.observe(nil)
-		defer func() { usage.finish(ctx, err) }()
+		defer func() { usage.finish(ctx, reply, err) }()
 	}
 	ctx, endRecord := s.beginTurnRecord(ctx, a.ID)
 	defer endRecord()
 	tctx, tt, ok := s.gatewayTurnTools(withTurnSession(ctx, sessionKey), a, via)
 	if !ok {
-		return s.ext.Gateway.Chat(ctx, a, sessionKey, text, nil)
+		reply, err = s.ext.Gateway.Chat(ctx, a, sessionKey, text, nil)
+		return reply, finishPrimary(err)
 	}
-	return s.runTurnWithTools(tctx, a, sessionKey, text, tt, emit)
+	reply, err = s.runTurnWithTools(tctx, a, sessionKey, text, tt, emit)
+	return reply, finishPrimary(err)
 }
 
 // AgentToolDispatch returns the dispatch closure executing a worker's tool calls
@@ -984,7 +1086,10 @@ func (s *Server) AgentToolDispatch(ctx context.Context, a agents.Agent) agents.T
 	}
 }
 
-func (s *Server) dispatchAgentTool(ctx context.Context, a agents.Agent, name, arguments string) string {
+func (s *Server) dispatchAgentTool(ctx context.Context, a agents.Agent, name, arguments string) (out string) {
+	// What it does in a plugin message's turn (chief_turn_acts.go).
+	s.takeBackLateCall(ctx, a, arguments)
+	defer func() { s.noteTurnAct(ctx, a, name, arguments, out) }()
 	arg := func(v any) error { return json.Unmarshal([]byte(orEmptyJSON(arguments)), v) }
 	// 🔴 THE CHIEF-ONLY RE-CHECK. The listing already leaves a chief-only tool out
 	// for any other agent, but a gateway runtime can call a name it was not
@@ -1012,6 +1117,14 @@ func (s *Server) dispatchAgentTool(ctx context.Context, a agents.Agent, name, ar
 	// officer's instance, and bound to the caller's own officer (officers.go).
 	if text, ok := s.dispatchOfficerTool(ctx, a, name, arguments); ok {
 		return text
+	}
+	if isChiefOfficerTool(name) {
+		// Re-checked at the call: a gateway runtime can name a tool it was
+		// never offered.
+		if s.officerStore == nil || s.featureOff(features.Officers) {
+			return toolErr("unknown tool %q", name)
+		}
+		return s.dispatchChiefOfficerTool(ctx, a, name, arguments)
 	}
 	switch name {
 	case agentReportDoneTool:
@@ -1090,13 +1203,6 @@ func (s *Server) dispatchAgentTool(ctx context.Context, a agents.Agent, name, ar
 		return s.toolReplyDraft(ctx, a, arguments)
 	case pluginMessageSettleToolName:
 		return s.toolPluginMessageSettle(ctx, a, arguments)
-	case chiefOfficersListTool, chiefOfficerReadTool, chiefOfficerMessageTool, chiefOfficerControlTool, chiefOfficerScheduleTool, chiefOfficerCardTool:
-		// Re-checked at the call: a gateway runtime can name a tool it was
-		// never offered.
-		if s.officerStore == nil || s.featureOff(features.Officers) {
-			return toolErr("unknown tool %q", name)
-		}
-		return s.dispatchChiefOfficerTool(ctx, a, name, arguments)
 	case officerSpawnShareTool:
 		if s.spawnLender == nil || s.featureOff(features.Officers) {
 			return toolErr("unknown tool %q", name)
@@ -1111,10 +1217,18 @@ func (s *Server) dispatchAgentTool(ctx context.Context, a agents.Agent, name, ar
 		return s.toolFleetList(ctx, arguments)
 	case focusSearchToolName:
 		return s.toolFocusSearch(ctx, arguments)
+	case fleetFindToolName:
+		return s.toolFleetFind(ctx, a, arguments)
 	case sessionsOverviewToolName:
 		return s.toolSessionsOverview(ctx, a, arguments)
 	case sessionContextToolName:
 		return s.toolSessionContext(ctx, arguments)
+	case sessionArcToolName:
+		return s.toolSessionArc(ctx, a, arguments)
+	case sessionCairnSearchToolName:
+		return s.toolSessionCairnSearch(ctx, a, arguments)
+	case sessionRenameToolName:
+		return s.toolSessionRename(ctx, a, arguments)
 	case userMessagesToolName:
 		return s.toolUserMessages(ctx, a, arguments)
 	case reposListTool:
@@ -1136,13 +1250,12 @@ func (s *Server) dispatchAgentTool(ctx context.Context, a agents.Agent, name, ar
 		return s.toolEndSessionPropose(ctx, a, arguments)
 	case fleetReportToolName:
 		return s.toolFleetReport(ctx, a, arguments)
-	case sessionInstructTool, sessionWrapTool, workReassignTool, fleetActionsListTool, sessionAnswerTool:
-		out, _ := s.dispatchFleetTool(ctx, name, arguments)
-		return out
 	case routeToSessionToolName:
 		return s.toolRouteToSession(ctx, a, arguments)
 	case routeManyToolName:
 		return s.toolRouteMany(ctx, a, arguments)
+	case callInviteToolName:
+		return s.toolCallInvite(ctx, a, arguments)
 	case answerSessionQuestionTool:
 		// Registered only with the attention store (agentTools).
 		if !s.attentionToolsOn() {

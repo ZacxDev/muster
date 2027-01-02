@@ -21,12 +21,12 @@ var globalBarDocuments = map[string]func(Features) g.Node{
 	"PageWith":    func(f Features) g.Node { return PageWith("tasks", f, ShellData{}) },
 	"ComposePage": func(f Features) g.Node { return ComposePage(f, "") },
 	"NavDocument": func(f Features) g.Node {
-		return NavDocument(NavDocumentView{Title: "Asks", Entry: NavAttention, Feat: f, Wide: true, Main: `<p id="last-line">end</p>`})
+		return NavDocument(NavDocumentView{Title: "Asks", Entry: NavAttention, Feat: f, Main: `<p id="last-line">end</p>`})
 	},
 	// The same document as a phone app screen (the ask page): another body.
 	"NavDocument/app": func(f Features) g.Node {
 		return NavDocument(NavDocumentView{Title: "Question", Entry: NavAttention, Feat: f, Main: `<p>q</p>`,
-			App: &NavApp{Back: "/attention", BackLabel: "Back to Asks", Heading: "Question"}})
+			App: &NavApp{Back: "/asks", BackLabel: "Back to Asks", Heading: "Question"}})
 	},
 	"TaskDetailPage":   func(f Features) g.Node { return TaskDetailPage(sampleTaskDetailView(), f) },
 	"TaskNotFoundPage": func(f Features) g.Node { return TaskNotFoundPage("7", f) },
@@ -58,6 +58,11 @@ func TestEveryNavDocumentIsAGlobalBarPageOrASessionPage(t *testing.T) {
 	}
 	for k := range sessionDocuments {
 		got = append(got, k)
+	}
+	// The sidebar's own document is a layer over a page's view: no bar.
+	got = append(got, "NavFramePage")
+	if doc := documentSource(t, NavFramePage(Features{Connectors: true, Switcher: globalBarFixture()}, NavPages)); strings.Contains(doc, `id="`+GlobalSwitcherID+`"`) {
+		t.Error("the sidebar's own document draws the global bar")
 	}
 	sort.Strings(got)
 	got = dedupe(got)

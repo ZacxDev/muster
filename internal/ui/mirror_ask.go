@@ -2,6 +2,7 @@ package ui
 
 import (
 	"strconv"
+	"strings"
 
 	g "maragu.dev/gomponents"
 	. "maragu.dev/gomponents/html"
@@ -229,6 +230,15 @@ type MirrorAskLiveView struct {
 	// Agent names who asks ("" is Claude): an opencode window's card says
 	// "opencode" (internal/api's opencode cards).
 	Agent string
+	// CanDismiss: the card offers "Dismiss", which puts the question away unanswered
+	// (Codex; MirrorAskCancelPath).
+	CanDismiss bool
+	// Approval is the command the question is about (Codex), drawn above it; nil for
+	// every other question.
+	Approval *AskApproval
+	// TerminalNote is what the terminal shows meanwhile, "" for the usual line (that
+	// it shows this question too).
+	TerminalNote string
 	// NoOther: the card offers no answer of one's own (an opencode
 	// permission request: Allow once or Reject only); NoOtherFor the same for
 	// question i alone (an opencode question that takes only its options).
@@ -245,6 +255,62 @@ type MirrorAskLiveView struct {
 	// typing is sent to the session as an ordinary message
 	// (MirrorAskMessagePath), the picker dismissed first if it is still there.
 	Message bool
+	// Dictate is the microphone path (TranscribePath) every "Other" box of the
+	// card's form carries, "" for none (no speech-to-text service).
+	Dictate string
+}
+
+// AskApproval is a command an agent asks to run.
+type AskApproval struct {
+	Command string
+	// Reason is the agent's own words, Dir where the command runs.
+	Reason, Dir string
+	// Unsandboxed: it would run outside the agent's sandbox.
+	Unsandboxed bool
+	// Stays is what is said of one that stays in the sandbox, "" for any other.
+	Stays string
+	// Blocked is why it can't be allowed from here, "" when it can.
+	Blocked string
+	// Unusual names the characters in it that are not plain English text.
+	Unusual []string
+}
+
+// askApproval draws v's command WHOLE: never clipped or folded, its line breaks kept
+// and every long line wrapped, since the person allows exactly what they read.
+func askApproval(v MirrorAskLiveView) g.Node {
+	a := v.Approval
+	if a == nil {
+		return nil
+	}
+	return Div(g.Attr("data-ask-approval", ""), Class("flex min-w-0 flex-col gap-2"),
+		Pre(g.Attr("data-ask-command", ""), Dir("ltr"),
+			Class("whitespace-pre-wrap break-all rounded-lg bg-s2 px-3 py-2 font-mono text-xs text-fg"), g.Text(a.Command)),
+		g.If(a.Dir != "", P(Class("break-all text-xs text-muted"), g.Text("Folder, as "+v.agent()+" gives it: "+a.Dir))),
+		g.If(len(a.Unusual) > 0, P(g.Attr("data-ask-unusual", ""), Class("break-words rounded-lg bg-danger/15 px-3 py-2 text-xs text-fg"),
+			g.Text("Check these characters. They are not plain English letters or signs, and some look just like one: "+strings.Join(a.Unusual, ", ")))),
+		g.If(a.Unsandboxed, P(g.Attr("data-ask-unsandboxed", ""), Class("text-xs text-fg"),
+			g.Text("It would run outside "+v.agent()+"'s sandbox, with everything the user it runs as can reach."))),
+		g.If(a.Stays != "", P(g.Attr("data-ask-sandboxed", ""), Class("break-words text-xs text-fg"), g.Text(a.Stays))),
+		g.If(a.Reason != "", P(g.Attr("data-ask-reason", ""), Class("break-words text-xs text-fg2"),
+			Span(Class("text-muted"), g.Text(v.agent()+" says: ")), g.El("bdi", g.Text(a.Reason)))),
+		g.If(a.Blocked != "", P(g.Attr("data-ask-blocked", ""), Class("break-words rounded-lg bg-danger/15 px-3 py-2 text-xs text-fg"), g.Text(a.Blocked))),
+	)
+}
+
+// terminalNote is the card's line on the terminal, usual unless v has its own.
+func (v MirrorAskLiveView) terminalNote(usual string) string {
+	if v.TerminalNote != "" {
+		return v.TerminalNote
+	}
+	return usual
+}
+
+// whyNotHere is what an unanswerable card says of its answer.
+func (v MirrorAskLiveView) whyNotHere() string {
+	if v.TerminalNote != "" {
+		return v.Unanswerable
+	}
+	return v.Unanswerable + " The terminal shows this question too."
 }
 
 // agent is who asks, as the card names it.
@@ -270,7 +336,7 @@ func MirrorAskLive(v MirrorAskLiveView) g.Node {
 	switch v.State {
 	case AskStatePending:
 		if v.Unanswerable != "" {
-			body = g.Group{askReadOnly(v.Questions, nil), status("text-muted", v.Unanswerable+" The terminal shows this question too.", true)}
+			body = g.Group{askReadOnly(v.Questions, nil), status("text-muted", v.whyNotHere(), true)}
 		} else {
 			body = askForm(v)
 		}
@@ -328,6 +394,9 @@ func MirrorAskLive(v MirrorAskLiveView) g.Node {
 	if v.CanCancel && sent != "gone" && (v.State == AskStatePending || v.State == AskStateFailed) {
 		body = g.Group{body, askCancelControl(v)}
 	}
+	if v.CanDismiss && v.State == AskStatePending {
+		body = g.Group{body, askDismissForm(v)}
+	}
 	if v.Record != "" && (v.State == AskStateFailed || v.Error != "") {
 		body = g.Group{body, A(Href(v.Record), hx("hx-boost", "false"), g.Attr("data-ask-record", ""),
 			Class("inline-flex min-h-[44px] items-center text-xs text-accent underline"), g.Text("What happened (the failure's record)"))}
@@ -341,7 +410,7 @@ func MirrorAskLive(v MirrorAskLiveView) g.Node {
 		g.Attr("aria-label", v.agent()+" is asking"),
 		Class(askCardClass),
 		askCardHead(label),
-		Div(Class("flex flex-col gap-3 px-3 pb-3"), body),
+		Div(Class("flex flex-col gap-3 px-3 pb-3"), askApproval(v), body),
 	)
 }
 
@@ -386,9 +455,17 @@ const mirrorAsksID = "mv-asks"
 
 // askForm is a pending question set's form: one fieldset per question and
 // one Submit.
+//
+// Each "Other" box carries the microphone (dictate.go) when v.Dictate is set:
+// ✓ puts the transcript in the box (which chooses "Other", as typing does),
+// and ↑ — drawn in the Submit's place, every box's before it — puts it there
+// and clicks THIS Submit, so a spoken answer is sent exactly as a typed one,
+// step-up and all (askScript's send).
 func askForm(v MirrorAskLiveView) g.Node {
 	base := "ask" + MirrorAskRowID(v.ToolID)[2:]
+	submitID := base + "-submit"
 	sets := make([]g.Node, 0, len(v.Questions))
+	var arrows []g.Node
 	for i, q := range v.Questions {
 		idx := strconv.Itoa(i)
 		kind := "radio"
@@ -416,16 +493,22 @@ func askForm(v MirrorAskLiveView) g.Node {
 		// answer of one's own (askq.Question.Previews): no "Other" here either.
 		if !q.Previews() && !v.NoOther && !(i < len(v.NoOtherFor) && v.NoOtherFor[i]) {
 			otherID := base + "-" + idx + "-other"
+			textID := otherID + "-text"
+			mic := dictateBoxFor(v.Dictate, textID, otherID+"-dictate", submitID, DictateSendPill, false)
+			arrows = append(arrows, mic.send)
 			opts = append(opts, Div(Class("flex flex-col gap-1 rounded-lg px-2 py-2"),
 				Label(For(otherID), Class("flex min-h-[44px] cursor-pointer items-center gap-2"),
 					Input(Type(kind), ID(otherID), Name(name), Value(askq.OtherValue),
 						Class("h-5 w-5 shrink-0 cursor-pointer rounded border-edge bg-s2 text-accent"+focusRing)),
 					Span(Class("text-fg"), g.Text("Other"))),
-				Textarea(Name("o"+idx), Rows("2"), MaxLength(strconv.Itoa(askq.MaxFreeText)),
-					g.Attr("data-ask-other-text", ""), g.Attr("data-ask-other-for", otherID),
-					g.Attr("aria-label", "Your own answer: "+q.Question),
-					g.Attr("placeholder", "Type your own answer"),
-					Class("w-full min-w-0 resize-y rounded-lg bg-s2 px-3 py-2 text-sm text-fg ring-1 ring-inset ring-line"+focusRing)),
+				Div(Class("flex min-w-0 items-end gap-2"),
+					Textarea(ID(textID), Name("o"+idx), Rows("2"), MaxLength(strconv.Itoa(askq.MaxFreeText)),
+						g.Attr("data-ask-other-text", ""), g.Attr("data-ask-other-for", otherID),
+						g.Attr("aria-label", "Your own answer: "+q.Question),
+						g.Attr("placeholder", "Type your own answer, or leave blank to skip"),
+						Class("w-full min-w-0 flex-1 resize-y rounded-lg bg-s2 px-3 py-2 text-sm text-fg ring-1 ring-inset ring-line"+focusRing)),
+					mic.wave, mic.mic),
+				mic.note,
 			))
 		}
 		sets = append(sets, FieldSet(g.Attr("data-ask-question", ""), Class("flex min-w-0 flex-col gap-1"),
@@ -450,8 +533,9 @@ func askForm(v MirrorAskLiveView) g.Node {
 			Class("break-words rounded-lg bg-danger/15 px-3 py-2 text-xs text-fg"), g.Text(v.Error)),
 		g.Group(sets),
 		Div(Class("flex flex-wrap items-center gap-2"),
-			Button(Type("submit"), g.Attr("data-ask-submit", ""), Class(composerSendClass), g.Text(submit)),
-			Span(Class("text-xs text-muted"), g.Text("The terminal shows this question too — whichever is answered first counts."))),
+			g.Group(arrows),
+			Button(Type("submit"), g.Attr("data-ask-submit", ""), Class(composerSendClass), ID(submitID), g.Text(submit)),
+			Span(Class("text-xs text-muted"), g.Text(v.terminalNote("The terminal shows this question too — whichever is answered first counts.")))),
 	)
 }
 
@@ -469,6 +553,21 @@ func askMessageForm(v MirrorAskLiveView) g.Node {
 		Div(Class("flex flex-wrap items-center gap-2"),
 			Button(Type("submit"), g.Attr("data-ask-submit", ""), Class(composerSendClass), g.Text("Send as a message")),
 			Span(Class("text-xs text-muted"), g.Text("Dismisses the picker if it is still there, then sends your answer to "+v.agent()+" as a message."))))
+}
+
+// askDismissForm is a Codex question's "Dismiss".
+func askDismissForm(v MirrorAskLiveView) g.Node {
+	hidden := func(n, val string) g.Node { return Input(Type("hidden"), Name(n), Value(val)) }
+	return Form(g.Attr("data-ask-form", ""), g.Attr("data-ask-dismiss", ""), Method("post"), Action(ownerPath(MirrorAskCancelPath, v.Ref.Owner)), Class("flex flex-col gap-2"),
+		hidden("host", v.Ref.Host), hidden("session", v.Ref.Session),
+		g.If(v.Ref.Window != "", hidden("window", v.Ref.Window)),
+		hidden("tool", v.ToolID),
+		P(g.Attr("data-ask-error", ""), g.Attr("role", "alert"), g.Attr("hidden", ""),
+			Class("break-words rounded-lg bg-danger/15 px-3 py-2 text-xs text-fg")),
+		Div(Class("flex flex-wrap items-center gap-2"),
+			Button(Type("submit"), g.Attr("data-ask-submit", ""),
+				Class("press inline-flex min-h-[44px] items-center rounded-lg px-3 text-xs font-medium text-fg2 ring-1 ring-inset ring-edge hover:bg-s2"+focusRing), g.Text("Dismiss")),
+			Span(Class("text-xs text-muted"), g.Text("Puts the question away here. "+v.agent()+" is told nothing."))))
 }
 
 // askRetryForm is a fixed retry: Chosen, as hidden fields, and "Try again" —
@@ -557,6 +656,7 @@ const askCancelNameAttr = "data-ask-cancel-name"
 func askScript() g.Node {
 	return Script(g.Raw(`
 (function () {
+` + pageLeaveJS + `
   var region = document.getElementById('mv-asks');
   if (!region) return;
   var busy = false, again = false;
@@ -569,7 +669,7 @@ func askScript() g.Node {
   // with the next poll.
   function drawn(card) {
     var row = log && document.getElementById(card.getAttribute('data-ask-row'));
-    return !!(row && log.contains(row) && row.getAttribute('data-ask-state') === '`+AskStateHistory+`');
+    return !!(row && log.contains(row) && row.getAttribute('data-ask-state') === '` + AskStateHistory + `');
   }
   // A card that shows for the first time is scrolled into view in the
   // conversation it ends (mirrorAsksRegion): wholly, when it fits — the
@@ -583,7 +683,7 @@ func askScript() g.Node {
   // for it hides it (drawn); revealing that one instead marked the pending
   // question shown, and it never was (measured in the e2e suite: question 1
   // 400 px above the screen at 412×915).
-  function pending(card) { return card.getAttribute('data-ask-state') === '`+AskStatePending+`'; }
+  function pending(card) { return card.getAttribute('data-ask-state') === '` + AskStatePending + `'; }
   //
   // 🔴 THE CARD HOLDS THE CONVERSATION'S END UNTIL THE READER MOVES (held). A
   // view opened on a question already pending draws the card BEFORE the
@@ -608,7 +708,7 @@ func askScript() g.Node {
   }
   window.musterAskHold = hold;
   ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(function (t) {
-    document.addEventListener(t, function () { held = null; }, { capture: true, passive: true });
+    pageOn(document, t, function () { held = null; }, { capture: true, passive: true });
   });
   // 🔴 A CALL WITH NO RESULT IS SHOWN BY ITS LIVE CARD WHEN THERE IS ONE: the
   // conversation's "asking…" row (data-ask-state waiting) is the fallback for
@@ -628,7 +728,7 @@ func askScript() g.Node {
       if (!fresh || (!pending(fresh) && pending(c))) fresh = c;
     });
     region.hidden = !any;
-    if (log) log.querySelectorAll('[data-ask][data-ask-state="`+AskStateWaiting+`"]').forEach(function (row) {
+    if (log) log.querySelectorAll('[data-ask][data-ask-state="` + AskStateWaiting + `"]').forEach(function (row) {
       var hide = !!carded[row.id];
       if (row.hidden !== hide) row.hidden = hide;
     });
@@ -653,7 +753,12 @@ func askScript() g.Node {
     });
     region.querySelectorAll('[data-ask-live]').forEach(function (c) { if (!seen[c.getAttribute('data-ask-tool')]) c.remove(); });
     tidy();
+    revealMics();
   }
+  // A card drawn here is put in by this script, not by htmx: its "Other"
+  // boxes' mics are shown by the dictation script's reveal event (dictate.go
+  // DictateRevealEvent), which also lets go of a recording whose card went.
+  function revealMics() { try { region.dispatchEvent(new Event('` + DictateRevealEvent + `', { bubbles: true })); } catch (e) {} }
   function poll() {
     if (busy || document.hidden) return;
     busy = true;
@@ -665,14 +770,21 @@ func askScript() g.Node {
   // The socket says when the window's questions change (type "asks"); the
   // interval is the fallback for a socket that is down.
   window.musterAskPoll = function () { if (busy) { again = true; return; } poll(); };
-  setInterval(poll, 3000);
-  document.addEventListener('visibilitychange', poll);
+  pageEvery(poll, 3000);
+  pageOn(document, 'visibilitychange', poll);
   poll();
   function send(form) {
     var card = form.closest('[data-ask-live]');
     var err = form.querySelector('[data-ask-error]');
     var btn = form.querySelector('[data-ask-submit]');
-    function say(msg) { if (!err) return; err.textContent = msg || ''; err.hidden = !msg; }
+    // The note is at the form's top and Submit at its end: on a phone it was
+    // off the screen, and a refused answer looked like nothing happened.
+    function say(msg) {
+      if (!err) return;
+      err.textContent = msg || '';
+      err.hidden = !msg;
+      if (msg) err.scrollIntoView({ block: 'nearest' });
+    }
     say('');
     if (btn) btn.disabled = true;
     var body = new URLSearchParams(new FormData(form));
@@ -689,13 +801,13 @@ func askScript() g.Node {
         }
         return r.text().then(function (t) {
           var got = r.headers.get('X-Ask-State') ? frag(t).querySelector('[data-ask-live]') : null;
-          if (got && card) { card.replaceWith(got); tidy(); return; }
+          if (got && card) { card.replaceWith(got); tidy(); revealMics(); return; }
           if (!r.ok) say(t.trim() || ('Not sent (HTTP ' + r.status + ')'));
         });
       }, function () { say(navigator.onLine === false ? 'You are offline — the answers were not sent.' : 'The answers were not sent.'); })
       .then(function () { if (btn && document.body.contains(btn)) btn.disabled = false; });
   }
-  document.addEventListener('submit', function (e) {
+  pageOn(document, 'submit', function (e) {
     var cf = e.target && e.target.closest && e.target.closest('form[data-ask-cancel-form]');
     if (cf && typeof fetch === 'function') { e.preventDefault(); cancelAsk(cf); return; }
     var form = e.target && e.target.closest && e.target.closest('form[data-ask-form]');
@@ -704,7 +816,7 @@ func askScript() g.Node {
     send(form);
   });
   // "Cancel question" opens its dialog; "Keep it" closes it, sending nothing.
-  document.addEventListener('click', function (e) {
+  pageOn(document, 'click', function (e) {
     var t = e.target && e.target.closest ? e.target : null;
     if (!t) return;
     var open = t.closest('[data-ask-cancel]');
@@ -733,14 +845,14 @@ func askScript() g.Node {
         return r.text().then(function (t) {
           if (dlg && dlg.open) dlg.close();
           var got = r.headers.get('X-Ask-State') ? frag(t).querySelector('[data-ask-live]') : null;
-          if (got && card) { card.replaceWith(got); tidy(); return; }
+          if (got && card) { card.replaceWith(got); tidy(); revealMics(); return; }
           if (!r.ok) say(t.trim() || ('Not sent (HTTP ' + r.status + ')'));
         });
       }, function () { if (dlg && dlg.open) dlg.close(); say('Not sent — check your connection.'); })
       .then(function () { if (btn && document.body.contains(btn)) btn.disabled = false; });
   }
   // Typing an answer of one's own chooses "Other".
-  document.addEventListener('input', function (e) {
+  pageOn(document, 'input', function (e) {
     var t = e.target;
     if (!t || !t.matches || !t.matches('[data-ask-other-text]')) return;
     var box = document.getElementById(t.getAttribute('data-ask-other-for'));

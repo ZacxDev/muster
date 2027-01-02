@@ -21,11 +21,13 @@ import (
 // (foldedHeader):
 //
 //   - ONE header row: ☰, the status dot, the title (and the viewer's tags on
-//     it), the asks badge, the Open button (its pages and asks,
-//     plugin_chip.go) and the ⋯ — at the row's END, where a mirrored session's
-//     last control is. Nothing else: the row was out of room (operator ask),
-//     so its tools are entries of the ⋯ (header_menu.go), and a mirrored
-//     session's Rendered view has the same row and the same kind of menu;
+//     it), on the CHIEF's chat its context chip and ⓘ (a mirrored session's
+//     header has both: chief_header_info.go), the asks badge, the Open button
+//     (its pages and asks, plugin_chip.go) and the ⋯ — at the row's END, where
+//     a mirrored session's last control is. Nothing else: the row was out of
+//     room (operator ask), so its tools are entries of the ⋯ (header_menu.go),
+//     and a mirrored session's Rendered view has the same row and the same
+//     kind of menu;
 //   - IN THE ⋯ MENU (foldedMenuItems), first the row's tools: Search this chat
 //     (chat_search.go); a dispatched agent's New chat, Chat history and — when
 //     it has focus history — What it worked on; the CHIEF's message index
@@ -34,8 +36,8 @@ import (
 //     the Rendered | Terminal switch draws, so the terminal still opens in the
 //     kept frame). Then the status row's statements: the Claude account, the
 //     failover ("Account switched" and its whole line — in the menu itself, no
-//     second popover) and the worker pool; and a chief's chat's memory line
-//     when its context is high (chiefMemorySlot);
+//     second popover) and the worker pool (a chief's chat's context and model
+//     are the row's chip and ⓘ, chiefHeaderInfo);
 //   - the search bar the Search entry opens, under the row, in the header;
 //   - the agent's open asks as a count badge in the header (AskerAsksBadge),
 //     which opens the Asks page filtered to them; the page draws no asks block.
@@ -63,7 +65,7 @@ func headerFolded(v AgentDetailView) bool {
 // foldedHeader is a claude-code agent's page header: one row (see above).
 //
 // ⚠ IT KEEPS THE PAGE HEADER'S FRAME — sticky, the sidebar offset, the column's
-// width ladder (contentMaxW) — so from `sm` up its left edge is the chat
+// width ladder (chatColumnMaxW) — so from `sm` up its left edge is the chat
 // column's, as agentDetailHeader's is.
 //
 // 🔴 BELOW `sm` ITS GUTTER IS px-2 AND ITS GAPS gap-1, AND THAT IS MEASURED
@@ -81,26 +83,30 @@ func foldedHeader(v AgentDetailView) g.Node {
 			// py-1.5: a mirrored session's header's (MirrorViewPage) — the row is
 			// its 44px controls, so the two headers are one height.
 			// gap-1 below `sm` (headerPhoneTools: the row's room at 390px).
-			Class(contentMaxW()+" flex items-center gap-1 px-2 py-1.5 sm:gap-2 sm:px-4"),
+			Class(chatColumnMaxW()+" flex items-center gap-1 px-2 py-1.5 sm:gap-2 sm:px-4"),
 			sidebarOpenButton(),
 			// The status dot (and any badge the strip carries), live: the same
 			// strip the second row drew, refreshing itself (agentStrip).
 			g.If(v.Card.ID != 0, agentStrip(v.Card)),
 			foldedTitle(v),
 			sessionTagsHeadNode(SessionTagTarget{AgentID: v.ID}, v.Tags),
+			// A chief's chat: its context chip (model and share of its window)
+			// and its ⓘ, as a mirrored session's header has (chief_header_info.go).
+			// Nothing on any other agent's page.
+			chiefHeaderInfo(v, "end"),
 			g.If(v.AsksSrc != "", agentAsksBadge(v.Asks, v.Open)),
 			// The agent's Open button (its pages), while it has any
 			// (plugin_chip.go).
 			previewButtonSlot(v.Open),
 			// The ⋯, LAST: every other tool of the row is an entry of it
-			// (foldedMenuItems). relative: the chief's unread dot sits over it.
+			// (foldedMenuItems). (A chief's unread chats are counted on the
+			// sessions dropdown's trigger under the header, chiefCurrentChat.)
 			g.If(v.Card.ID != 0, Span(ID(AgentMenuSlot), Class("relative inline-flex shrink-0"),
-				agentActionsMenuWith(v.Card, "", foldedMenuItems(v)),
-				g.If(foldedIndexUnread(v), headerMenuUnreadDot()))),
+				agentActionsMenuWith(v.Card, "", foldedMenuItems(v)))),
 		),
 		// The search bar the ⋯'s Search opens (chat_search.go), closed: under
 		// the row, in the header, so it stays in view over the transcript.
-		Div(Class(contentMaxW()+" px-2 sm:px-4"), chatSearchBar("chat-log")),
+		Div(Class(chatColumnMaxW()+" px-2 sm:px-4"), chatSearchBar("chat-log")),
 		// The Terminal item is a view-swap link (viewToggle's): the script that
 		// opens it in the kept frame travels with whatever draws such a link.
 		viewFrameScript(),
@@ -108,19 +114,9 @@ func foldedHeader(v AgentDetailView) g.Node {
 	)
 }
 
-// foldedTitle is the folded header's title: agentTitle. A chief's chat drew
-// its context chip under it before #871; how much context the chat uses is
-// in the ⋯ menu now, and only when it is high (chiefMemorySlot).
+// foldedTitle is the folded header's title: agentTitle. How much context a
+// chief's chat uses, and on which model, is the chip after it (chiefHeaderInfo).
 func foldedTitle(v AgentDetailView) g.Node { return agentTitle(v) }
-
-// foldedChiefMemory is a claude-code chief's ⋯ memory slot, among the
-// menu's other extras (so not its divider's peer); nil off a chief's chat page.
-func foldedChiefMemory(v AgentDetailView) g.Node {
-	if v.ChiefChat == nil || v.Surface != ChatSurfacePage {
-		return nil
-	}
-	return chiefMemorySlot(v.ChiefChat.AgentName, v.ChiefChat.SessionID, false)
-}
 
 // foldedMenuItems is what the status row held, as the ⋯ menu's first items.
 //
@@ -165,29 +161,21 @@ func foldedMenuItems(v AgentDetailView) g.Node {
 				Span(g.Attr("data-worker-pool", v.WorkerPool), Class("ml-auto min-w-0 truncate text-fg2"), g.Text(v.WorkerPool)),
 			)),
 		),
-		// A chief's chat: its memory line, when its context is high
-		// (chiefMemorySlot).
-		foldedChiefMemory(v),
 	}
 }
 
 // foldedToolItems is the row's former tools as menu entries: a chief chat's
-// message index (the sheet with its Sessions first, chiefIndexSheet), or every
+// message index (Your messages and What it worked on, chiefIndexSheet — its
+// sessions are the dropdown under the header, chiefCurrentChat), or every
 // other agent's New chat, Chat history and — when it has focus history — What
 // it worked on. Each is the control the row drew, with its id and wiring.
 func foldedToolItems(v AgentDetailView) g.Node {
 	if v.ChiefChat != nil {
-		return chatIndexMenuItem(chatIndexPageID, "chat-log", chiefIndexLabel, foldedIndexUnread(v))
+		return chatIndexMenuItem(chatIndexPageID, "chat-log", chatIndexLabel)
 	}
 	return g.Group{
 		newChatMenuItem(v.ID),
 		chatHistoryMenuItem(sessionDrawerID),
 		g.If(v.FocusHistory != "", focusHistoryMenuItem()),
 	}
-}
-
-// foldedIndexUnread: a chief chat's other chats have an unread reply — the
-// dot its list icon carried, now on its menu entry and over the ⋯.
-func foldedIndexUnread(v AgentDetailView) bool {
-	return v.ChiefChat != nil && chiefUnreadElsewhere(v.Sessions) > 0
 }

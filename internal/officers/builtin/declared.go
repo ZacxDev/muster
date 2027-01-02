@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/officers"
 )
 
@@ -25,7 +26,7 @@ import (
 const declCols = `d.owner_id, d.officer, d.type_key, d.enabled, d.mode, d.escalate_to, d.updated_at,
 	coalesce(d.runtime, ''), d.host, coalesce(d.repo, ''), d.connectors, d.read_repos, coalesce(d.max_instances, 0),
 	coalesce(d.idle_after_seconds, 0), coalesce(d.poll_seconds, 0), d.model, coalesce(d.instance_slug, ''), t.name,
-	d.auto_host, d.auto_host_at`
+	d.auto_host, d.auto_host_at, d.agent_cli`
 
 // DeclaredRow is a DB-declared officer as stored.
 type DeclaredRow struct {
@@ -49,7 +50,7 @@ func scanDeclared(r pgx.Row) (DeclaredRow, error) {
 	var autoAt *time.Time
 	err := r.Scan(&d.Owner, &d.Officer, &d.TypeKey, &d.Enabled, &d.Mode, &d.EscalateTo, &d.UpdatedAt,
 		&d.Fields.Runtime, &d.Fields.Host, &d.Fields.Repo, &d.Fields.Connectors, &d.Fields.ReadRepos, &d.Fields.MaxInstances,
-		&idle, &poll, &d.Fields.Model, &d.Fields.InstanceSlug, &d.TypeName, &d.AutoHost, &autoAt)
+		&idle, &poll, &d.Fields.Model, &d.Fields.InstanceSlug, &d.TypeName, &d.AutoHost, &autoAt, &d.Fields.AgentCLI)
 	if autoAt != nil {
 		d.AutoHostAt = *autoAt
 	}
@@ -73,12 +74,15 @@ func (s *Store) ListDeclared(ctx context.Context) ([]DeclaredRow, error) {
 }
 
 // AnyDeclared reports whether the caller's principal reads any DB-declared
-// officer: one probe of the partial unique index on instance_slug (a row
-// declares a runtime iff it has a slug, officer_defs_declared_check), so a
-// muster with none declared pays no list on the roster refresh.
+// officer, or any model chosen on an env officer's page (ModelSets): one
+// probe each of the partial unique index on instance_slug (a row declares a
+// runtime iff it has a slug, officer_defs_declared_check) and the partial
+// index on model_set (0256), so a muster with neither pays no list on the
+// roster refresh.
 func (s *Store) AnyDeclared(ctx context.Context) (bool, error) {
 	var ok bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM officer_defs WHERE instance_slug IS NOT NULL)`).Scan(&ok)
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM officer_defs WHERE instance_slug IS NOT NULL)
+		OR EXISTS (SELECT 1 FROM officer_defs WHERE model_set IS NOT NULL)`).Scan(&ok)
 	return ok, err
 }
 
@@ -233,10 +237,10 @@ func (s *Store) CreateDeclared(ctx context.Context, owner int64, w DeclaredWrite
 			owner, slug, w.TypeName, w.Charter, nullJSON(w.Policy))
 		if err == nil {
 			_, err = sp.Exec(ctx, `INSERT INTO officer_defs (owner_id, officer, type_key, enabled, mode, escalate_to,
-					runtime, host, repo, connectors, read_repos, max_instances, idle_after_seconds, poll_seconds, model, instance_slug)
-				VALUES ($1, $2, $15, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+					runtime, host, repo, connectors, read_repos, max_instances, idle_after_seconds, poll_seconds, model, instance_slug, agent_cli)
+				VALUES ($1, $2, $15, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
 				owner, id, w.Enabled, mode, esc, f.Runtime, f.Host, nullStr(f.Repo), strs(f.Connectors), strs(f.ReadRepos),
-				nullInt(f.MaxInstances), nullInt(int(f.IdleAfter/time.Second)), nullInt(int(f.PollInterval/time.Second)), f.Model, slug)
+				nullInt(f.MaxInstances), nullInt(int(f.IdleAfter/time.Second)), nullInt(int(f.PollInterval/time.Second)), f.Model, slug, mirror.SpawnRuntimeOr(f.AgentCLI))
 		}
 		var pg *pgconn.PgError
 		switch {
@@ -310,12 +314,13 @@ func (s *Store) UpdateDeclared(ctx context.Context, owner int64, officer string,
 	f := w.Fields
 	if _, err := tx.Exec(ctx, `UPDATE officer_defs SET enabled = CASE WHEN $15 THEN enabled ELSE $3 END, mode = CASE WHEN $16 THEN mode ELSE $4 END,
 			escalate_to = $5, runtime = $6, host = $7, repo = $8,
-			connectors = $9, read_repos = $10, max_instances = $11, idle_after_seconds = $12, poll_seconds = $13, model = $14, updated_at = now(),
+			connectors = $9, read_repos = $10, max_instances = $11, idle_after_seconds = $12, poll_seconds = $13, model = $14, agent_cli = $17, updated_at = now(),
 			auto_host = CASE WHEN $6 = 'auto' THEN auto_host ELSE '' END,
 			auto_host_at = CASE WHEN $6 = 'auto' THEN auto_host_at END
 		WHERE owner_id = $1 AND officer = $2`,
 		owner, officer, w.Enabled, mode, esc, f.Runtime, f.Host, nullStr(f.Repo), strs(f.Connectors), strs(f.ReadRepos),
-		nullInt(f.MaxInstances), nullInt(int(f.IdleAfter/time.Second)), nullInt(int(f.PollInterval/time.Second)), f.Model, w.KeepEnabled, w.KeepMode); err != nil {
+		nullInt(f.MaxInstances), nullInt(int(f.IdleAfter/time.Second)), nullInt(int(f.PollInterval/time.Second)), f.Model, w.KeepEnabled, w.KeepMode,
+		mirror.SpawnRuntimeOr(f.AgentCLI)); err != nil {
 		return DeclaredRow{}, classify(err)
 	}
 	d, err := getDeclared(ctx, tx, owner, officer, false)
@@ -395,9 +400,9 @@ func (s *Store) SetDeclaredMode(ctx context.Context, owner int64, officer, mode 
 
 // DeleteDeclared removes owner's DB-declared officer and everything that is
 // only its — its schedules, items, contacts (their events cascade) and the
-// def — and its type when no other officer of owner's names it, in one
-// transaction. It answers the row as it was (its slug, for the caller's
-// instance teardown).
+// def: officerOwnRows' declared rows; its per-day bookkeeping stays — and its
+// type when no other officer of owner's names it, in one transaction. It answers the row as it
+// was (its slug, for the caller's instance teardown).
 func (s *Store) DeleteDeclared(ctx context.Context, owner int64, officer string) (DeclaredRow, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -408,15 +413,8 @@ func (s *Store) DeleteDeclared(ctx context.Context, owner int64, officer string)
 	if err != nil {
 		return DeclaredRow{}, err
 	}
-	for _, q := range []string{
-		`DELETE FROM officer_schedules WHERE owner_id = $1 AND officer = $2`,
-		`DELETE FROM officer_items WHERE owner_id = $1 AND officer = $2`,
-		`DELETE FROM officer_contacts WHERE owner_id = $1 AND officer = $2`,
-		`DELETE FROM officer_defs WHERE owner_id = $1 AND officer = $2`,
-	} {
-		if _, err := tx.Exec(ctx, q, owner, officer); err != nil {
-			return DeclaredRow{}, classify(err)
-		}
+	if _, err := deleteOfficerOwnRows(ctx, tx, owner, officer, true); err != nil {
+		return DeclaredRow{}, err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM officer_types t WHERE t.owner_id = $1 AND t.key = $2
 		AND NOT EXISTS (SELECT 1 FROM officer_defs d WHERE d.owner_id = t.owner_id AND d.type_key = t.key)`, owner, d.TypeKey); err != nil {

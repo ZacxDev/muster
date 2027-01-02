@@ -464,7 +464,14 @@ func TestTheChiefIsNotSetToErrorByAFailedTurn(t *testing.T) {
 	if n := len(o.outcomePushes(o.chief.ID)); n != 1 {
 		t.Errorf("chief failure pushed %d times; want 1", n)
 	}
-	o.srv.outcomeAnswered(o.asOwner, got, "all good")
+	// Its recovery: a later chief turn that answers (here the stall check,
+	// through the chief turn recorder: chiefTurnAnswered).
+	o.srv.ext.Provisioner = nil
+	o.clock.Add(time.Minute)
+	o.srv.ext.Gateway = scriptedChatGateway{chat: func() (string, error) { return "all good", nil }}
+	if err := stallCheck(o, got); err != nil {
+		t.Fatalf("instrument check: the stall check: %v", err)
+	}
 	if got := o.agent(t, o.chief.ID); got.Outcome != "" {
 		t.Errorf("chief after a good turn: outcome %q; want cleared", got.Outcome)
 	}

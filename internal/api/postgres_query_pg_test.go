@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -149,5 +150,35 @@ func TestTheConnectorsTabCreatesAPostgresConnector(t *testing.T) {
 	}
 	if _, secret, err := f.store.Credential(f.ctx, "prod-db-ro"); err != nil || secret != pw {
 		t.Errorf("the sealed password does not open to what was entered: %v", err)
+	}
+}
+
+// TestAnExpiredGrantsPostgresQueryIsRefused (migration 0229): approved for an
+// hour, the agent's query returns rows (the control); past the expiry the same
+// query is refused naming the expired grant, and no pending request is filed
+// for it (renewing is the agent's explicit request).
+func TestAnExpiredGrantsPostgresQueryIsRefused(t *testing.T) {
+	f := newPGQueryFixture(t)
+	id := f.seedAgent(t, "pg-expiring", "pg-expiring-token")
+	g, _, err := f.store.RequestGrant(f.ctx, id, "pgro", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.DecideGrantTTL(f.ctx, g.ID, true, "operator", connectors.SourceStored, "", connectors.DecisionSource{}, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	args := map[string]any{"connector": "pgro", "sql": "SELECT 1 AS one"}
+	if text, isErr := f.pgTool(t, "pg-expiring-token", args); isErr {
+		t.Fatalf("control: the query an hour before the expiry failed: %s", text)
+	}
+	if _, err := f.pool.Exec(f.ctx, `UPDATE connector_grants SET expires_at = now() - interval '1 minute' WHERE id = $1`, g.ID); err != nil {
+		t.Fatal(err)
+	}
+	text, isErr := f.pgTool(t, "pg-expiring-token", args)
+	if !isErr || !strings.Contains(text, "no approved grant for connector pgro") || !strings.Contains(text, "grant: expired") {
+		t.Fatalf("the query past the expiry: isError %v, %s; want refused naming the expired grant", isErr, text)
+	}
+	if lg, err := f.store.LatestGrant(f.ctx, id, "pgro"); err != nil || lg.ID != g.ID || lg.Status != connectors.StatusExpired {
+		t.Fatalf("the latest grant after the refused query = %+v (%v); want grant %d, expired, and no new request", lg, err, g.ID)
 	}
 }

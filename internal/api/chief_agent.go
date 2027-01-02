@@ -93,6 +93,49 @@ var ErrChiefNotRunning = errors.New("the chief agent is not running")
 // it resolves none rather than the lowest-id chief across all users, which
 // would hand one user's panel, recaps and threads to another's chief.
 func (s *Server) chiefAgent(ctx context.Context) (agents.Agent, error) {
+	found, err := s.resolveOwnChief(ctx)
+	if err != nil {
+		return agents.Agent{}, err
+	}
+	// A chief on a host (chief_host.go) takes no GATEWAY turn: ErrChiefOnHost
+	// is an ErrNoChief too, so every path that needs the chief's reply from
+	// muster's own turn (a recap, a digest, a triage) falls back as it does
+	// for "no chief" — never a gateway call on a row nothing provisions. The
+	// paths that deliver a turn to its window ask turnChief instead (PR 5b).
+	// It is still the chief (chiefPredicate): its tools reach it in its own
+	// window.
+	if !found.Provisioned() {
+		return agents.Agent{}, ErrChiefOnHost
+	}
+	return found, nil
+}
+
+// turnChief is the chief a TURN is delivered to (three components PR 5b):
+// chiefAgent's chief, and also the owner's chief on a host while this server
+// offers it (MUSTER_CHIEF_RUNTIME=host), whose turn is a paste into its
+// window (hostChiefTurn) rather than a gateway call. Only the paths that
+// deliver a turn and never wait for a reply from muster's own turn ask it:
+// plugin messages and a session's chief_ask (never `muster chief ask`, the
+// shared hook token's door: chief_host_turns.go). With the
+// opt-in off a host chief's row is ErrChiefOnHost here too, exactly as in
+// chiefAgent.
+func (s *Server) turnChief(ctx context.Context) (agents.Agent, error) {
+	found, err := s.resolveOwnChief(ctx)
+	if err != nil {
+		return agents.Agent{}, err
+	}
+	if !found.Provisioned() && !s.hostChiefOn() {
+		return agents.Agent{}, ErrChiefOnHost
+	}
+	return found, nil
+}
+
+// resolveOwnChief is the caller's own chief, turned on, whatever it runs on:
+// chiefAgent's and turnChief's one resolution. 🔴 IT RETURNS A HOST ROW (the
+// chief on a host is one): each caller decides on it — chiefAgent skips it
+// (ErrChiefOnHost), turnChief hands it only to hostChiefTurn with the opt-in
+// (internal/agents hostRowConsumers).
+func (s *Server) resolveOwnChief(ctx context.Context) (agents.Agent, error) {
 	if s.ext.Agents == nil {
 		return agents.Agent{}, ErrNoChief
 	}
@@ -131,7 +174,7 @@ func resolveChief(list []agents.Agent) (agents.Agent, bool) {
 	var found agents.Agent
 	var ok bool
 	for _, a := range list {
-		if !strings.EqualFold(strings.TrimSpace(a.DisplayName), ChiefDisplayName) {
+		if !labelledChief(a) {
 			continue
 		}
 		if !ok || a.ID < found.ID {
@@ -237,6 +280,62 @@ func primaryChief(list []agents.Agent) (agents.Agent, bool) {
 
 // isChiefAmong reports whether a is the chief, given the full agent list.
 func isChiefAmong(a agents.Agent, list []agents.Agent) bool { return chiefPredicate(list)(a) }
+
+// labelledChief is THE label comparison: a's display name, trimmed, is
+// ChiefDisplayName in any case (" Chief " is). resolveChief picks the lowest-id
+// such agent; chiefAsker counts every one.
+func labelledChief(a agents.Agent) bool {
+	return strings.EqualFold(strings.TrimSpace(a.DisplayName), ChiefDisplayName)
+}
+
+// chiefAsker is THE rule for whose asks are a CHIEF's (operator decision
+// "Chief: never close", and the chief's own cap on open asks,
+// attention.New.ChiefAskers): the chief chiefPredicate resolves, an agent with
+// a reserved chief slug, or any agent of the owner's labelled the chief (a
+// second chief row: its chat is a chief's chat too).
+func chiefAsker(a agents.Agent, list []agents.Agent) bool {
+	return isChiefAmong(a, list) || agents.IsChiefName(a.Name) || labelledChief(a)
+}
+
+// askerIsChief reports whether agent id's asks are a chief's (chiefAsker),
+// read now under ctx's principal. 🔴 FAILS CLOSED: an agent list that cannot
+// be read answers true, so a message to an unreadable asker closes none of its
+// asks (a chief's ask closed by mistake cannot be reopened; one left open is
+// answered on its card).
+func (s *Server) askerIsChief(ctx context.Context, id int64) bool {
+	if s.ext.Agents == nil || id <= 0 {
+		return false
+	}
+	list, err := s.ext.Agents.List(ctx)
+	if err != nil {
+		return true
+	}
+	for _, a := range list {
+		if a.ID == id {
+			return chiefAsker(a, list)
+		}
+	}
+	return false
+}
+
+// chiefAskerIDs is every agent in ctx's principal's agent list whose asks are
+// a chief's (chiefAsker); nil when the list cannot be read.
+func (s *Server) chiefAskerIDs(ctx context.Context) []int64 {
+	if s.ext.Agents == nil {
+		return nil
+	}
+	list, err := s.ext.Agents.List(ctx)
+	if err != nil {
+		return nil
+	}
+	var out []int64
+	for _, a := range list {
+		if chiefAsker(a, list) {
+			out = append(out, a.ID)
+		}
+	}
+	return out
+}
 
 // agentIsChief reads the agent table and answers isChiefAmong for id, returning
 // the agent's row with it (the refusal text depends on which chief it is). An

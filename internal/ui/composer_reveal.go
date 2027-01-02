@@ -101,6 +101,7 @@ func composerTextButton() g.Node {
 // focuses it.
 const composerRevealJS = `
 (function () {
+` + pageLeaveJS + `
   var form = document.getElementById('mv-form');
   var input = document.getElementById('mv-input');
   var btn = document.getElementById('mv-text');
@@ -127,7 +128,7 @@ const composerRevealJS = `
   // already revealed the box itself (a pageshow check there would hide a
   // writer that forgot to — measured: dropping the draft's reveal was
   // invisible to the browser suite while this ran on every pageshow).
-  window.addEventListener('pageshow', function (e) { if (e.persisted) check(); });
+  pageOn(window, 'pageshow', function (e) { if (e.persisted) check(); });
 })();
 `
 

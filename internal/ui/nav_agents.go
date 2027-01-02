@@ -22,16 +22,17 @@ import (
 // switcher's labels) and its attention count — and opens what the switcher's
 // pill for it opens. The page's own session is marked.
 //
-// Directly below the chief and the rows waiting on the operator, ABOVE the
-// rest of the list and each team's group (navTeamGroups): the Officers group
-// — one row per declared officer the viewer can see, awake or asleep, an
-// officer's instance drawn through its officer's row unless it waits on the
-// operator (nav_officers.go). Below everything: the Superseded and Idle
-// groups.
+// Then each team's group (navTeamGroups), and below everything the Superseded
+// and Idle groups. 🔴 NO OFFICER IS IN THIS LIST: the officers have a section
+// of their own above it (nav_officers.go), and every instance of an officer
+// with a row there — one waiting on the operator included — is drawn through
+// that row, never here (navOfficerRowStandsIn). The section and this list are
+// the sidebar's Agents tab (nav_tabs.go); with no other tab to draw they are
+// the sidebar's middle alone.
 //
-// The pages (Tasks, Connectors, Asks, Install, Account, Admin) moved into ONE
-// collapsed "More" disclosure at the bottom of the sidebar (navMore); the Asks
-// count rides on its header, so it shows while More is shut.
+// The pages (Tasks, Connectors, Officers, Install, Account, Admin) are in ONE
+// collapsed "More" disclosure at the bottom of the sidebar (navMore). Asks and
+// Pages left it for tabs of their own (nav_tabs.go).
 //
 // 🔴 THE SIDEBAR IS WHERE THE RETIRED AGENTS LIST PAGE'S LIST FEATURES WENT
 // (operator decision: the sidebar and the session switcher's bar are how a
@@ -148,24 +149,33 @@ func navAgentsTrigger(overlay, drawn bool) string {
 
 // navAgentsSlot is the sidebar's list region: its head (navAgentsHead) and the
 // element the partial fills. It scrolls inside itself, so thirty agents never
-// push More off the panel.
-func navAgentsSlot(overlay bool, feat Features) g.Node {
+// push More off the panel. built is the page's own build of the lists
+// (Features.NavFirst through navBuild), nil when there is none; d is what the
+// sidebar draws: with more than one tab it is in the Agents tab's panel, whose
+// tab names it (the head is then for a screen reader only, still the name its
+// <ul>s are labelled by). 🔴 THE LIST'S REQUEST CARRIES d (NavTabsParam,
+// hx-vals), so the partial builds for what THIS sidebar drew, never for what
+// the server would draw now (NavDrawnTabs).
+func navAgentsSlot(overlay bool, feat Features, built *navLists, d NavDrawn) g.Node {
+	tabbed := len(d.Tabs) > 1
 	first := feat.NavFirst
 	// The list's first rows: the page's own build (Features.NavFirst), or the
 	// pending line the partial replaces.
 	var body g.Node = P(g.Attr("data-nav-agents-pending", ""), Class("px-3 py-2 text-xs text-muted"), g.Text("Loading…"))
-	if first != nil {
-		body = NavAgentsWithOfficers(first.List, first.Mirrors, first.Officers, first.CurrentURL, first.Now)
+	if built != nil {
+		body = built.agents
 	}
 	return Div(
 		ID("sidebar-agents"),
-		// A sideways swipe here is still the sidebar's (its edge-swipe close);
-		// a vertical one scrolls the list.
+		// A vertical swipe scrolls the list. A sideways one is the sidebar's
+		// edge-swipe close with no tabs drawn; with tabs it is the tab swipe's
+		// (components.go's touch block says when the close still wins).
 		Class("flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-2 pb-2"),
-		navAgentsHead(),
+		navAgentsHead(tabbed),
 		Div(
 			ID(NavAgentsListID),
 			hx("hx-get", NavAgentsPath),
+			hx("hx-vals", navTabsVals(d)),
 			hx("hx-trigger", navAgentsTrigger(overlay, first != nil && first.Complete)),
 			g.If(first != nil, g.Attr("data-nav-agents-first", "")),
 			hx("hx-swap", "innerHTML"),
@@ -178,8 +188,14 @@ func navAgentsSlot(overlay bool, feat Features) g.Node {
 }
 
 // navAgentsHead is the list's head row: the "Agents" label that names the
-// list. A fixed 44px row, drawn with the sidebar, so it moves nothing.
-func navAgentsHead() g.Node {
+// list. A fixed 44px row, drawn with the sidebar, so it moves nothing. Under
+// the tab bar (tabbed) the Agents tab already says it on screen, so the label
+// is drawn for a screen reader only — the <ul>s keep their name, and the panel
+// starts with its rows.
+func navAgentsHead(tabbed bool) g.Node {
+	if tabbed {
+		return P(ID(navAgentsLabelID), Class("sr-only"), g.Text("Agents"))
+	}
 	return Div(
 		Class("flex min-h-[44px] shrink-0 items-center gap-2 pl-3 pt-1"),
 		P(ID(navAgentsLabelID), Class("flex-1 text-xs font-medium uppercase tracking-wide text-muted"), g.Text("Agents")),
@@ -219,23 +235,51 @@ func navCurrent(raw string, list []AgentCardView) SwitcherCurrent {
 	return SwitcherCurrent{}
 }
 
-// NavAgentsList is the partial with no Officers group: NavAgentsWithOfficers
-// with no officers.
+// NavAgentsList is the Agents tab's rows with no officers: NavAgentsWithOfficers
+// with none.
 func NavAgentsList(list []AgentCardView, mirrors []MirrorCardView, currentURL string, now time.Time) g.Node {
 	return NavAgentsWithOfficers(list, mirrors, nil, currentURL, now)
 }
 
-// NavAgentsWithOfficers is the partial: the entries in navOrder, the page's
-// own session (currentURL, see navCurrent) marked, and — when officers is not
-// empty — the Officers group (navOfficersGroup) between the top rows (the
-// chief and every own session waiting on the operator, NavTopRowsID) and the
-// rest of the list, so above the team groups, Superseded and Idle.
+// NavAgentsWithOfficers is the Agents tab's rows (navBuild's agents): the
+// entries in navOrder, the page's own session (currentURL, see navCurrent)
+// marked, every instance of an officer in officers left out (its officer's
+// row in the Officers section stands in for it).
 func NavAgentsWithOfficers(list []AgentCardView, mirrors []MirrorCardView, officers []NavOfficer, currentURL string, now time.Time) g.Node {
+	return navBuild(list, mirrors, officers, currentURL, now).agents
+}
+
+// navLists is ONE build of the sidebar's lists from one set of entries: the
+// agent list's rows, the Officers section's rows, and what waits in each — so
+// the lists and the counts can never be drawn from different entries.
+type navLists struct {
+	agents, officers g.Node
+	// officerCount is how many officers have a row.
+	officerCount int
+	// agentsWaiting is how many rows of the agent list wait on the operator
+	// (listEntry.waiting, the one waiting predicate); officersWaiting the
+	// sum of the officer rows' "needs you" markers (navOfficerNeedsCount).
+	agentsWaiting, officersWaiting int
+}
+
+// waiting is the Agents tab's count: what waits in its list and in its
+// Officers section.
+func (b navLists) waiting() int { return b.agentsWaiting + b.officersWaiting }
+
+// navBuild is the sidebar's lists over the entries (navLists): the Agents
+// tab's rows in navOrder — the chief and every own session waiting on the
+// operator first (the top rows, NavTopRowsID), then the rest, each team's
+// group, Superseded and Idle — and the Officers section's (navOfficersGroup),
+// each officer's instances handed to its row.
+func navBuild(list []AgentCardView, mirrors []MirrorCardView, officers []NavOfficer, currentURL string, now time.Time) navLists {
 	es := navOrder(list, mirrors)
 	if len(es) == 0 {
-		return g.Group{
-			P(g.Attr("data-nav-agents-empty", ""), Class("px-3 py-2 text-xs text-muted"), g.Text("No agents yet")),
-			navOfficersGroup(officers, nil),
+		offs, ow := navOfficersGroup(officers, nil)
+		return navLists{
+			agents:          P(g.Attr("data-nav-agents-empty", ""), Class("px-3 py-2 text-xs text-muted"), g.Text("No agents yet")),
+			officers:        offs,
+			officerCount:    len(officers),
+			officersWaiting: ow,
 		}
 	}
 	cur := navCurrent(currentURL, list)
@@ -246,19 +290,20 @@ func NavAgentsWithOfficers(list []AgentCardView, mirrors []MirrorCardView, offic
 	var teams []navTeam
 	drawn := navOfficerKeys(officers)
 	var instances []navOfficerInstance
+	waiting := 0
 	for i, e := range es {
 		// AN OFFICER'S INSTANCE IS DRAWN THROUGH ITS OFFICER'S ROW in the
-		// Officers group — never in the list, a team's group, Idle or
-		// Superseded — UNLESS IT WAITS ON THE OPERATOR: then it is drawn
-		// where any session that waits is (the waiting rows at the top, or
-		// its team's group), and its officer's row says "↑ waiting"
-		// (navOfficerInstanceDrawnHere). Only an instance whose officer HAS a
-		// row is moved: with the group off, nothing changes.
-		if k := e.officer(); k != "" && drawn[k] && !e.chief() {
+		// Officers section — never in this list, a team's group, Idle or
+		// Superseded — WAITING OR NOT (nav_officers.go's header: the waiting
+		// instance's old place in the top rows was replaced with the tabs).
+		// Only an instance whose officer HAS a row is moved: with no Officers
+		// section, nothing changes.
+		if k := e.officer(); k != "" && drawn[k] && navOfficerRowStandsIn(e) {
 			instances = append(instances, navOfficerInstance{e: e, it: items[i]})
-			if navOfficerRowStandsIn(e) {
-				continue
-			}
+			continue
+		}
+		if e.waiting() {
+			waiting++
 		}
 		// A TEAM's entry — a team host's session (team sharing 2b.3) or a team
 		// agent, its chief included (4.4) — is drawn in its team's ONE group
@@ -278,47 +323,49 @@ func NavAgentsWithOfficers(list []AgentCardView, mirrors []MirrorCardView, offic
 			idle = append(idle, navAgentRow(e, items[i], now))
 			continue
 		}
-		// The chief and whoever waits on the operator are drawn ABOVE the
-		// Officers group (navTopRow); navOrder has already put them first, so
-		// splitting here keeps its order.
+		// The chief and whoever waits on the operator are the top rows
+		// (navTopRow); navOrder has already put them first, so splitting here
+		// keeps its order.
 		if navTopRow(e) {
 			top = append(top, navAgentRow(e, items[i], now))
 			continue
 		}
 		rows = append(rows, navAgentRow(e, items[i], now))
 	}
-	return g.Group{
-		g.If(len(top) > 0, Ul(ID(NavTopRowsID), g.Attr("aria-labelledby", navAgentsLabelID), Class("flex flex-col gap-0.5"), g.Group(top))),
-		navOfficersGroup(officers, instances),
-		g.If(len(rows) > 0, Ul(g.Attr("aria-labelledby", navAgentsLabelID), Class(navRestRowsClass(len(top) > 0, len(officers) > 0)), g.Group(rows))),
-		navTeamGroups(teams),
-		navSupersededGroup(superseded),
-		navIdleGroup(idle),
+	offs, ow := navOfficersGroup(officers, instances)
+	return navLists{
+		agents: g.Group{
+			g.If(len(top) > 0, Ul(ID(NavTopRowsID), g.Attr("aria-labelledby", navAgentsLabelID), Class("flex flex-col gap-0.5"), g.Group(top))),
+			g.If(len(rows) > 0, Ul(g.Attr("aria-labelledby", navAgentsLabelID), Class(navRestRowsClass(len(top) > 0)), g.Group(rows))),
+			navTeamGroups(teams),
+			navSupersededGroup(superseded),
+			navIdleGroup(idle),
+		},
+		officers:        offs,
+		officerCount:    len(officers),
+		agentsWaiting:   waiting,
+		officersWaiting: ow,
 	}
 }
 
 // NavTopRowsID is the sidebar's top rows: the viewer's chief and every own
-// session waiting on the operator (navTopRow), drawn above the Officers group.
-// The rest of the list is the <ul> after that group, labelled by the same
-// "Agents" head (it carries no id of its own, so a row drawn there is
-// byte-for-byte the row main drew).
+// session waiting on the operator (navTopRow). The rest of the list is the
+// <ul> after it, labelled by the same "Agents" head (it carries no id of its
+// own, so a row drawn there is byte-for-byte the row main drew).
 const NavTopRowsID = "sidebar-top-rows"
 
 // navTopRow reports whether an own entry (not a team's, not in Superseded or
-// Idle) is drawn in the top rows, above the Officers group: the chief, or an
-// entry waiting on the operator (listEntry.waiting, the one waiting predicate).
-// It is exactly navBefore's first three keys, so the split never reorders.
+// Idle) is drawn in the top rows: the chief, or an entry waiting on the
+// operator (listEntry.waiting, the one waiting predicate). It is exactly
+// navBefore's first three keys, so the split never reorders.
 func navTopRow(e listEntry) bool { return e.chief() || e.waiting() }
 
-// navRestRowsClass is the rest of the list's classes. Under the Officers
-// group it carries the groups' rule (mt-1 border-t pt-1), so its rows never
-// read as more officers; with no group between it and the top rows the two
-// lists read as one, as before (their gap, gap-0.5); alone it is main's list.
-func navRestRowsClass(afterTop, afterOfficers bool) string {
-	switch {
-	case afterOfficers:
-		return "mt-1 flex flex-col gap-0.5 border-t border-line pt-1"
-	case afterTop:
+// navRestRowsClass is the rest of the list's classes: under the top rows the
+// two lists read as one (their gap, gap-0.5); alone it is main's list. (The
+// Officers group's rule it carried between them went with the group, to the
+// Officers section.)
+func navRestRowsClass(afterTop bool) string {
+	if afterTop {
 		return "mt-0.5 flex flex-col gap-0.5"
 	}
 	return "flex flex-col gap-0.5"
@@ -573,13 +620,29 @@ func RenderNavAgents(w io.Writer, list []AgentCardView, mirrors []MirrorCardView
 	return NavAgentsList(list, mirrors, currentURL, now).Render(w)
 }
 
-// RenderNavAgentsWithOfficers writes NavAgentsWithOfficers.
-func RenderNavAgentsWithOfficers(w io.Writer, list []AgentCardView, mirrors []MirrorCardView, officers []NavOfficer, currentURL string, now time.Time) error {
-	return NavAgentsWithOfficers(list, mirrors, officers, currentURL, now).Render(w)
+// RenderNavAgentsWithOfficers writes GET NavAgentsPath's answer for a
+// sidebar that drew d (its request's NavTabsParam, NavDrawnTabs): the agent
+// list's rows (navBuild), and the other parts this one build owns, out of band
+// (navListsOOB): the Agents tab's count, and the Officers section's rows and
+// head. One request, one set of entries, every part of it.
+//
+// 🔴 WHAT WAS DRAWN DECIDES, NOT THE ROSTER NOW. The roster can change after
+// the page was drawn (an officer declared or removed). Building for the
+// server's current set then broke the page either way: officers that appeared
+// were taken out of the agent list into a place the page does not have (their
+// instances vanished from both), and officers that went left stale rows. So
+// with no Officers section drawn, officers is ignored and every instance is an
+// ordinary Agents row; with one drawn, it is filled with the roster as it is
+// now (TestThePartialBuildsForTheTabsTheSidebarDrew).
+func RenderNavAgentsWithOfficers(w io.Writer, list []AgentCardView, mirrors []MirrorCardView, officers []NavOfficer, d NavDrawn, currentURL string, now time.Time) error {
+	b := navBuild(list, mirrors, d.drawnOfficers(officers), currentURL, now)
+	return g.Group{b.agents, navListsOOB(b, d)}.Render(w)
 }
 
-// navAgentRow is one row: a real-load link (hx-boost="false", as a switcher
-// pill's), 44px tall, the whole row the tap target.
+// navAgentRow is one row: a link htmx's boost leaves alone (hx-boost="false",
+// as a switcher pill's), which the router opens in place when it can
+// (nav_inplace.go) and is a real load when it cannot, 44px tall, the whole
+// row the tap target.
 //
 // 🔴 THE CURRENT ROW SAYS aria-current="true", NOT "page". The page's own nav
 // entry (the Agents link, for a session page — sidebar's currentTab) already
@@ -645,9 +708,14 @@ func navAgentRow(e listEntry, it SwitcherItem, now time.Time) g.Node {
 			// The current focus title's age, which the palette's result
 			// draws beside it (switcherEntry's).
 			focusAgeAttrs(it),
+			// The repo chip the palette's result draws (switcherEntry's).
+			entryRepoAttrs(it),
 			// "Show tmux sessions": the place the palette's row draws, as a
 			// switcher pill carries it (the one helper).
 			entryTmuxAttr(it),
+			// Opened in place (nav_inplace.go): an agent's page or a window's
+			// Rendered view; a terminal stays the real load above.
+			navInPlaceRowAttrs(href),
 			Class("press flex min-h-[44px] w-full min-w-0 items-center gap-2 rounded-lg border-l-4 px-3 text-left text-sm font-medium transition "+edge+" "+navRowTone(current)),
 			// The dot's box is reserved whether or not a time is known, so the
 			// names line up.
@@ -656,9 +724,13 @@ func navAgentRow(e listEntry, it SwitcherItem, now time.Time) g.Node {
 			navRowName(shown, it),
 			g.If(e.mirror != nil && !e.mirror.Online, navOffline()),
 			navChiefChip(e.mirror),
+			navRowManaged(e.mirror),
 			navOutcome(e.agent),
 			navWork(e.work()),
 			navPreviewOf(e),
+			// A wait on the viewer outranks a stall (the fleet's own order,
+			// fleet.StateOf): a row waiting on you is never also "Stalled".
+			g.If(!e.waiting(), navStalledMark(e.stalledSince(), now)),
 			entryWaitMark(it),
 		),
 	)
@@ -789,9 +861,12 @@ func navAttentionPill(a *CardAttention, waiting bool) g.Node {
 // navMoreID is the "More" disclosure.
 const navMoreID = "sidebar-more"
 
-// navMore is the sidebar's "More": the pages, with the Asks count on its
-// header (attentionBadgeSlot) so the one actionable count shows while it is
-// shut. body is what it holds when open.
+// navMore is the sidebar's "More": the pages. body is what it holds when open.
+//
+// 🔴 NO COUNT ON ITS HEADER ANY MORE. The Asks count rode here while the Asks
+// link was inside More, so it showed while More was shut; Asks is now a tab of
+// the sidebar (nav_tabs.go), and its count is on that tab
+// (TestMoreHoldsThePagesAndNoCount).
 //
 // 🔴 A PLAIN <details>, SHUT ON EVERY LOAD (operator decision): no stored
 // open state, no script. Each page draws it shut; opened, it stays open only
@@ -804,7 +879,10 @@ const navMoreID = "sidebar-more"
 // grew it upward — a layout shift of More at the rail's foot (CI, desktop,
 // throttled; pinned by e2e/tests/cls-long-transcript.spec.ts's stall inside
 // More, red without this).
-func navMore(feat Features, body ...g.Node) g.Node {
+//
+// dot is drawn in the header after its label (navMoreUpdateDot: a newer
+// release is out), nil for none.
+func navMore(dot g.Node, body ...g.Node) g.Node {
 	return Details(
 		ID(navMoreID),
 		Class("group shrink-0 border-t border-line pb-[env(safe-area-inset-bottom)] min-h-[calc(2.75rem+1px+env(safe-area-inset-bottom))]"),
@@ -813,9 +891,8 @@ func navMore(feat Features, body ...g.Node) g.Node {
 			Class("press flex min-h-[44px] cursor-pointer list-none items-center gap-3 px-5 text-sm font-medium text-fg2 transition hover:bg-s2 hover:text-fg [&::-webkit-details-marker]:hidden"),
 			Span(Class("text-base"), g.Attr("aria-hidden", "true"), g.Text("⋯")),
 			Span(g.Text("More")),
-			// The Asks count (it was on the Asks link, now inside More).
-			g.If(feat.Attention, attentionBadgeSlot()),
-			g.Raw(`<svg class="h-4 w-4 shrink-0 text-muted transition-transform group-open:rotate-180`+classIf(!feat.Attention, " ml-auto")+`" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M14.77 12.79a.75.75 0 01-1.06-.02L10 8.832 6.29 12.77a.75.75 0 11-1.08-1.04l4.25-4.5a.75.75 0 011.08 0l4.25 4.5a.75.75 0 01-.02 1.06z" clip-rule="evenodd"/></svg>`),
+			dot,
+			g.Raw(`<svg class="ml-auto h-4 w-4 shrink-0 text-muted transition-transform group-open:rotate-180" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M14.77 12.79a.75.75 0 01-1.06-.02L10 8.832 6.29 12.77a.75.75 0 11-1.08-1.04l4.25-4.5a.75.75 0 011.08 0l4.25 4.5a.75.75 0 01-.02 1.06z" clip-rule="evenodd"/></svg>`),
 		),
 		Div(
 			ID(navMoreID+"-body"),

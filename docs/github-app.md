@@ -34,7 +34,10 @@ With the App configured:
 - **An agent with no repository gets no github access** while the App is
   configured. A chief, for example, has no repository to scope a token to.
 - **You approve each repository once.** The first agent's `github` request
-  for a repository waits for you under Connectors; approving it is shared
+  for a repository waits for you under Connectors. A claude-code agent
+  dispatched with a repository files it at dispatch, so you can approve it
+  before the agent pushes ([provisioner.md](provisioner.md#a-claude-code-agents-repository)).
+  Approving it is shared
   with every later agent of yours dispatched on **that same repository**
   ([connectors.md](connectors.md#shared-approvals)), and never with an agent
   on another repository. The App changes where the credential comes from, not
@@ -152,14 +155,10 @@ Click **Create GitHub App**. On the App's page:
    the Secret below. If it leaks, generate a new one and delete the old one on
    this page.
 
-muster's own server-side reads mint narrower, one-repository tokens of their
+muster's own server-side read mints a narrower, one-repository token of its
 own, never handed to an agent: a pull request's state (`metadata` and
-`pull_requests` read) and, for [fleet proposals](chief.md#fleet-proposals), a
-commit's CI (`metadata`, `checks` and `statuses` read — the two the table above
-already grants). **No new permission is asked for**: an App registered as this
-table says has both. An App registered without Checks or Commit statuses loses
-only the CI read (every commit's CI is then unknown: no `ci_result`
-card); the pull-request state read beside it keeps working.
+`pull_requests` read). **No new permission is asked for**: an App registered
+as this table says has it.
 
 muster only ever asks for exactly those four repository permissions (Contents
 and Pull requests read and write, Checks and Commit statuses read — or all four
@@ -216,6 +215,8 @@ Connectors tab, the approve card and `connector_requests_list`
 (`approving_grants`), the boot banner, the GitHub preset's help (which also
 says that the setting does **not** limit a stored token), and a task agent's
 close-out instructions, which tell it to report its branch instead of pushing.
+No `github` request is filed at a read-mode dispatch, and a `gh pr create
+--draft` from the pod's shim is refused by GitHub like any other write.
 
 The App also needs the connector store (`MUSTER_CONNECTOR_ENCRYPTION_KEY`,
 [connectors.md](connectors.md)), because agents reach GitHub only through the

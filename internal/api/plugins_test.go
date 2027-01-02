@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -32,6 +33,8 @@ const (
 	pgnViewerTok = "mpl_VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV"
 	// pgnChecksTok is a live token with messages and draft_checks.
 	pgnChecksTok = "mpl_KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK"
+	// pgnMetricsTok is a live token with messages and post_metrics.
+	pgnMetricsTok = "mpl_MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM"
 	// pgnExtTok is a live token with chief_extension alone.
 	pgnExtTok = "mpl_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
 	// pgnTasksTok is a live token with tasks alone (0167).
@@ -81,6 +84,9 @@ func (c *countingPlugins) Authenticate(ctx context.Context, tok string) (plugins
 	case pgnTasksTok:
 		return plugins.Plugin{ID: 8, Name: "example-filer", Label: "Example filer",
 			Capabilities: []plugins.Capability{plugins.CapTasks}, OwnerLogin: "owner@example.invalid"}.OwnedBy(authz.OperatorUserID), nil
+	case pgnMetricsTok:
+		return plugins.Plugin{ID: 10, Name: "example-reader", Label: "Example reader",
+			Capabilities: []plugins.Capability{plugins.CapMessages, plugins.CapPostMetrics}, OwnerLogin: "owner@example.invalid"}.OwnedBy(authz.OperatorUserID), nil
 	case pgnAppTok:
 		return plugins.Plugin{ID: 9, Name: "example-app", Label: "Example app",
 			Capabilities: []plugins.Capability{plugins.CapApp}, OwnerLogin: "owner@example.invalid"}.OwnedBy(authz.OperatorUserID), nil
@@ -131,6 +137,16 @@ func (c *countingPlugins) ClaimDraft(ctx context.Context, _ int64) (plugins.Clai
 func (c *countingPlugins) FinishDraft(ctx context.Context, _, _ int64, _ plugins.DraftResult) (plugins.Draft, bool, error) {
 	c.note(ctx, "FinishDraft")
 	return plugins.Draft{}, false, plugins.ErrNotFound
+}
+
+func (c *countingPlugins) ClaimReadbacks(ctx context.Context, _ int64, _ int) ([]plugins.ReadbackClaim, error) {
+	c.note(ctx, "ClaimReadbacks")
+	return nil, nil
+}
+
+func (c *countingPlugins) AnswerReadback(ctx context.Context, _ plugins.Plugin, _ int64, _ plugins.ReadbackAnswer) (plugins.Readback, bool, error) {
+	c.note(ctx, "AnswerReadback")
+	return plugins.Readback{}, false, plugins.ErrNotFound
 }
 
 // pluginsTestAgents resolves one agent by its own token (pgnAgent).
@@ -253,6 +269,13 @@ var pluginDoorRoutes = []pluginDoorRoute{
 	{"/plugin/v1/drafts/claim", `{"wait_seconds":0}`, "ClaimDraft", http.StatusNoContent, ""},
 	{"/plugin/v1/drafts/5/result", `{"ok":true}`, "FinishDraft", http.StatusNotFound, ""},
 	{"/plugin/v1/drafts/5/renew", "", "RenewDraft", http.StatusNotFound, ""},
+	// An officer's read-backs (plugin_readbacks.go).
+	{"/plugin/v1/readbacks/claim", `{"limit":1}`, "ClaimReadbacks", http.StatusOK, ""},
+	{"/plugin/v1/readbacks/5/answer", `{"status":"unknown","detail":"x"}`, "AnswerReadback", http.StatusNotFound, ""},
+	// Post-metric reads (plugin_post_metrics.go): the messages-only token is
+	// refused by the door (403, post_metrics), after only the token lookup.
+	{"/plugin/v1/post-metrics/claim", `{"limit":1}`, "", http.StatusForbidden, ""},
+	{"/plugin/v1/post-metrics/5/answer", `{"status":"unavailable","detail":"x"}`, "", http.StatusForbidden, ""},
 	{"/plugin/v1/tasks", `{"key":"tracker:abc","comment":"x"}`, "", http.StatusServiceUnavailable, ""},
 	{"/plugin/v1/messages/5/owner-answered", `{}`, "", http.StatusNotFound, ""},
 	// Plugin task references (plugin_task_refs.go). They reach the task store,
@@ -266,6 +289,11 @@ var pluginDoorRoutes = []pluginDoorRoute{
 	// A hand-off redeem (plugin_handoffs.go) needs viewer: this fixture's
 	// messages token is refused at the capability check.
 	{"/plugin/v1/handoffs/redeem", `{"code":"x"}`, "", http.StatusForbidden, ""},
+	// The share check (session_preview.go) needs viewer too.
+	{"/plugin/v1/shares/check", `{"shares":[]}`, "", http.StatusForbidden, ""},
+	// The preview chat's tokens and closes (preview_chat.go) need viewer too.
+	{"/plugin/v1/preview-chat/tokens", `{"preview":"x"}`, "", http.StatusForbidden, ""},
+	{"/plugin/v1/preview-chat/close", `{"preview":"x"}`, "", http.StatusForbidden, ""},
 	// The pre-approval check (plugin_drafts.go) needs draft_checks: this
 	// fixture's messages token is refused at the capability check.
 	{"/plugin/v1/drafts/checks", "", "", http.StatusForbidden, http.MethodGet},
@@ -274,6 +302,9 @@ var pluginDoorRoutes = []pluginDoorRoute{
 	// A content entry's bound media (content_sets.go), read by the set's
 	// plugin, need draft_checks too.
 	{"/plugin/v1/content-entries/{id}/media/{n}", "", "", http.StatusForbidden, http.MethodGet},
+	// A task's file as an officer draft's medium (officer_task_media.go):
+	// draft_checks too.
+	{"/plugin/v1/drafts/{id}/task-media/{task}/{attachment}", "", "", http.StatusForbidden, http.MethodGet},
 	// A plugin's chief instructions (plugin_chief_instructions.go) need
 	// chief_extension: this fixture's messages token is refused at the
 	// capability check.
@@ -416,13 +447,14 @@ func TestPluginsOffIsNotFound(t *testing.T) {
 type validatingPlugins struct {
 	countingPlugins
 	body string
+	refs int
 }
 
 func (v *validatingPlugins) Submit(ctx context.Context, id int64, in plugins.MessageIn) (plugins.Message, bool, error) {
 	if err := in.Validate(); err != nil {
 		return plugins.Message{}, false, err
 	}
-	v.body = in.Body
+	v.body, v.refs = in.Body, len(in.Messages)
 	return v.countingPlugins.Submit(ctx, id, in)
 }
 
@@ -435,8 +467,8 @@ func (v *validatingPlugins) Submit(ctx context.Context, id int64, in plugins.Mes
 func TestAValidMessageIsReadWhateverItsJSONEscaping(t *testing.T) {
 	// The read cap is the route's DoS bound, so its VALUE is pinned as a literal:
 	// the "over the read cap" row pads by the constant and so follows any value.
-	if plugins.MaxRequestBytes != 105328 {
-		t.Fatalf("MaxRequestBytes = %d; want 105328 (6×16384 + 12×200 + 12×200 + 6×200 + 1024)", plugins.MaxRequestBytes)
+	if plugins.MaxRequestBytes != 156880 {
+		t.Fatalf("MaxRequestBytes = %d; want 156880 (6×16384 + 12×200 + 12×200 + 12×200 + 6×200 + 1024 + messages' 48×1024)", plugins.MaxRequestBytes)
 	}
 	store := &validatingPlugins{}
 	_, h, _ := newPluginsDoorServer(t, store)
@@ -452,8 +484,29 @@ func TestAValidMessageIsReadWhateverItsJSONEscaping(t *testing.T) {
 	esc := func(hex string) string { return string(rune(92)) + "u" + hex }
 	surrogates := strings.Repeat(esc("d83d")+esc("de00"), plugins.MaxSenderRunes) // U+1F600 as a surrogate pair, 200 runes
 	worst := `{"external_id":"` + strings.Repeat(esc("0041"), plugins.MaxExternalIDLen) +
-		`","sender":"` + surrogates + `","subject":"` + surrogates +
+		`","sender":"` + surrogates + `","sender_name":"` + surrogates + `","subject":"` + surrogates +
 		`","body":"` + strings.Repeat(esc("0001"), plugins.MaxBodyBytes) + `","received_at":"2000-01-02T03:04:05Z"}`
+	// The same with the longest list of messages that is read, 200 entries padded to the byte,
+	// and with one a byte longer: that list is dropped, never the message.
+	withList := func(size int) string {
+		entries := make([]string, plugins.MaxMessageRefs)
+		for i := range entries {
+			entries[i] = `{"external_id":"m-` + strconv.Itoa(i) + `","own":false,"reply_to":"m-0","reply_to_code":null,"agent_code":"00000000000000a1","via_code":null}`
+		}
+		list := "[" + strings.Join(entries, ",")
+		list += strings.Repeat(" ", size-len(list)-1) + "]"
+		return strings.TrimSuffix(worst, "}") + `,"messages":` + list + "}"
+	}
+	for _, c := range []struct {
+		name       string
+		size, refs int
+	}{{"the longest list", 49152, 200}, {"one a byte longer", 49153, 0}} {
+		store.body, store.refs = "", -1
+		body := withList(c.size)
+		if rec := pServe(h, "POST", "/plugin/v1/messages", body, pBearer(pgnTok)); rec.Code != http.StatusAccepted || len(store.body) != plugins.MaxBodyBytes || store.refs != c.refs {
+			t.Errorf("%s (%d bytes on the wire): %d %s, %d bytes and %d entries; want the whole message and %d", c.name, len(body), rec.Code, rec.Body.String(), len(store.body), store.refs, c.refs)
+		}
+	}
 	for _, c := range []struct {
 		name, body string
 		want       int

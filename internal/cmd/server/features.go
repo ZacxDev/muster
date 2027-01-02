@@ -50,7 +50,7 @@ func featureCatalog() []features.Feature {
 			Core:        true,
 			Description: "Every tmux window on every machine running muster-mirror, as a card; Claude Code as chat.",
 			Enable:      []features.Var{is(envMirror, "1")},
-			Settings:    []string{envStepUpWindow, envSendQueueIdle}},
+			Settings:    []string{envStepUpWindow, envStepUpMaxAge, envSendQueueIdle}},
 		{ID: features.PasswordSignIn, Name: "Password sign-in",
 			PlainName:   "Shared password",
 			OneLine:     "Everyone signs in with one shared password.",
@@ -85,9 +85,11 @@ func featureCatalog() []features.Feature {
 		{ID: features.SuggestedReplies, Name: "Suggested replies",
 			PlainName:   "Suggested replies",
 			OneLine:     "Up to three ready-made replies when a session waits for you; each person turns them on in Account.",
-			Description: "Up to three suggested replies when a Claude Code session hands back control. Off for each user until they turn them on in Account (with no database, until MUSTER_SUGGEST=on); needs an OpenRouter key.",
+			Description: "Up to three suggested replies when a Claude Code session hands back control, and a one-line summary of a long ask that came with no headline. Off for each user until they turn them on in Account (with no database, until MUSTER_SUGGEST=on); needs an OpenRouter key. MUSTER_SUGGEST=off turns both off; MUSTER_ASK_HEADLINES=off turns off the ask summaries alone.",
 			Enable:      []features.Var{v(envAgentOpenRouterKey, "OpenRouter key")},
-			Settings:    []string{envSuggest, envSuggestModel}},
+			// An ask's headline summary rides on the same per-person opt-in and
+			// key (internal/api ask_headline.go): its kill switch and model.
+			Settings: []string{envSuggest, envSuggestModel, envAskHeadlines, envAskHeadlineModel}},
 		{ID: features.Focus, Name: "Session focus",
 			PlainName:   "Session summaries",
 			OneLine:     "Gives every session a short title and a summary of what it is doing.",
@@ -138,29 +140,36 @@ func featureCatalog() []features.Feature {
 			Description: "Agents that run the Claude Code CLI in a pod, on your Claude subscription accounts.",
 			Enable: []features.Var{is(envAgentKinds, "gateway,claude-code"), v(envAgentCCImage, "claude-code agent image"),
 				v(envAgentCCAccounts, "account names"), v(envAgentCCTokenPrefix+"<NAME>", "claude setup-token")},
-			Settings: []string{envAgentCCStorage, envAgentCCCooldown, envAgentCCMaxJobs, envAgentCCFailover, envAgentCCBypassPools, envAgentCCBypassTasks,
+			Settings: []string{envAgentCCStorage, envAgentCCEphemeral, envAgentCCCooldown, envAgentCCMaxJobs, envAgentCCFailover, envAgentCCBypassPools, envAgentCCBypassTasks,
 				envAgentCCPoolDeployKeys, envAgentCCEgressLockedPools, envAgentNetpolFromNS, envAgentNetpolFromLabels,
 				envOfficerEgressCIDRs, envOfficerEgressDNS, envCheckoutWaitTimeout,
 				envChiefLLM, envCCUsagePoll, envCCUsagePollInterval, envCCUsagePushURL, envCCUsagePushToken, envCCUsagePushInstance,
 				envCCConsumerUsage, envTeamsOnServerPool}},
-		// The documented install: the Compose stack's `chief` profile and the
-		// Compose chief runtime (composechief.go). A Kubernetes deployment runs
-		// it through MUSTER_AGENT_PROVISIONER instead (docs/chief.md).
+		// The documented install: ON BY DEFAULT on a machine each user chooses
+		// (MUSTER_CHIEF_RUNTIME unset with no agent provisioner resolves to host,
+		// three components PR 5c), so there is no line to set. The Compose
+		// container is the chief-container add-on (deploy/addons/chief-container.yml,
+		// composechief.go); a Kubernetes deployment runs it through
+		// MUSTER_AGENT_PROVISIONER instead (docs/chief.md).
 		{ID: features.Chief, Name: "Chief",
 			PlainName:   "Chief",
 			OneLine:     "An assistant that keeps track of your sessions and agents and hands out work.",
-			Description: "A fleet agent that reports on your sessions and agents, and routes work to them; the admin turns it on under Account.",
-			Enable: []features.Var{features.ProfileVar("chief"), is(envChiefRuntime, chiefRuntimeCompose),
-				v(envConnectorEncKey, "32 random bytes, hex or base64")},
-			Note:     composeChiefCredentialNote,
-			Settings: []string{envChiefSpecDir, envChiefClaudeToken, envChiefLLMModel}},
+			Description: "A fleet agent that reports on your sessions and agents, and routes work to them; each user chooses the machine it runs on under Account.",
+			Note:        chiefFeatureNote,
+			Settings:    []string{envChiefRuntime, envChiefSpecDir, envChiefClaudeToken, envChiefLLMModel, envChiefPrimaryRolloverTokens}},
 		{ID: features.ChiefSessionRuntimes, Kubernetes: true, Name: "Chief session runtimes",
 			PlainName:   "Chief on Claude",
 			OneLine:     "Chat with the chief on Claude, with the model you choose.",
 			Description: "Start a chief chat session on Claude Code, with its own model.",
 			Enable:      []features.Var{is(envChiefSessionRuntimes, "claude-code")},
 			Settings: []string{envChiefSessionsOpenRouter, envChiefSessionsKey, envChiefSessionsDailyUSD,
-				envChiefSessionsSessionUSD}},
+				envChiefSessionsSessionUSD, envChiefFallbackModel}},
+		{ID: features.CodexContainers, Name: "Codex containers",
+			PlainName:   "Codex on muster's servers",
+			OneLine:     "Run the chief's chats, officers and agents on Codex, billed by use to an OpenAI key.",
+			Description: "A chat of the admin's chief, an officer on muster's servers and an agent started for a task may run in Codex, on an OpenAI API key that only muster holds.",
+			Enable:      []features.Var{is(envCodexContainers, "1"), v(envCodexOpenAIKey, "OpenAI API key")},
+			Settings:    []string{envCodexDailyUSD, envCodexChatUSD}},
 		{ID: features.ChiefNudges, Kubernetes: true, Name: "Chief stall nudges",
 			PlainName:   "Chief check-ins",
 			OneLine:     "The chief watches for sessions that have gone quiet; your admin can let it nudge them or ask you.",
@@ -170,25 +179,30 @@ func featureCatalog() []features.Feature {
 				envChiefNudgeHourlyCap, envChiefNudgeAskThreshold}},
 		{ID: features.SessionState, Name: "Session state",
 			PlainName:   "Waiting sessions",
-			OneLine:     "One notification when a session stops, and a list of the sessions that are waiting.",
-			Description: "One push per stop, and the Asks page's Stalled / waiting section.",
+			OneLine:     "One notification when a session stops, and a list of the sessions that are waiting or stalled.",
+			Description: "One push per stop (none for a stall the classifier judged, unless the chief says notify), the Asks page's Stalled / waiting section, and a Stalled mark in the agent list.",
 			Enable:      []features.Var{is(envSessionState, "1")}},
+		{ID: features.ManagedSessions, Name: "Managed sessions",
+			PlainName:   "Keep sessions going",
+			OneLine:     "Save a prompt for a session, and the chief sends it each time the session goes quiet.",
+			Description: "The chief keeps a session going with a prompt its owner saved for it, sent word for word when the session is idle, within a gap and a daily limit.",
+			Enable:      []features.Var{is(envManagedSessions, "1")}},
 		{ID: features.FleetDigest, Name: "Fleet digest",
 			PlainName:   "Session overview",
 			OneLine:     "A card at the top of the chief's panel that groups your sessions by what they need.",
 			Description: "A card at the top of the chief panel grouping every one of your sessions by what it needs.",
 			Enable:      []features.Var{is(envFleetDigest, "1")}},
-		{ID: features.FleetOrchestration, Name: "Fleet proposals",
-			PlainName:   "Suggested messages",
-			OneLine:     "The chief suggests what to send each session; nothing is sent until you approve it.",
-			Description: "The chief proposes what to send each of your sessions; nothing is sent until you tap Approve on its card in the fleet digest.",
-			Enable:      []features.Var{is(envSessionState, "1"), is(envFleetDigest, "1"), is(envFleetOrchestration, "propose")}, NeedsChief: true},
+		{ID: features.FleetCairn, Name: "Fleet Cairn",
+			PlainName:   "Work arcs",
+			OneLine:     "The chief can say which recorded Cairn work arc one of your sessions belongs to.",
+			Description: "The chief's session_arc and session_cairn_search, and a short arc block in session_context, read on each session's own host by its muster-mirror's Cairn client.",
+			Enable:      []features.Var{is(envFleetCairn, "1")}},
 		{ID: features.MorningReport, Name: "Morning report",
 			PlainName:   "Morning report",
-			OneLine:     "A notification on mornings after something happened: what's waiting on you, what's done, what's stuck.",
-			Description: "One notification each morning, on days something happened overnight, opening a page of what's waiting on you, what got done, what's stuck and the night's usage.",
+			OneLine:     "A page each morning: what's waiting on you, what's done, what's stuck.",
+			Description: "A report each morning of what's waiting on you, what got done overnight, what's stuck and the night's usage, opened from the chief panel's This morning link. It sends a notification only when that is turned on.",
 			Enable:      []features.Var{is(envMorningReport, "1")},
-			Settings:    []string{envMorningReportTZ}},
+			Settings:    []string{envMorningReportTZ, envMorningReportPush}},
 		{ID: features.AskLog, Name: "Ask log",
 			PlainName:   "Question history",
 			OneLine:     "A record of every question an agent asked you, your answer and how long it took.",
@@ -200,7 +214,8 @@ func featureCatalog() []features.Feature {
 			OneLine:     "Agents make pages for you, such as showcases and forms, that you can share with a link.",
 			Description: "Agents publish pages for you — showcases, questions, forms, uploads, custom script in a sandbox — and share them with a link anyone can open (asking you first, unless you let your agents share without asking on Account).",
 			Enable:      []features.Var{is(envPages, "1")},
-			Settings:    []string{envPublicURL, envPagesUploadBytes, envConnectorEncKey, envPagesPublicListen, envPagesPublicURL}},
+			Settings: []string{envPublicURL, envPagesUploadBytes, envPagesAssetMaxBytes, envPagesAssetsMaxBytes, envPagesAssetsMaxCount,
+				envConnectorEncKey, envPagesPublicListen, envPagesPublicURL}},
 		{ID: features.Plugins, NeedsChief: true, Name: "Plugins",
 			PlainName:   "Plugins",
 			OneLine:     "Other apps send messages to your chief, which drafts replies for you to approve.",
@@ -211,6 +226,12 @@ func featureCatalog() []features.Feature {
 			OneLine:     "Opens a plugin's own view from a button on your sessions.",
 			Description: "A viewer plugin's chip on your session views, opening its own origin as you.",
 			Enable:      []features.Var{v(envPluginOrigins, "origin patterns")}},
+		{ID: features.PreviewChat, Name: "Preview chat",
+			PlainName:   "Chat in previews",
+			OneLine:     "Anyone viewing a preview can ask a model about the page's documents.",
+			Description: "A preview page's <muster-chat> answers questions about its documents, on one OpenRouter key muster mints.",
+			Enable:      []features.Var{v(envPreviewChatProvisioningKeyFile, "an OpenRouter management key's file")},
+			Settings:    []string{envPreviewChatKeyLimitUSD, envPreviewChatDailyUSD, envPreviewChatModels, envPreviewChatVisionModel}},
 		{ID: features.PluginTasks, Name: "Plugin tasks",
 			PlainName:   "Plugin tasks",
 			OneLine:     "A plugin adds tasks to your board for you.",
@@ -227,7 +248,7 @@ func featureCatalog() []features.Feature {
 			OneLine:     "A plugin gives a task to the chief, which decides who should do it.",
 			Description: "A plugin hands a task to the chief, which routes it (and may start an agent on it).",
 			Enable:      []features.Var{is(envTaskRouting, "1")},
-			Settings:    []string{envChiefDispatchOwners, envChiefDispatchModels}},
+			Settings:    []string{envChiefDispatchOwners, envChiefDispatchModels, envOfficerDispatchLive, envOfficerDispatchPerDay}},
 		{ID: features.PRMailRouting, Name: "Pull-request review routing",
 			PlainName:   "Code review mail",
 			OneLine:     "Review emails go straight to the session that opened the pull request.",
@@ -292,6 +313,11 @@ func featureCatalog() []features.Feature {
 				officers.KubeEndpointEnvPrefix + "<CLUSTER>", officers.KubeCAEnvPrefix + "<CLUSTER>", officers.KubeMinterEnvPrefix + "<CLUSTER>",
 				officers.KubeAllowlistEnvPrefix + "<CLUSTER>", officers.ImageRegistriesEnv, envOfficerImagePullSecret,
 				envOfficerAutoRestartAfter, envOfficerAutoRestartMaxPerDay, envCharterSummary}},
+		{ID: features.Lander, Name: "Lander",
+			PlainName:   "Landing changes",
+			OneLine:     "Tests and reviews finished changes, and adds the ones that pass to the main version.",
+			Description: "A merge queue that is the only thing allowed to change one repository's main branch: two independent reviewers, batches tested as one tree, and a weekly scoreboard.",
+			Enable:      []features.Var{v(envLander, "JSON object"), v(envLanderAppKey, "the App's .pem"), v(envLanderReviewKey, "a random value")}},
 		// ON BY DEFAULT (the operator's decision), so it has no line that turns
 		// it on: off, the way back is removing what turned it off — and
 		// DO_NOT_TRACK turns it off whatever MUSTER_USAGE_PING says
@@ -302,6 +328,21 @@ func featureCatalog() []features.Feature {
 			Description: "An anonymous daily heartbeat: a random install id, the version, deploy mode, OS and banded host and agent counts (docs/usage-ping.md). On by default; " + envUsagePing + "=off or DO_NOT_TRACK=1 turns it off.",
 			Note:        "on by default: remove " + envUsagePing + "=off and DO_NOT_TRACK from .env and restart",
 			Settings:    []string{envUsagePing, envUsagePingURL}},
+		// ON BY DEFAULT, like the usage ping and with its off switches
+		// (updatecheck.go): DO_NOT_TRACK turns it off too.
+		{ID: features.UpdateCheck, Name: "Update check",
+			PlainName:   "New version check",
+			OneLine:     "Checks a few times a day whether a newer muster is out, and says so in the menu's More.",
+			Description: "Every 6 hours, a plain request to GitHub for muster's latest release, so More can say when a newer one is out (docs/upgrading.md). Nothing about this install is sent. On by default; " + envUpdateCheck + "=off or DO_NOT_TRACK=1 turns it off.",
+			Note:        "on by default: remove " + envUpdateCheck + "=off and DO_NOT_TRACK from .env and restart",
+			Settings:    []string{envUpdateCheck, envUpdateCheckURL}},
+		// OFF BY DEFAULT: the error log never leaves the server unless both
+		// lines are set (errorreport.go; docs/errors.md).
+		{ID: features.ErrorReports, Name: "Error reports",
+			PlainName:   "Error reports",
+			OneLine:     "Sends this server's errors, with names and content removed, to the muster project to help fix them.",
+			Description: "Opt-in: every 15 minutes, the error log's new groups go to an intake — each error's kind, code location, counts, versions and its message with ids, paths and addresses removed, and a random install id; no names, addresses or content (docs/errors.md).",
+			Enable:      []features.Var{v(envErrorReportURL, "https://<intake>/api/error-reports"), v(envErrorReportToken, "the intake's error-report access key")}},
 	}
 }
 
@@ -447,6 +488,24 @@ func chiefNudgesProblem(c config, ext api.Extensions) string {
 	return ""
 }
 
+// managedSessionsProblem is why managed sessions cannot send anything here though
+// they were asked for, "" when they can (or were not asked for): a database, the
+// mirror and its send queue, and a chief to check with. One predicate for the
+// Features page, `muster doctor` and the boot log.
+func managedSessionsProblem(c config, ext api.Extensions) string {
+	switch why := chiefMissing(c, ext); {
+	case !c.ManagedSessions:
+		return ""
+	case ext.Managed == nil:
+		return envManagedSessions + "=1 but there is no database (" + envDatabase + ")"
+	case ext.Mirror == nil || ext.SendQueue == nil:
+		return envManagedSessions + "=1 but the mirror is off (" + envMirror + ")"
+	case why != "":
+		return envManagedSessions + "=1 but " + why
+	}
+	return ""
+}
+
 // chiefRuntimeMissing: a provisioner, but nothing a chief can run on.
 func chiefRuntimeMissing(c config, ext api.Extensions) bool {
 	return ext.Gateway == nil && !c.claudeCodeEnabled()
@@ -553,8 +612,22 @@ func (a *app) featureStatuses(ext api.Extensions, port router.Port) map[string]f
 	// The chief has no variable of its own, so it is never "asked for": with
 	// what it needs missing it is OFF, never MISCONFIGURED.
 	switch {
+	case ext.ChiefHost != nil && ext.Mirror == nil:
+		// The chief on a machine is started and reached through muster-mirror:
+		// with mirroring off nothing of it is offered (api hostChiefOn).
+		st[features.Chief] = off("the chief runs on one of your machines, through muster-mirror, and " + envMirror + " is off")
+	case ext.ChiefHost != nil:
+		how := envChiefRuntime + "=" + chiefRuntimeHost
+		if c.ChiefRuntimeDefaulted {
+			how = "the default with no agent provisioner; " + envChiefRuntime + "=" + chiefRuntimeNone + " turns it off"
+		}
+		st[features.Chief] = on("on a machine each user chooses under Account (" + how +
+			"); it runs as that machine's user, with its Claude Code login and whatever else that user can reach")
+	case c.chiefOnHost() && ext.Provisioner == nil:
+		// The host runtime with nothing to keep each user's machine in.
+		st[features.Chief] = off(noDB)
 	case ext.Provisioner == nil:
-		st[features.Chief] = off(envChiefRuntime + " is unset (and there is no agent provisioner, " + envAgentProvisioner + ")")
+		st[features.Chief] = off(envChiefRuntime + "=" + chiefRuntimeNone + " (and there is no agent provisioner, " + envAgentProvisioner + ")")
 	case chiefRuntimeMissing(c, ext):
 		st[features.Chief] = off("there is no runtime a chief can run on (" + envAgentGateway +
 			" is unset and " + envAgentKinds + " does not list claude-code)")
@@ -565,6 +638,14 @@ func (a *app) featureStatuses(ext api.Extensions, port router.Port) map[string]f
 		st[features.Chief] = on("each user turns it on under Account")
 	}
 	st[features.ChiefSessionRuntimes] = pick(len(ext.SessionRuntimes) > 0, false, "", "", envChiefSessionRuntimes+" is unset")
+	switch {
+	case !c.CodexContainers.On:
+		st[features.CodexContainers] = off(envCodexContainers + " is unset")
+	case ext.ComposeChief == nil && (ext.Provisioner == nil || !c.claudeCodeEnabled()):
+		st[features.CodexContainers] = bad("no chief runs in a container here, so there is nowhere to start Codex; on one of your machines, choose Codex under Account instead")
+	default:
+		st[features.CodexContainers] = on("billed by use to " + envCodexOpenAIKey)
+	}
 	// MUSTER_CHIEF_NUDGES=1 is an explicit ask, so a missing dependency here
 	// IS misconfigured: the chief (an owner with none has nothing decided,
 	// chief_nudge.go) and the stall classifier's key.
@@ -581,8 +662,16 @@ func (a *app) featureStatuses(ext api.Extensions, port router.Port) map[string]f
 		st[features.ChiefNudges] = off(envChiefNudges + " is unset")
 	}
 	st[features.SessionState] = pick(ext.Episodes != nil, c.SessionState, "", envSessionState+"=1 but "+noDB, envSessionState+" is unset")
+	switch why := managedSessionsProblem(c, ext); {
+	case !c.ManagedSessions:
+		st[features.ManagedSessions] = off(envManagedSessions + " is unset")
+	case why != "":
+		st[features.ManagedSessions] = bad(why)
+	default:
+		st[features.ManagedSessions] = on("")
+	}
 	st[features.FleetDigest] = pick(ext.FleetDigest, c.FleetDigest, "", envFleetDigest+"=1 but "+noDB, envFleetDigest+" is unset")
-	st[features.FleetOrchestration] = pick(ext.FleetPropose, c.FleetPropose, "", envFleetOrchestration+"=propose but "+noDB, envFleetOrchestration+" is not propose")
+	st[features.FleetCairn] = pick(ext.FleetCairn, c.FleetCairn, "", envFleetCairn+"=1 but the mirror is off ("+envMirror+", and a database)", envFleetCairn+" is unset")
 	st[features.MorningReport] = pick(ext.MorningReport != nil, c.MorningReport, "", envMorningReport+"=1 but "+noDB, envMorningReport+" is unset")
 	st[features.AskLog] = pick(ext.AskLog != nil, c.AskLog.On, "", envAskLog+"=1 but "+noDB, envAskLog+" is unset")
 	switch {
@@ -601,6 +690,10 @@ func (a *app) featureStatuses(ext api.Extensions, port router.Port) map[string]f
 	switch {
 	case ext.Plugins != nil && ext.PluginGateway != nil:
 		st[features.Plugins] = on("")
+	case ext.Plugins != nil && ext.ChiefHost != nil:
+		// The chief on a host (PR 5b) takes each message as a paste into its
+		// window: something delivers with no agent gateway.
+		st[features.Plugins] = on("each message reaches your chief in its window on its machine (" + envChiefRuntime + "=" + chiefRuntimeHost + ")")
 	case ext.Plugins != nil && a.pluginsBound:
 		// 🔴 ON ONLY WHEN SOMETHING DELIVERS (officers O-B round 0): with no
 		// gateway, a plugin BOUND TO AN OFFICER (Deliver to officer:<id>) is
@@ -622,6 +715,9 @@ func (a *app) featureStatuses(ext api.Extensions, port router.Port) map[string]f
 		"", envPluginTaskNamespaces+" is set but "+pluginsOff, envPluginTaskNamespaces+" is unset")
 	st[features.PluginViewers] = pick(len(c.PluginOrigins) > 0 && ext.Plugins != nil, len(c.PluginOrigins) > 0,
 		"", envPluginOrigins+" is set but "+pluginsOff, envPluginOrigins+" is unset")
+	// Chat inside previews: boot is refused unless everything it needs is
+	// there, so set is on.
+	st[features.PreviewChat] = pick(c.PreviewChat.On, c.PreviewChat.On, "", "", envPreviewChatProvisioningKeyFile+" is unset")
 	// Session and task routing are the chief's decisions: wired, they still do
 	// nothing without one, and both were asked for.
 	routed := func(wired, asked bool, name string) features.Status {
@@ -686,7 +782,10 @@ func (a *app) featureStatuses(ext api.Extensions, port router.Port) map[string]f
 		officersOn = envOfficers + " declares none; officers declared in the database run"
 	}
 	st[features.Officers] = pick(len(c.Officers) > 0 || a.pool != nil, false, officersOn, "", envOfficers+" declares none, and there is no database to declare one in")
+	st[features.Lander] = pick(c.Lander != nil, false, "", "", envLander+" is unset")
 	st[features.UsagePing] = usagePingStatus(c, a.pool != nil)
+	st[features.UpdateCheck] = updateCheckStatus(c)
+	st[features.ErrorReports] = errorReportStatus(c, a.pool != nil)
 
 	for id, s := range st {
 		s.Reason = c.redact(s.Reason)
@@ -748,7 +847,7 @@ func (c config) redact(s string) string {
 		c.STTURL, c.STTToken, c.S3Endpoint, c.S3Bucket, c.S3AccessKey, c.S3SecretKey, c.UploadSigningKey,
 		c.RouterURL, c.RouterToken, c.ApprovalGateURL, c.ApprovalGateToken, c.VAPIDPublicKey, c.VAPIDPrivateKey,
 		c.VAPIDSubject, c.AgentRuntimeConfig, c.AgentRuntimeInstall, c.AgentAPIURL, c.AgentOpenRouterKey,
-		c.AgentCairnURL, c.AgentCairnToken, c.PublicURL}
+		c.AgentCairnURL, c.AgentCairnToken, c.PublicURL, c.CodexContainers.Key}
 	for _, t := range c.AgentCCTokens {
 		vals = append(vals, t)
 	}

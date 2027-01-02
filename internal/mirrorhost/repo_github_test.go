@@ -12,7 +12,7 @@ import (
 	"github.com/ZacxDev/muster/internal/mirror"
 )
 
-// THE GITHUB REPOSITORY OF A WINDOW (repo.go, originGitHubRepo): read from the
+// THE GITHUB REPOSITORY OF A WINDOW (repo.go, originGitHubRepoIn): read from the
 // checkout's remote.origin.url, not from its folder's name. The fixtures are
 // REAL git repositories (`git init`, `git remote add`, `git worktree add`), so
 // the config layout read is git's own, not one written for the test. Every name
@@ -63,8 +63,8 @@ func githubTree(t *testing.T) (clone, worktree, gitlab, noRemote string) {
 // unlike its repository reports the ORIGIN's owner/name — from the top level
 // and from a subdirectory, and from a git worktree of it (whose .git is a
 // file) — while the chip keeps the folder's name; a non-GitHub remote and a
-// repository with no remote report none. Red before originGitHubRepo existed:
-// nothing reported a GitHub repository at all.
+// repository with no remote report none. Red before the origin was read at
+// all: nothing reported a GitHub repository.
 func TestTheGitHubRepoIsTheOriginsNotTheFolders(t *testing.T) {
 	clone, worktree, gitlab, noRemote := githubTree(t)
 	sub := filepath.Join(clone, "cmd", "tool")

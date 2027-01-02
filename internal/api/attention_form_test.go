@@ -12,7 +12,7 @@ import (
 // answerFormOf is the answer form of ask 9 in out.
 func answerFormOf(t *testing.T, out string) string {
 	t.Helper()
-	f := regexp.MustCompile(`(?s)<form method="POST" action="/attention/asks/9/answer"[^>]*>.*?</form>`).FindString(out)
+	f := regexp.MustCompile(`(?s)<form method="POST" action="/asks/asks/9/answer"[^>]*>.*?</form>`).FindString(out)
 	if f == "" {
 		t.Fatalf("no answer form:\n%s", out)
 	}
@@ -66,7 +66,8 @@ func TestTheAsksCardAndAReturnListDrawOneAnswerForm(t *testing.T) {
 // answer), with the same return field and boost attribute on a page drawn with a return.
 // WHERE Dismiss sits: never the head; the card's footer when the footer has
 // links, else the end of the answer row (no footer of a lone ✕: the design
-// review); a list drawn with a return, the answer row.
+// review) — an ask's View in session is a source chip, never a footer link;
+// a list drawn with a return, the answer row.
 func TestTheAnswerFormsTwoPostsAreUnchanged(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 	linked := attentionItem{Key: "ask-9", Kind: attentionKindAsk, AskID: 9, Text: "ship?", Options: []string{"yes", "no"}, sessionLink: "/agents/a"}
@@ -78,7 +79,9 @@ func TestTheAnswerFormsTwoPostsAreUnchanged(t *testing.T) {
 		returnTo string
 		inRow    bool
 	}{
-		{"a card with View in session", linked, "", false},
+		// Its View in session is a source chip (ask_source.go), not a footer
+		// link: no footer, so Dismiss ends the answer row.
+		{"a card with View in session", linked, "", true},
 		{"a card with nothing to link", bare, "", true},
 		{"a list drawn with a return", linked, officersPagePath + "/builtin:triage", true},
 	} {
@@ -99,8 +102,8 @@ func TestTheAnswerFormsTwoPostsAreUnchanged(t *testing.T) {
 			t.Errorf("%s: a footer of a lone ✕:\n%s", c.name, footer)
 		}
 		if !regexp.MustCompile(`<button type="submit" form="ask-9-dismiss" aria-label="Dismiss without answering" title="Dismiss without answering"[^>]*>` +
-			regexp.QuoteMeta(ui.AsksDismissIcon) + `</button>`).MatchString(out) {
-			t.Errorf("%s: no icon Dismiss named \"Dismiss without answering\":\n%s", c.name, out)
+			`Dismiss</button>`).MatchString(out) {
+			t.Errorf("%s: no worded Dismiss named \"Dismiss without answering\":\n%s", c.name, out)
 		}
 		if strings.Contains(answer, "formaction") {
 			t.Errorf("%s: the answer form carries a formaction", c.name)
@@ -118,7 +121,7 @@ func TestTheAnswerFormsTwoPostsAreUnchanged(t *testing.T) {
 		if strings.Contains(head, "ask-9-dismiss") || strings.Contains(head, "data-attention-dismiss") {
 			t.Errorf("%s: Dismiss in the head", c.name)
 		}
-		dismiss := regexp.MustCompile(`<form id="ask-9-dismiss" method="POST" action="/attention/asks/9/cancel" hidden([^>]*)>([^<]*(?:<input[^>]*>)?)</form>`).FindStringSubmatch(out)
+		dismiss := regexp.MustCompile(`<form id="ask-9-dismiss" method="POST" action="/asks/asks/9/cancel" hidden([^>]*)>([^<]*(?:<input[^>]*>)?)</form>`).FindStringSubmatch(out)
 		if dismiss == nil {
 			t.Fatalf("%s: no dismiss form of that id posting to /cancel:\n%s", c.name, out)
 		}

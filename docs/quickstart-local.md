@@ -37,9 +37,10 @@ settings over, keeping every line it does not manage).
 
 On another machine, the same script connects that machine's sessions to this
 muster instead of starting a server: `MUSTER_JOIN_URL=https://…` (the hub's
-HTTPS address, after [Add your phone](#add-your-phone)), with the machine's
-mirror token in `~/.config/muster-mirror/token` (INSTALL.md's "Another
-machine" mints it).
+HTTPS address, after [Add your phone](#add-your-phone)). With no mirror token
+in `~/.config/muster-mirror/token` it prints a code, and you approve it in
+muster on Account → Hosts → Add a machine
+([mirroring.md](mirroring.md#join-a-machine-from-the-browser)).
 
 Then start an agent in tmux, for example `tmux new -A -s work claude`, and
 open the address.

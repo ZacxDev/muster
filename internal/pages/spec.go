@@ -24,6 +24,17 @@ const (
 	BlockGallery  = "gallery"
 	BlockReview   = "review"
 	BlockChat     = "chat"
+	// The display blocks (display.go): read-only, no id, no script.
+	BlockCallout  = "callout"
+	BlockStats    = "stats"
+	BlockSections = "sections"
+	// The fleet blocks (fleet.go): read-only cards of a session, of a fleet
+	// of sessions grouped by state, and of officers.
+	BlockSession  = "session"
+	BlockFleet    = "fleet"
+	BlockOfficers = "officers"
+	// BlockPage is another page, embedded (embed.go).
+	BlockPage = "page"
 )
 
 // A review's decisions (Block.Decisions; review.go), in the order its
@@ -104,6 +115,32 @@ const (
 	MaxChatTextRunes     = 4000
 	maxChatTimeRunes     = 40
 	MaxChatFeedbackRunes = 2000
+	// The display blocks' bounds (display.go): MaxDisplayTitleRunes a
+	// callout's title, a stats block's label and a section's title;
+	// MaxCalloutBytes a callout's markdown; MaxStatsItems a stats block's
+	// tiles, MaxStatValueRunes, MaxStatLabelRunes and MaxStatChangeRunes a
+	// tile's lines; MaxSectionItems a sections block's sections (each one's
+	// markdown at most MaxMarkdownBytes).
+	MaxDisplayTitleRunes = 120
+	MaxCalloutBytes      = 8 << 10
+	MaxStatsItems        = 6
+	MaxStatValueRunes    = 24
+	MaxStatLabelRunes    = 80
+	MaxStatChangeRunes   = 24
+	MaxSectionItems      = 30
+	// The fleet blocks' bounds (fleet.go): MaxFleetSessions a fleet's
+	// sessions (a review's and a gallery's items' bound), MaxSessionMessages
+	// one session's messages (a chat's), MaxSessionMessageRunes a message's
+	// text (a chat message's: chatText checks it), MaxOfficers an officers
+	// block's officers, MaxCardLineRunes a session's status line,
+	// maxCardShortRunes a host or a model, MaxCardURLBytes a card's url.
+	MaxFleetSessions       = 200
+	MaxSessionMessages     = 200
+	MaxSessionMessageRunes = MaxChatTextRunes
+	MaxOfficers            = 50
+	MaxCardLineRunes       = 200
+	maxCardShortRunes      = 80
+	MaxCardURLBytes        = 2048
 )
 
 // Block is one block of a version. Which fields a block reads depends on its
@@ -138,7 +175,8 @@ type Block struct {
 	Items []GalleryItem `json:"items,omitempty"`
 	// Pick, when set, lets a gallery's viewer pick items and save the picks.
 	Pick *GalleryPick `json:"pick,omitempty"`
-	// Layout is a gallery's layout: GalleryGrid ("" too) or GalleryRows.
+	// Layout is a gallery's layout (GalleryGrid, "" too, or GalleryRows) or a
+	// stats block's (StatsGrid, "" too, or StatsList).
 	Layout string `json:"layout,omitempty"`
 	// Variants are a review's body variants or a chat's text variants (e.g.
 	// two languages), in the order its switch draws them; none: one text.
@@ -162,6 +200,23 @@ type Block struct {
 	// group, in the order they tap them (review.go); a decision then carries
 	// its rank.
 	Rank bool `json:"rank,omitempty"`
+	// Tone is a callout's tone: CalloutInfo, CalloutSuccess, CalloutWarning
+	// or CalloutDanger (display.go).
+	Tone string `json:"tone,omitempty"`
+	// Title is a callout's optional one-line title (plain text).
+	Title string `json:"title,omitempty"`
+	// Session is a session block's one session (fleet.go).
+	Session *SessionCard `json:"session,omitempty"`
+	// Sessions are a fleet block's sessions (fleet.go), drawn grouped by
+	// state; none draws "No sessions".
+	Sessions []SessionCard `json:"sessions,omitempty"`
+	// Officers are an officers block's officers (fleet.go), in order; none
+	// draws "No officers".
+	Officers []OfficerCard `json:"officers,omitempty"`
+	// Page is a page block's other page, by id (embed.go), and Size how it is
+	// drawn: EmbedSmall or EmbedMedium ("" too).
+	Page int64  `json:"page,omitempty"`
+	Size string `json:"size,omitempty"`
 }
 
 // GalleryItem is one item of a gallery or a review (Block.Items): a block's
@@ -182,6 +237,16 @@ type GalleryItem struct {
 	Title string      `json:"title,omitempty"`
 	Body  *ReviewBody `json:"body,omitempty"`
 	Meta  string      `json:"meta,omitempty"`
+	// A stats tile's fields (display.go): its value, its label, an optional
+	// change line and that line's tone.
+	Value  string `json:"value,omitempty"`
+	Label  string `json:"label,omitempty"`
+	Change string `json:"change,omitempty"`
+	Tone   string `json:"tone,omitempty"`
+	// A section's fields (display.go; its title is Title): its markdown, and
+	// whether it is drawn open.
+	Text string `json:"text,omitempty"`
+	Open bool   `json:"open,omitempty"`
 }
 
 // ReviewItem is a review's item: a GalleryItem's review fields.
@@ -241,6 +306,20 @@ func CleanTitle(s string) (string, error) {
 	return s, nil
 }
 
+// CleanSummary trims a summary and checks it as CleanTitle does a title: one
+// line of at most MaxSummaryRunes characters. Unlike a title it may be empty,
+// which is no summary.
+func CleanSummary(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	switch {
+	case utf8.RuneCountInString(s) > MaxSummaryRunes:
+		return "", invalid("the summary is longer than %d characters", MaxSummaryRunes)
+	case !plainLine(s):
+		return "", invalid("the summary is one line, and holds a line break, control or text-direction character")
+	}
+	return s, nil
+}
+
 // plainLine reports whether s holds no control, format (bidi) or line-break
 // character.
 func plainLine(s string) bool {
@@ -284,9 +363,14 @@ func Validate(blocks []Block) ([]Block, int, error) {
 	if len(blocks) > MaxBlocks {
 		return nil, 0, invalid("a page has at most %d blocks", MaxBlocks)
 	}
-	ids := map[string]bool{}
+	ids, embeds := map[string]bool{}, 0
 	for i := range blocks {
 		b := &blocks[i]
+		if b.Type == BlockPage {
+			if embeds++; embeds > MaxEmbeds {
+				return nil, 0, invalid("a page embeds at most %d other pages; link the rest", MaxEmbeds)
+			}
+		}
 		if err := validateBlock(b); err != nil {
 			return nil, 0, fmt.Errorf("block %d (%s): %w", i+1, b.Type, err)
 		}
@@ -370,9 +454,10 @@ func validateBlock(b *Block) error {
 		return invalid("submit_label is longer than %d characters", maxSubmitLabel)
 	}
 	switch b.Type {
-	case BlockMarkdown, BlockQuestion, BlockChoice, BlockForm, BlockUpload, BlockApproval, BlockHTML, BlockGallery, BlockReview, BlockChat:
+	case BlockMarkdown, BlockQuestion, BlockChoice, BlockForm, BlockUpload, BlockApproval, BlockHTML, BlockGallery, BlockReview, BlockChat,
+		BlockCallout, BlockStats, BlockSections, BlockSession, BlockFleet, BlockOfficers, BlockPage:
 	default:
-		return invalid("unknown block type %q (want markdown, question, choice, form, upload, approval, html, gallery, review or chat)", b.Type)
+		return invalid("unknown block type %q (want markdown, callout, stats, sections, session, fleet, officers, page, question, choice, form, upload, approval, html, gallery, review or chat)", b.Type)
 	}
 	if component(b.Type) {
 		switch {
@@ -415,6 +500,13 @@ func validateBlock(b *Block) error {
 		"header":          b.Header != "",
 		"messages":        len(b.Messages) > 0,
 		"draft":           b.Draft != nil,
+		"tone":            b.Tone != "",
+		"title":           b.Title != "",
+		"session":         b.Session != nil,
+		"sessions":        len(b.Sessions) > 0,
+		"officers":        len(b.Officers) > 0,
+		"page":            b.Page != 0,
+		"size":            b.Size != "",
 	}
 	reads := map[string][]string{
 		BlockMarkdown: {"text"},
@@ -427,9 +519,16 @@ func validateBlock(b *Block) error {
 		BlockGallery:  {"label", "items", "pick", "layout"},
 		BlockReview:   {"label", "items", "required", "submit_label", "variants", "decisions", "rank"},
 		BlockChat:     {"label", "header", "messages", "draft", "variants", "decisions", "decision_labels", "submit_label"},
+		BlockCallout:  {"tone", "title", "text"},
+		BlockStats:    {"label", "items", "layout"},
+		BlockSections: {"items"},
+		BlockSession:  {"session"},
+		BlockFleet:    {"label", "sessions"},
+		BlockOfficers: {"label", "officers"},
+		BlockPage:     {"page", "size"},
 	}[b.Type]
 	for _, name := range []string{"text", "html", "required", "multiline", "options", "multiple", "fields", "submit_label", "comment", "label", "items", "pick", "layout", "variants", "decisions", "rank",
-		"decision_labels", "header", "messages", "draft"} {
+		"decision_labels", "header", "messages", "draft", "tone", "title", "session", "sessions", "officers", "page", "size"} {
 		if !contains(reads, name) {
 			if err := unread(name, checks[name]); err != nil {
 				return err
@@ -470,6 +569,20 @@ func validateBlock(b *Block) error {
 		return validateReview(b)
 	case BlockChat:
 		return validateChat(b)
+	case BlockCallout:
+		return validateCallout(b)
+	case BlockStats:
+		return validateStats(b)
+	case BlockSections:
+		return validateSections(b)
+	case BlockSession:
+		return validateSessionBlock(b)
+	case BlockFleet:
+		return validateFleet(b)
+	case BlockOfficers:
+		return validateOfficers(b)
+	case BlockPage:
+		return validatePageBlock(b)
 	case BlockForm:
 		if len(b.Fields) == 0 {
 			return invalid("a form needs fields")
@@ -516,6 +629,8 @@ func validateGallery(b *Block) error {
 		switch {
 		case it.ID != "" || it.Title != "" || it.Body != nil || it.Meta != "":
 			return invalid("item %d: a gallery's item takes asset, caption and group only (id, title, body and meta are a review's)", i+1)
+		case displayItemField(*it) != "":
+			return invalid("item %d: a gallery's item takes asset, caption and group only (%s is a stats or sections item's)", i+1, displayItemField(*it))
 		case !galleryAssetPattern.MatchString(it.Asset):
 			return invalid("item %d: asset %q is not an asset reference (asset:<id>, as page_asset_upload returned it)", i+1, cutRunes(it.Asset, 40))
 		case utf8.RuneCountInString(it.Caption) > maxCaptionRunes:
@@ -606,7 +721,9 @@ func contains(list []string, s string) bool {
 }
 
 // HasHTML reports whether blocks hold an html block (so custom script may
-// submit as CustomComponent).
+// submit as CustomComponent). Only an html block carries an author's script:
+// a markdown block and the display blocks (callout, stats, sections) do not,
+// so a version of them alone is script-free (ShellView ScriptFree).
 func HasHTML(blocks []Block) bool {
 	for _, b := range blocks {
 		if b.Type == BlockHTML {

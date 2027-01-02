@@ -192,7 +192,7 @@ func TestNoTopLayerOfTheAnsweredCardsSpellsATmuxAddress(t *testing.T) {
 	s.ext.Attention = whereAnswered{answered: answered}
 	ctx := s.attentionPrincipal(context.Background(), 1)
 	rec := httptest.NewRecorder()
-	s.handleAttentionItems(rec, httptest.NewRequest("GET", "/attention/items?part=answered", nil).WithContext(ctx))
+	s.handleAttentionItems(rec, httptest.NewRequest("GET", "/asks/items?part=answered", nil).WithContext(ctx))
 	feed := rec.Body.String()
 	if n := strings.Count(feed, `<li id="answered-`); n != 3 {
 		t.Fatalf("CONTROL: %d answered cards, want 3:\n%s", n, feed)
@@ -242,7 +242,7 @@ func TestAnAskCardsPlaceSheetIsTheOneComponent(t *testing.T) {
 	it := attentionItem{Key: "ask-7", Kind: attentionKindAsk, AskID: 7, target: "tmux fern:1 @ atlas", Source: "tmux fern:1 @ atlas",
 		at: mirror.Place{Code: "fern:1", Host: "atlas", Addr: "fern:1"}, Name: "Billing migration"}
 	got := attentionPlaceSheetHTML(it, it.Key)
-	want := ui.InfoSheetHTML(ui.SessionPlaceSheet("place-ask-7", "Billing migration", "atlas", "tmux fern:1 @ atlas"))
+	want := ui.InfoSheetHTML(ui.SessionPlaceSheet("place-ask-7", "Billing migration", it.at, "tmux fern:1 @ atlas"))
 	if got != want {
 		t.Fatalf("the card's ⓘ:\n%s\nwant\n%s", got, want)
 	}

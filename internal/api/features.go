@@ -139,14 +139,22 @@ func (s *Server) featureOff(id string) bool {
 //     never a redirect to a sign-in form a token cannot fill
 //     (TestATokenCallerGetsTheJSONNeverASignInRedirect).
 func (s *Server) writeFeatureDisabled(w http.ResponseWriter, r *http.Request, id string) {
+	s.writeFeatureDisabledFor(w, r, id, "")
+}
+
+// writeFeatureDisabledFor is writeFeatureDisabled for a PAGE that needs the
+// feature: its notice is headed by the page's own name (UI audit B33: Routing
+// rules, off with plugins, was headed "Plugins") and says which feature it
+// needs. page "" heads it by the feature, as writeFeatureDisabled.
+func (s *Server) writeFeatureDisabledFor(w http.ResponseWriter, r *http.Request, id, page string) {
 	if isDocumentNavigation(r) {
 		p, ok := authz.From(r.Context())
 		switch {
 		case !ok:
-			s.requireSession(func(w http.ResponseWriter, r *http.Request) { s.renderFeatureOff(w, r, id) })(w, r)
+			s.requireSession(func(w http.ResponseWriter, r *http.Request) { s.renderFeatureOff(w, r, id, page) })(w, r)
 			return
 		case p.Via == authz.ViaSession:
-			s.renderFeatureOff(w, r, id)
+			s.renderFeatureOff(w, r, id, page)
 			return
 		}
 	}
@@ -164,7 +172,7 @@ func (s *Server) writeFeatureDisabled(w http.ResponseWriter, r *http.Request, id
 // The turned-off notice's plain words (its tests pin them as literals).
 const (
 	// FeatureOffNoticeText is the notice's line under the feature's name.
-	FeatureOffNoticeText = "Turned off on this server."
+	FeatureOffNoticeText = "Turned off."
 	// FeatureNotSetUpNoticeText is that line for a misconfigured feature.
 	FeatureNotSetUpNoticeText = "Not fully set up on this server."
 	// FeatureOffUnknownName names a feature the registry does not list. A
@@ -186,7 +194,11 @@ const (
 //
 // The reader is always signed in here (writeFeatureDisabled), so the page is
 // always inside the app, with the nav.
-func (s *Server) renderFeatureOff(w http.ResponseWriter, r *http.Request, id string) {
+//
+// page, when set, is the page the reader opened: the notice is headed by it,
+// and its line names the feature it needs ("It needs Plugins, which is turned
+// off.").
+func (s *Server) renderFeatureOff(w http.ResponseWriter, r *http.Request, id, page string) {
 	e := html.EscapeString
 	admin := authz.IsAdmin(r.Context())
 	f, known := s.feature(id)
@@ -205,16 +217,24 @@ func (s *Server) renderFeatureOff(w http.ResponseWriter, r *http.Request, id str
 			next, sheet = FeatureOpenSheetText, ui.InfoSheetHTML(featureSheet(f, name, true))
 		}
 	}
+	heading, state := name, e(line)
+	if page != "" {
+		heading = page
+		state = "It needs " + e(name) + ", which is turned off."
+		if known && f.State == features.Misconfigured {
+			state = "It needs " + e(name) + ", which is not fully set up on this server."
+		}
+	}
 	inner := `<section data-feature-off="` + e(id) + `" class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
-<div class="flex items-center gap-2"><h1 class="min-w-0 flex-1 text-balance text-base font-semibold text-fg">` + e(name) + `</h1>` + sheet + `</div>
-<p data-feature-off-state class="text-sm text-fg2">` + line + `</p>`
+<div class="flex items-center gap-2"><h1 class="min-w-0 flex-1 text-balance text-base font-semibold text-fg">` + e(heading) + `</h1>` + sheet + `</div>
+<p data-feature-off-state class="text-sm text-fg2">` + state + `</p>`
 	if next != "" {
 		inner += `
 <p data-feature-off-next class="text-sm text-fg">` + next + `</p>`
 	}
 	inner += `
 </section>`
-	s.writeNavDocument(w, r, http.StatusNotFound, name, "", false, inner)
+	s.writeNavDocument(w, r, http.StatusNotFound, heading, "", false, inner, navNarrow)
 }
 
 // --- the MCP doors -------------------------------------------------------------
@@ -248,7 +268,7 @@ func toolFeatures(door mcpDoor) map[string]string {
 		add(features.Connectors, connectorToolDefs()...)
 		add(features.BrowserFlows, flowToolDefs()...)
 		add(features.Plugins, gatedTaskToolDef(), replyDraftToolDef(), pluginMessageSettleToolDef(), routingRuleProposeToolDef())
-		add(features.SessionRouting, routeToolDef(), routeManyToolDef())
+		add(features.SessionRouting, routeToolDef(), routeManyToolDef(), callInviteToolDef())
 		add(features.TaskRouting, taskRoutingToolDefs(true)...)
 		add(features.Officers, officerToolDefs()...)
 		add(features.Officers, officerSpawnShareToolDef())
@@ -260,6 +280,7 @@ func toolFeatures(door mcpDoor) map[string]string {
 		add(features.Plugins, pluginDraftToolDefs()...)
 		add(features.SessionRouting, routeReplyToolDef())
 		add(features.SessionRouting, pluginMessageRouteToolDefs()...)
+		add(features.SessionRouting, sessionRouteToolDefs()...)
 		add(features.Dispatch, chiefRestartToolDef())
 		add(features.TaskRouting, dispatchHoldToolDefs()...)
 		add(features.Pages, mirrorPageToolDefs()...)
@@ -267,6 +288,7 @@ func toolFeatures(door mcpDoor) map[string]string {
 		add(features.Push, notifyOwnerToolDef())
 		add(features.Officers, hostOfficerToolDefs()...)
 		add(features.Officers, officerItemEnqueueToolDef())
+		add(features.Lander, landerToolDefs()...)
 		add(features.Connectors, connectorToolDefs()...)
 	}
 	return m
@@ -360,7 +382,7 @@ const (
 	// not fully set up: there is nothing to turn on, only setup to finish.
 	FeatureAskAdminFinishText = "Ask your admin to finish setting it up."
 	// FeatureOpenSheetText is an admin's line under a feature that is off.
-	FeatureOpenSheetText = "To turn it on, open its ⓘ."
+	FeatureOpenSheetText = "Tap ⓘ above to see how to turn it on."
 	// FeatureNeedsSetupText is an admin's line under a misconfigured feature.
 	FeatureNeedsSetupText = "Something it needs is missing. Its ⓘ says what."
 	// FeatureLearnMoreText is each row's docs link.
@@ -371,7 +393,7 @@ func (s *Server) handleFeaturesPage(w http.ResponseWriter, r *http.Request) {
 	admin := s.shellFeatures(r.Context()).Setup
 	var b strings.Builder
 	b.WriteString(`<div class="flex flex-col gap-4" data-features-page>`)
-	b.WriteString(`<section class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
+	b.WriteString(`<section class="flex max-w-[70ch] flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
 <h1 class="text-balance text-base font-semibold text-fg">Features</h1>`)
 	if admin {
 		b.WriteString(`<p class="text-sm text-fg2" data-features-intro>What this server can do. Some features come built in; the rest are optional. To turn one on, open its ⓘ: it has the exact setting to copy.</p>`)
@@ -386,12 +408,58 @@ func (s *Server) handleFeaturesPage(w http.ResponseWriter, r *http.Request) {
 			` off · ` + strconv.Itoa(n[features.Misconfigured]) + ` ` + needSetup(n[features.Misconfigured]) + `</p>`)
 	}
 	b.WriteString(`</section>`)
-	for _, f := range s.features.All() {
-		b.WriteString(featureRow(f, admin))
-	}
+	b.WriteString(featureGroups(s.features.All(), admin))
 	b.WriteString(`<a href="/account" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to account</a></div>`)
 	b.WriteString(`<script>` + ui.FeaturesSheetJS + `</script>`)
 	s.writeNavDocument(w, r, http.StatusOK, "Features", ui.NavFeatures, false, b.String())
+}
+
+// THE ROWS IN GROUPS (the UI audit: ~45 identical cards made an 8,700px
+// phone page). What needs setup first, open — it is the one thing on the page
+// to act on; then what is on, open; then what is off, in a disclosure that
+// starts shut ("Off (N)"). Collapse only: every row is still in the document,
+// each ⓘ sheet with it, and FeaturesSheetJS opens the disclosure a link names
+// a row inside of (FeatureHref), so every "how to turn it on" hint still lands
+// on its open sheet.
+
+// FeaturesOffGroupID is the Off group's disclosure.
+const FeaturesOffGroupID = "features-off"
+
+// featureGroups is the page's rows, grouped by state; a group with no row is
+// not drawn.
+func featureGroups(all []features.Feature, admin bool) string {
+	var setup, on, off strings.Builder
+	var nSetup, nOn, nOff int
+	for _, f := range all {
+		switch f.State {
+		case features.Misconfigured:
+			setup.WriteString(featureRow(f, admin))
+			nSetup++
+		case features.On:
+			on.WriteString(featureRow(f, admin))
+			nOn++
+		default:
+			off.WriteString(featureRow(f, admin))
+			nOff++
+		}
+	}
+	group := func(id, heading string, n int, rows string) string {
+		if n == 0 {
+			return ""
+		}
+		return `<section id="` + id + `" data-features-group="` + id + `" aria-labelledby="` + id + `-heading" class="flex flex-col gap-3">
+<h2 id="` + id + `-heading" class="` + ui.GroupHeadingClass + `">` + heading + ` <span class="tabular-nums">(` + strconv.Itoa(n) + `)</span></h2><div class="` + ui.NavCardGridClass + `">` + rows + `</div></section>`
+	}
+	var b strings.Builder
+	b.WriteString(group("features-setup", "Needs setup", nSetup, setup.String()))
+	b.WriteString(group("features-on", "On", nOn, on.String()))
+	if nOff > 0 {
+		b.WriteString(`<details id="` + FeaturesOffGroupID + `" data-features-group="` + FeaturesOffGroupID + `" class="` + ui.GroupDisclosureClass + `">
+<summary class="` + ui.GroupSummaryClass + `">` + ui.GroupChevron +
+			`<h2 id="` + FeaturesOffGroupID + `-heading" class="text-xs font-medium uppercase tracking-wide">Off <span class="tabular-nums" data-features-off-count>(` + strconv.Itoa(nOff) + `)</span></h2></summary>
+<div class="mt-3 ` + ui.NavCardGridClass + `">` + off.String() + `</div></details>`)
+	}
+	return b.String()
 }
 
 // featureAskAdmin is a member's next step for a feature in state st that is
@@ -442,11 +510,11 @@ func featureRow(f features.Feature, admin bool) string {
 	var b strings.Builder
 	b.WriteString(`<section id="` + e(f.ID) + `" data-feature="` + e(f.ID) + `" data-state="` + e(string(f.State)) +
 		`" class="flex min-w-0 flex-col gap-2 rounded-2xl border border-line bg-s1/70 px-5 py-4 ring-1 ring-line">`)
-	b.WriteString(`<div class="flex items-center gap-2"><h2 data-feature-name class="min-w-0 flex-1 text-sm font-semibold text-fg">` + e(name))
+	b.WriteString(`<div class="flex items-center gap-2"><h3 data-feature-name class="min-w-0 flex-1 text-sm font-semibold text-fg">` + e(name))
 	if f.Core {
 		b.WriteString(` <span class="text-xs font-normal text-muted">built in</span>`)
 	}
-	b.WriteString(`</h2><span data-feature-state class="shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ` +
+	b.WriteString(`</h3><span data-feature-state class="shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ` +
 		featureStateTone(f.State) + `">` + featureStateLabel(f.State) + `</span>`)
 	b.WriteString(ui.InfoSheetHTML(featureSheet(f, name, admin)))
 	b.WriteString(`</div>`)

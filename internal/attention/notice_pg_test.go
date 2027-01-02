@@ -3,6 +3,7 @@ package attention
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -44,6 +45,28 @@ func TestNoticesNeitherCountTowardNorAreRefusedAtTheAskCap(t *testing.T) {
 		t.Fatalf("question past the cap: %v, want ErrTooMany (the control)", err)
 	}
 	mustNotice(t, s, 2, "Waiting on you: a notice at a full cap")
+}
+
+// TestPhoneDecisionCardsDoNotCountTowardTheAskCap: muster files one phone
+// decision card per undecided draft, batch, budget or held restart, open up
+// to its subject's expiry and hidden from the Asks page, so 50 of them open
+// must not refuse the owner's next real question. The cap still holds for
+// real questions (the control: with 50 of them open the 51st is refused).
+func TestPhoneDecisionCardsDoNotCountTowardTheAskCap(t *testing.T) {
+	s, _, _ := pgStore(t)
+	for i := range MaxOpenPerOwner {
+		mustAsk(t, s, 2, New{Asker: Asker{System: true, Label: "muster"}, Question: "A post awaits. Send it?", Options: []string{"Approve", "Reject"},
+			PhoneDecision: &PhoneDecision{Kind: "draft", Subject: strconv.Itoa(1000 + i), Verbs: []string{"approve", "reject"}}})
+	}
+	if _, err := s.Create(as(2), New{Asker: session, Question: "a real question, past 50 open phone cards"}); err != nil {
+		t.Fatalf("a real question with %d phone cards open: %v; want it accepted", MaxOpenPerOwner, err)
+	}
+	for range MaxOpenPerOwner - 1 {
+		mustAsk(t, s, 2, New{Asker: session, Question: "filling the cap"})
+	}
+	if _, err := s.Create(as(2), New{Asker: session, Question: "one too many"}); !errors.Is(err, ErrTooMany) {
+		t.Fatalf("question past the cap: %v, want ErrTooMany (the control)", err)
+	}
 }
 
 // TestANoticeHasNoAnswer: an answer to an open notice — from the view or

@@ -337,7 +337,7 @@ func TestTheChiefsNoteNamesTheSubjectNotTheLabel(t *testing.T) {
 	p, m := f.pluginMessage(t, "example-inbox", "r1-label", "someone@example.test", false)
 	sess := f.chiefSession(t, p)
 	id := f.route(t, m)
-	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET timeout_at = now() - interval '1 minute' WHERE route_id = '`+id+`'`)
+	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET created_at = now() - interval '25 hours', timeout_at = now() - interval '1 minute' WHERE route_id = '`+id+`'`)
 	if _, err := f.srv.RouteTimeoutPass(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -387,7 +387,7 @@ func TestAnAnswerRacingTheTimeoutEndsOneWay(t *testing.T) {
 	for round := 0; round < 6; round++ {
 		_, m := f.pluginMessage(t, "example-inbox", "r1-race-"+string(rune('a'+round)), "someone@example.test", false)
 		id := f.route(t, m)
-		dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET timeout_at = now() - interval '1 second' WHERE route_id = '`+id+`'`)
+		dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET created_at = now() - interval '25 hours', timeout_at = now() - interval '1 second' WHERE route_id = '`+id+`'`)
 		var wg sync.WaitGroup
 		var code int
 		start := make(chan struct{})
@@ -442,7 +442,7 @@ func TestAHandBackTurnTakesTheChiefsClaim(t *testing.T) {
 		t.Fatalf("hold the claim: %v %v", won, err)
 	}
 	id := f.route(t, m)
-	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET timeout_at = now() - interval '1 minute' WHERE route_id = '`+id+`'`)
+	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET created_at = now() - interval '25 hours', timeout_at = now() - interval '1 minute' WHERE route_id = '`+id+`'`)
 	if _, err := f.srv.RouteTimeoutPass(context.Background()); err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -74,18 +75,9 @@ const (
 // CardHoldDoor is the door agent_dispatch's card holds are filed with.
 const CardHoldDoor = "card"
 
-// HoldTTL is how long a hold filed through door can be approved: CardHoldTTL
-// for a card's, DispatchHoldTTL for any other. THE one rule: holdTTLSQL is the
-// same choice in SQL.
-func HoldTTL(door string) time.Duration {
-	if door == CardHoldDoor {
-		return CardHoldTTL
-	}
-	return DispatchHoldTTL
-}
-
-// holdTTLSQL is HoldTTL in SQL for the hold row h, the card TTL's seconds in
-// $card and the other's in $mcp.
+// holdTTLSQL is how long the hold row h can be approved, by the door it was
+// filed through: CardHoldTTL (its seconds in $card) for a card's
+// (CardHoldDoor), DispatchHoldTTL (its seconds in $mcp) for any other.
 func holdTTLSQL(card, mcp string) string {
 	return `(CASE WHEN h.detail->>'door' = '` + CardHoldDoor + `' THEN ` + card + `::double precision ELSE ` + mcp + `::double precision END)`
 }
@@ -123,7 +115,7 @@ type DispatchHold struct {
 	ID string
 	// RowID is its audit row.
 	RowID int64
-	// At is when it was filed; ExpiresAt is At + HoldTTL(its door).
+	// At is when it was filed; ExpiresAt is At + its door's TTL (holdTTLSQL).
 	At, ExpiresAt time.Time
 	// Expired: ExpiresAt is past, by the database's clock.
 	Expired bool
@@ -216,6 +208,56 @@ func (s *PGStore) CardHoldByAsk(ctx context.Context, askID int64) (DispatchHold,
 		return DispatchHold{}, errors.New("plugins: a held dispatch needs a user principal")
 	}
 	return s.readHold(ctx, p.UserID, `h.detail->>'door' = 'card' AND h.detail->>'ask_id' = $6::bigint::text`, askID)
+}
+
+// CardHoldsByAsks is CardHoldByAsk for each of askIDs, in one read, by ask
+// id: each card's newest hold, as readHold reads one; a card with none is
+// absent.
+func (s *PGStore) CardHoldsByAsks(ctx context.Context, askIDs []int64) (map[int64]DispatchHold, error) {
+	p, ok := authz.From(ctx)
+	if !ok || p.UserID <= 0 {
+		return nil, errors.New("plugins: a held dispatch needs a user principal")
+	}
+	out := map[int64]DispatchHold{}
+	if len(askIDs) == 0 {
+		return out, nil
+	}
+	keys := make([]string, 0, len(askIDs))
+	for _, id := range askIDs {
+		keys = append(keys, strconv.FormatInt(id, 10))
+	}
+	ttl := `make_interval(secs => ` + holdTTLSQL("$5", "$3") + `)`
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT DISTINCT ON (h.detail->>'ask_id') (h.detail->>'ask_id')::bigint, h.object, h.id, h.at, h.at + `+ttl+`,
+		       h.at + `+ttl+` <= now(), h.detail,
+		       coalesce((SELECT r.id FROM audit_log r WHERE r.action = $4 AND r.user_id = $2
+		                  AND r.detail->>'`+DetailHeld+`' = h.object ORDER BY r.id LIMIT 1), 0)
+		  FROM audit_log h
+		 WHERE h.action = $1 AND h.user_id = $2 AND h.detail->>'door' = 'card' AND h.detail->>'ask_id' = ANY($6::text[])
+		 ORDER BY h.detail->>'ask_id', h.id DESC`, ActionDispatchHeld, p.UserID, DispatchHoldTTL.Seconds(), ActionChiefDispatch,
+			CardHoldTTL.Seconds(), keys)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var (
+				ask    int64
+				h      DispatchHold
+				detail []byte
+			)
+			if err := rows.Scan(&ask, &h.ID, &h.RowID, &h.At, &h.ExpiresAt, &h.Expired, &detail, &h.ConsumedBy); err != nil {
+				return err
+			}
+			h.Detail = detail
+			out[ask] = h
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // ApprovalHoldCounts is how many APPROVAL card holds (detail.approval) the

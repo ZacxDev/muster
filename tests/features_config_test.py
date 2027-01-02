@@ -69,6 +69,8 @@ NOT_FORWARDED = {
     "it, so .env sets MUSTER_OIDC_CLIENT_SECRET itself (forwarded)",
     "MUSTER_USAGE_PING_URL": "points the usage ping at a collector you host or a test stub; the Compose stack sends to the "
     "default collector, and MUSTER_USAGE_PING=off (which it forwards) is the switch an install needs",
+    "MUSTER_UPDATE_CHECK_URL": "points the update check at a test stub or a mirror of GitHub; the Compose stack asks GitHub "
+    "itself, and MUSTER_UPDATE_CHECK=off (which it forwards) is the switch an install needs",
     "MUSTER_CC_USAGE_POLL": "opt-in: the Claude account usage poller calls the provider's usage endpoint with every pooled "
     "account's token, so the Compose file leaves it off rather than forwarding a switch nobody set",
     "MUSTER_CC_USAGE_POLL_INTERVAL": "the usage poller's interval; refused without MUSTER_CC_USAGE_POLL, which the Compose file does not forward",
@@ -93,7 +95,10 @@ NOT_FORWARDED = {
     **{name: "the chief's OpenRouter sessions' spend door: inert until the Kubernetes chief's opencode lane sends "
        "its header; not offered on Compose yet" for name in [
         "MUSTER_CHIEF_SESSIONS_OPENROUTER", "MUSTER_CHIEF_SESSIONS_OPENROUTER_KEY",
-        "MUSTER_CHIEF_SESSIONS_DAILY_USD", "MUSTER_CHIEF_SESSIONS_SESSION_USD"]},
+        "MUSTER_CHIEF_SESSIONS_DAILY_USD", "MUSTER_CHIEF_SESSIONS_SESSION_USD",
+        # The model "Continue on OpenRouter" starts on: read only with the
+        # door above on (internal/cmd/server chiefsessions.go).
+        "MUSTER_CHIEF_FALLBACK_MODEL"]},
     **{name: AGENT_PLANE for name in [
         "MUSTER_AGENT_PROVISIONER", "MUSTER_AGENT_GATEWAY", "MUSTER_AGENT_GATEWAY_MODEL",
         "MUSTER_AGENT_GATEWAY_PORT", "MUSTER_AGENT_RUNTIME_CONFIG", "MUSTER_AGENT_RUNTIME_INSTALL",
@@ -103,16 +108,17 @@ NOT_FORWARDED = {
         "MUSTER_AGENT_WORKSPACE_STORAGE_CLASS", "MUSTER_AGENT_ENDPOINT_TEMPLATE", "MUSTER_AGENT_KUBE_QPS",
         "MUSTER_AGENT_CAIRN_URL",
         "MUSTER_AGENT_CAIRN_TOKEN", "MUSTER_AGENT_KINDS", "MUSTER_AGENT_CC_IMAGE", "MUSTER_AGENT_CC_ACCOUNTS",
-        "MUSTER_AGENT_CC_TOKEN_", "MUSTER_AGENT_CC_STORAGE_SIZE", "MUSTER_AGENT_CC_RATE_LIMIT_COOLDOWN",
+        "MUSTER_AGENT_CC_TOKEN_", "MUSTER_AGENT_CC_STORAGE_SIZE", "MUSTER_AGENT_CC_EPHEMERAL_STORAGE", "MUSTER_AGENT_CC_RATE_LIMIT_COOLDOWN",
         "MUSTER_AGENT_CC_MAX_CONCURRENT_JOBS", "MUSTER_AGENT_CC_FAILOVER", "MUSTER_AGENT_CC_BYPASS_POOLS", "MUSTER_AGENT_CC_BYPASS_TASKS",
         "MUSTER_AGENT_CC_POOL_DEPLOY_KEYS", "MUSTER_AGENT_CC_EGRESS_LOCKED_POOLS",
         "MUSTER_AGENT_NETPOL_FROM_NAMESPACE", "MUSTER_AGENT_NETPOL_FROM_POD_LABELS",
         "MUSTER_OFFICER_EGRESS_CIDRS", "MUSTER_OFFICER_EGRESS_DNS",
         # A host officer's instance never reports error: auto-restart is pods'.
         "MUSTER_OFFICER_AUTO_RESTART_AFTER", "MUSTER_OFFICER_AUTO_RESTART_MAX_PER_DAY",
-        "MUSTER_AGENT_REAP_STOPPED_AFTER", "MUSTER_CHECKOUT_WAIT_TIMEOUT", "MUSTER_CONNECT_PORT",
+        "MUSTER_AGENT_REAP_STOPPED_AFTER", "MUSTER_AGENT_SLEEP_AFTER", "MUSTER_CHECKOUT_WAIT_TIMEOUT", "MUSTER_CONNECT_PORT",
         "MUSTER_AGENT_CONNECT_URL", "MUSTER_OFFICER_IMAGE_PULL_SECRET", "MUSTER_CHIEF_SESSION_RUNTIMES",
-        "MUSTER_CHIEF_DISPATCH_OWNERS", "MUSTER_CHIEF_DISPATCH_MODELS", "MUSTER_TEAMS_ON_SERVER_POOL",
+        "MUSTER_CHIEF_DISPATCH_OWNERS", "MUSTER_CHIEF_DISPATCH_MODELS", "MUSTER_OFFICER_DISPATCH_LIVE",
+        "MUSTER_OFFICER_DISPATCH_PER_DAY", "MUSTER_TEAMS_ON_SERVER_POOL",
         "MUSTER_TEAMS_ON_GITHUB_APP",
     ]},
     **{name: "needs the chief, which needs in-cluster dispatch (docs/features.md#chief-nudges)" for name in [
@@ -127,13 +133,13 @@ NOT_FORWARDED = {
     **{name: "test fixture: read only by a `-tags e2eterm` build" for name in [
         "MUSTER_E2E_HOLD_READY_DIR", "MUSTER_E2E_TERM_WINDOW", "MUSTER_E2E_GITHUB_API",
         "MUSTER_E2E_OPENROUTER_MODELS", "MUSTER_E2E_SUGGEST_URL", "MUSTER_E2E_CHARTER_SUMMARY_URL", "MUSTER_E2E_GOTRUE_SKEW",
-        "MUSTER_E2E_AGENT_ENDPOINT",
+        "MUSTER_E2E_AGENT_ENDPOINT", "MUSTER_E2E_OPENROUTER_API",
     ]},
 }
 
 # Variables .env.example names that compose reads itself rather than
 # interpolating into the file.
-COMPOSE_NATIVE = {"COMPOSE_PROFILES"}
+COMPOSE_NATIVE = {"COMPOSE_PROFILES", "COMPOSE_FILE"}
 
 SLUG_DROP = re.compile(r"[^\w\- ]", re.UNICODE)
 
@@ -303,6 +309,9 @@ class FeaturesConfig(unittest.TestCase):
     def setUp(self) -> None:
         self.features = FEATURES.read_text()
         self.compose = COMPOSE.read_text()
+        # The add-ons (deploy/addons/*.yml, three components PR 5c) are read
+        # beside it: .env.example names what they interpolate too.
+        self.addons = "".join(p.read_text() for p in sorted((ROOT / "deploy/addons").glob("*.yml")))
         self.example = EXAMPLE.read_text()
 
     def test_every_required_anchor_is_a_heading_once(self) -> None:
@@ -328,7 +337,8 @@ class FeaturesConfig(unittest.TestCase):
         self.assertEqual(features_links("see docs/features.md#nope") - slugs, {"nope"}, "control: a bad link went unseen")
 
     def test_example_and_compose_name_the_same_variables(self) -> None:
-        interp = compose_interpolated(self.compose)
+        interp = compose_interpolated(self.compose + self.addons)
+        self.assertIn("CHIEF_IMAGE", compose_interpolated(self.addons), "positive control: the chief add-on was not read")
         named = example_names(self.example) - COMPOSE_NATIVE
         self.assertGreater(len(interp), 60, "positive control: few interpolations found")
         self.assertEqual(sorted(named - interp), [], ".env.example names variables the compose file never reads")

@@ -50,7 +50,7 @@ func (w *outboundWorld) unconfirmedForItem(subject, body string) (int64, int64) 
 func (w *outboundWorld) escalationAsks(item int64) []string {
 	w.t.Helper()
 	rows, err := w.f.pool.Query(authz.System(w.ctx), `SELECT status FROM attention_asks WHERE owner_id = 1 AND asker_label = $1
-		AND question LIKE $2 ORDER BY id`, "officer "+builtinOfficerID, "%item "+strconv.FormatInt(item, 10)+" %")
+		AND (item_context->>'item_id')::bigint = $2 AND (item_context->>'escalated')::boolean ORDER BY id`, "officer "+builtinOfficerID, item)
 	if err != nil {
 		w.t.Fatal(err)
 	}

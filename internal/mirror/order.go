@@ -13,6 +13,9 @@ import (
 // facts beside its own. HostView.Entries and HostView.Find are the only
 // producers.
 type SessionView struct {
+	// TmuxServer is its host's (HostView.TmuxServer): with Window, what names
+	// this one window for good.
+	TmuxServer string
 	// Owner is its host's (HostView.Owner).
 	Owner   int64
 	Host    string
@@ -48,7 +51,7 @@ type SessionView struct {
 	// per-session host's entry. What its focus is keyed by.
 	ClaudeSession string
 	// Runtime is the window's non-Claude agent runtime (Window.Runtime:
-	// RuntimeOpenCode, or ""), and AgentSession that runtime's session id
+	// RuntimeOpenCode, RuntimeCodex, or ""), and AgentSession that runtime's session id
 	// (Window.AgentSession), "" when the host names none — when the window
 	// has no rendered view.
 	Runtime      string
@@ -100,6 +103,10 @@ type SessionView struct {
 	// Color is the entry's tmux identity colour, lowercase #rrggbb
 	// (HostView.Colors, work.go), "" when its host did not say.
 	Color string
+	// Arc is the arc the entry's host last pushed for the Claude Code session
+	// it runs (HostView.CairnArcs, cairnarcs.go); nil when its host pushed
+	// none for that session. A CACHED copy: its Arc.ReadAt says how old.
+	Arc *WindowArc
 	// Status and StatusSince are the window's Window.Status / StatusSince —
 	// only from a host that advertised StatusReport (the wire's rule: no other
 	// host is believed about status); "" and 0 otherwise, and always for a
@@ -281,6 +288,36 @@ type Place struct {
 // String is the place as it is shown: "mango:1 @ atlas" (TitleAt).
 func (p Place) String() string { return p.Code + " @ " + p.Host }
 
+// Codename is THE RULE for a window's codename as a notification spells it
+// ("Start notification titles with the tmux name", internal/api
+// notify_prefs.go): the window's codename (the host's label for it, else its
+// tmux address: Code, as "Show tmux sessions" falls back) and its host,
+// compact: "mango:1@laptop", "scratch3:5@laptop". The host is in it because
+// hosts build their labels from one shared slot table, so "mango:1" alone can
+// be two windows. "" for no window (an agent, a session no window shows now).
+//
+// 🔴 ONE RULE, TWO PACKAGES: a push title's front (internal/api codenameTitle,
+// codenameLed, codenamePlace) and every session place sheet (internal/ui
+// SessionPlaceSheet, the chief chat's session cards) spell the codename from
+// here, so the sheet the owner opens names the window exactly as the push
+// that sent them there did (internal/api TestThePlaceSheetsCodenameIsThePushTitles).
+func (p Place) Codename() string {
+	if p.Code == "" {
+		return ""
+	}
+	if p.Host == "" {
+		return p.Code
+	}
+	return p.Code + "@" + p.Host
+}
+
+// Labelled reports whether the window's codename is the host's LABEL for it,
+// not its tmux address itself: then the codename and the address are two
+// different names, and a text that must carry a typeable target names both
+// (internal/api codenamePlace's " · tmux <address>", the place sheet's address
+// row under its codename). An unlabelled window's codename IS its address.
+func (p Place) Labelled() bool { return p.Addr != "" && p.Addr != p.Code }
+
 // Place is the entry's Place: Title and Host (and its Address, and whether its
 // host is offline).
 func (s SessionView) Place() Place {
@@ -420,7 +457,7 @@ func (s SessionView) HasRenderedView() bool {
 // gave no reason of its own (TerminalOnlyReason).
 const (
 	// TerminalOnlyNoClaude: nothing in the window's pane is a Claude Code
-	// conversation this host could find — a shell, Codex, Gemini CLI, or a
+	// conversation this host could find — a shell, Gemini CLI, or a
 	// Claude Code its host could not see (an older muster-mirror says no more).
 	TerminalOnlyNoClaude = "muster found no Claude Code conversation in this window."
 	// TerminalOnlyOldHost: the host's muster-mirror predates rendered views.
@@ -507,12 +544,14 @@ var shells = []string{"ash", "bash", "csh", "dash", "fish", "ksh", "nu", "pwsh",
 const (
 	KindClaudeCode = "Claude Code"
 	KindOpenCode   = "opencode"
+	KindCodex      = "Codex"
 	KindShell      = "shell"
 )
 
 // Kind is what runs in the entry's pane, as a list names it: KindClaudeCode
-// when the host resolved a Claude Code session there, KindOpenCode / KindShell
-// from the pane's command, else the command itself; "" when the host said
+// when the host resolved a Claude Code session there, its runtime's Kind when it
+// named one (KindOpenCode, KindCodex), KindOpenCode / KindShell from the pane's
+// command, else the command itself; "" when the host said
 // nothing (a per-session host, which reports no command).
 func (s SessionView) Kind() string {
 	if s.Claude {
@@ -546,7 +585,7 @@ func (s SessionView) ActiveAt() time.Time {
 // Entries is every entry of the host, in its own stable order: a per-window
 // host's windows (session, then index), a per-session host's sessions (name).
 func (h HostView) Entries() []SessionView {
-	base := SessionView{Owner: h.Owner, Host: h.Host, Online: h.Online, Interactive: h.Interactive, Rendered: h.Rendered, PanePaste: h.PanePaste, PaneScroll: h.PaneScroll}
+	base := SessionView{TmuxServer: h.TmuxServer, Owner: h.Owner, Host: h.Host, Online: h.Online, Interactive: h.Interactive, Rendered: h.Rendered, PanePaste: h.PanePaste, PaneScroll: h.PaneScroll}
 	if h.Windows != nil {
 		out := make([]SessionView, 0, len(h.Windows))
 		for _, w := range h.Windows {
@@ -562,6 +601,9 @@ func (h HostView) Entries() []SessionView {
 			e.Repo, e.GitHubRepo = h.Repos[w.ID], h.GitHubRepos[w.ID]
 			e.Work, e.Color = h.Work[w.ID], h.Colors[w.ID]
 			e.Previews = h.Previews[w.ID]
+			if a, ok := h.CairnArcs[w.ID]; ok && w.ClaudeSession != "" && a.Session == w.ClaudeSession {
+				e.Arc = &a
+			}
 			if h.StatusReport {
 				e.Status, e.StatusSince = w.Status, w.StatusSince
 			}

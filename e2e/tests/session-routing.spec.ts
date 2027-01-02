@@ -11,9 +11,13 @@ import { writeFileAtomic } from '../lib/atomic';
 
 // ONE ROUTED-MAIL ROUND TRIP, end to end, every hop a real route:
 //
-//   a plugin POSTs a message from a VERIFIED sender ALLOWLISTED for it → the chief (a fixture
-//   row; the e2e harness runs no agent runtime — see plugins.spec.ts) is being
-//   handed it → the chief calls route_to_session over the real /mcp door → the
+//   a plugin POSTs a message from a VERIFIED sender ALLOWLISTED for it, naming a
+//   pull request the mirrored session reported creating (POST /api/pr-sessions,
+//   the hook's own report: the EXACT identifier muster routes a message by) →
+//   the chief (a fixture row; the e2e harness runs no agent runtime — see
+//   plugins.spec.ts) is being handed it → the chief calls route_to_session over
+//   the real /mcp door (a subject naming any other session is refused,
+//   not_exact_target) → the
 //   SEND QUEUE pastes the fenced block into the mirrored Claude Code window (a
 //   real muster-mirror over the tunnel, -tags e2emirror) once Claude Code is
 //   idle → the session answers with `muster route reply` (the real CLI, on the
@@ -40,6 +44,8 @@ let mirrorLog = '';
 let plugin: APIRequestContext | undefined;
 let chiefMade = false;
 
+// The message's subject names the pull request the session created.
+const routedSubject = 'standup, re e2e-org/calendar#7';
 const read = (f: string) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '');
 const fix = (...args: string[]) =>
   execFileSync('go', ['run', './e2e/pluginfix', ...args], { cwd: repoRoot, env: { ...process.env, DATABASE_URL: dsn } }).toString().trim();
@@ -54,6 +60,11 @@ test.beforeAll(async () => {
     MUSTER_PLUGINS: '1',
     MUSTER_SESSION_ROUTING: '1',
     MUSTER_ROUTE_RELAY_ALLOW: '1:route-inbox:ada@example.invalid',
+    // Pull-request authorship (session_prs), which an exact route of a message
+    // reads, is kept only with pull-request routing on. The listed sender is
+    // not the message's, and the plugin has no trusted_senders capability, so
+    // muster's own review routing never takes this spec's message.
+    MUSTER_PR_MAIL_SENDERS: 'e2e-reviews/bot',
     MUSTER_SEND_QUEUE_IDLE: '1s',
     MUSTER_FOCUS_INTERVAL: '0',
     MUSTER_CONNECTOR_ENCRYPTION_KEY: FAKE_KEY,
@@ -91,6 +102,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await plugin?.dispose();
   try {
+    fix('rmplugin', '1', 'route-inbox');
     if (chiefMade) fix('cleanup', '1', chiefName);
   } finally {
     if (mirrorProc && mirrorProc.exitCode === null) {
@@ -130,7 +142,7 @@ test('a routed message reaches the mirrored session, its answer is auto-approved
 
   // 1. The plugin posts a message from the allowlisted sender, which it verified.
   const posted = await plugin.post('/plugin/v1/messages', {
-    data: { external_id: 'route-msg-1', sender: 'Ada <ada@example.invalid>', subject: 'standup', body: 'Can we move standup to 10?',
+    data: { external_id: 'route-msg-1', sender: 'Ada <ada@example.invalid>', subject: routedSubject, body: 'Can we move standup to 10?',
       sender_verified: true },
   });
   expect(posted.status(), await posted.text()).toBe(202);
@@ -141,9 +153,30 @@ test('a routed message reaches the mirrored session, its answer is auto-approved
   chiefMade = true;
   fix('delivering', String(messageID), chiefID);
 
-  // 3. The chief routes it over /mcp to the mirrored window's Claude session.
-  await expect.poll(async () => (await mcpCall('route_to_session', { message_id: messageID, subject: 'mirror:nope' })).text,
-    { message: `the host is connected (log:\n${mirrorLog})`, timeout: 20_000 }).toContain('window_gone');
+  // 3. The session's host hook reports the pull request it created (the real
+  // report route, on the host's hook token), and muster records it on the
+  // session's online window: the exact identifier the message names.
+  const report = await pwRequest.newContext({ baseURL: origin, extraHTTPHeaders: { Authorization: `Bearer ${hookToken}` } });
+  try {
+    await expect.poll(async () => {
+      const posted = await report.post('/api/pr-sessions', { data: { repo: 'e2e-org/calendar', pr: 7, claude_session: sid, kind: 'gh-pr-create' } });
+      expect([200, 201], await posted.text()).toContain(posted.status());
+      const listed = await report.get('/api/pr-sessions?repo=e2e-org/calendar&pr=7');
+      const rows = ((await listed.json()) as { sessions: { claude_session: string; host: string | null }[] }).sessions;
+      return rows.find((r) => r.claude_session === sid)?.host ?? null;
+    }, { message: `the host is connected and its window shows the session (log:\n${mirrorLog})`, timeout: 20_000 }).toBe(host);
+  } finally {
+    await report.dispose();
+  }
+
+  // 3b. The chief routes it over /mcp. A subject naming any other session is
+  // refused, naming the session the pull request resolves to; nothing is
+  // routed, and nothing is put in front of the owner. (window_gone is no longer
+  // reachable for a message: an exact identifier names only a session an
+  // ONLINE window shows.)
+  const refused = await mcpCall('route_to_session', { message_id: messageID, subject: 'mirror:nope' });
+  expect(refused.isError, refused.text).toBe(true);
+  expect(JSON.parse(refused.text)).toMatchObject({ refused: 'not_exact_target', candidates: ['mirror:' + sid] });
   let routed = { text: '', isError: true };
   await expect.poll(async () => {
     routed = await mcpCall('route_to_session', { message_id: messageID, subject: 'mirror:' + sid });
@@ -193,7 +226,7 @@ test('a routed message reaches the mirrored session, its answer is auto-approved
   const card = log.locator('[data-routed-card="prompt"]');
   await expect(card, `the routed paste is drawn as its card (log:\n${mirrorLog})`).toHaveCount(1, { timeout: 20_000 });
   await expect(card.locator('[data-routed-from]')).toHaveText('From the app ‘Route inbox’');
-  await expect(card.locator('[data-routed-subject]')).toHaveText('standup');
+  await expect(card.locator('[data-routed-subject]')).toHaveText(routedSubject);
   await expect(card.locator('[data-routed-body]')).toHaveText('Can we move standup to 10?');
   await expect(log.locator('[data-bubble="user"]', { hasText: 'rt_deadbeef' })).toHaveCount(1);
   // The card is the WRAPPED record's: no bubble shows its wrapper. (At the
@@ -240,4 +273,38 @@ test('a routed message reaches the mirrored session, its answer is auto-approved
     env: { ...process.env, MUSTER_API_URL: origin, MUSTER_TOKEN: hookToken },
   }).toString();
   expect((JSON.parse(repeat) as { draft_id: number }).draft_id).toBe(answered.draft_id);
+});
+
+// ACCOUNT → SESSIONS (internal/api/route_reply_pref.go): "Let sessions answer
+// routed requests without confirming" is ON for an owner who never chose
+// (migration 0223's default), turns off and stays off across a reload, and
+// turns back on. It is drawn only on a server with session routing on, which
+// this one is. The owner's stored choice is cleared before and after, so no
+// other spec on the shared database sees one.
+//
+// 🔴 REGRESSION TEST: on origin/main the Account page has no such switch and
+// POST /account/sessions/route-reply does not exist.
+test('Account → Sessions: answering routed requests without confirming is on by default, turns off and back on', async ({ page }) => {
+  fix('notifypref', '1', 'clear');
+  try {
+    await signIn(page, origin);
+    await page.goto(origin + '/account#route-reply-no-confirm');
+    const sw = page.locator('#route-reply-no-confirm');
+    const toggle = page.locator('#route-reply-no-confirm-toggle');
+    await expect(page.getByTestId('sessions-settings').getByRole('heading', { name: 'Sessions' })).toBeVisible();
+    await expect(sw).toHaveAttribute('data-state', 'on');
+    await expect(page.locator('#route-reply-no-confirm-state')).toHaveText('On.');
+    await expect(toggle).toHaveText('Turn off');
+    await toggle.click();
+    await expect(sw).toHaveAttribute('data-state', 'off');
+    await expect(page.getByTestId('sessions-settings')).toContainText('Saved.');
+    await page.reload();
+    await expect(sw).toHaveAttribute('data-state', 'off');
+    await expect(toggle).toHaveText('Turn on');
+    await toggle.click();
+    await expect(sw).toHaveAttribute('data-state', 'on');
+    await expect(page.locator('#route-reply-no-confirm-state')).toHaveText('On.');
+  } finally {
+    fix('notifypref', '1', 'clear');
+  }
 });

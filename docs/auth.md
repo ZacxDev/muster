@@ -497,9 +497,9 @@ and managers type into its hosts' sessions, each with their own fresh sign-in
     with a refusal that names it. That covers:
     every owner-authority tool (`attention_answer`, the decide tools,
     `agent_destroy`, `chief_restart`, `dispatch_approve`, `route_reply`,
-    `plugin_message_route`, and the rest), every read of the team's whole
-    estate (`agents_list`, `plugin_drafts_list`, `plugin_outbound_batch_get`,
-    …), `dispatch_request`, `chief_ask`, the page tools and a host
+    `plugin_message_route`, `session_route`, and the rest), every read of the
+    team's whole estate (`agents_list`, `plugin_drafts_list`,
+    `plugin_outbound_batch_get`, `fleet_view`, …), `dispatch_request`, `chief_ask`, the page tools and a host
     instance's connector tools. So a team host never answers or decides
     anything — no team ask, no dispatch card — and files no step-up card. A
     team token's **remote** call (`X-Muster-Client: remote`) is refused 401:
@@ -640,6 +640,339 @@ and managers type into its hosts' sessions, each with their own fresh sign-in
     unshare the owner's own spawns with a team the owner operates. Nothing
     else: team drafts and charters stay session-only. A person's shares to a team end when they leave it or drop to
   viewer.
+
+## Sharing one session
+
+The owner of a mirrored session can let someone outside muster **watch that
+one session** with a link. How it looks from each side, and what the link
+reaches, is in [mirroring.md](mirroring.md#sharing-a-session); this section is
+what the link is as a credential.
+
+- **A read-only link is a bearer link.** Whoever holds it opens
+  `/w/<token>` with no account and no cookie, and sees that session's screen or
+  transcript, its whole history included, live. Nothing else: no navigation,
+  no composer, no other session, no task, no ask.
+- **The token is 256 random bits, stored as its SHA-256 only** (as a
+  [page's share link](pages.md#share-links)), and shown once, to the owner,
+  when the link is made. The lookup compares the hash in constant time.
+- **The door.** `requireSessionLink` (`internal/api/session_share.go`) looks
+  the token up under the system principal, then admits the request as the
+  session's **owner** through its own door (`authz.ViaSessionLink`), with role
+  **member** and no team memberships whatever the owner is. Every route under
+  `/w/` takes the window from the link, never from the request: a query naming
+  another host, session or window is overwritten. The door opens six routes
+  (`sessionLinkRoutes`, pinned by
+  `TestTheSessionLinkDoorOpensExactlyItsRoutes`): the page, the same page as
+  `/w/<token>/watch`, its transcript stream, its read-only screen, an opened
+  subagent card's steps, and a [preview hand-off](previews.md#previews-of-a-shared-session).
+  None of them types: asking the screen for live keys is refused 403.
+- **One answer for a link that does not work.** Unknown, malformed, expired,
+  revoked, or ended (its window closed): the same 404 and body, byte for byte.
+- **Guessing is throttled before the lookup.** Past 30 failed lookups a minute
+  from one client address, the address is answered 429 for the rest of the
+  minute, for every link, live ones included, before the database is asked
+  anything. Behind a proxy set
+  [`MUSTER_TRUSTED_PROXIES`](configuration.md#client-addresses-behind-a-proxy),
+  or every holder shares the proxy's address.
+- **A link names one window for good.** It stores the host, the tmux session,
+  the tmux window id **and the host's tmux server** (`"<pid>:<start time>"`,
+  which `muster-mirror` reports with every window list). tmux numbers window
+  ids from `@0` again in a new server, so after a reboot or a tmux restart
+  `@0` is some other window; a link made before it no longer matches and is
+  over. **Sharing needs a `muster-mirror` that reports its tmux server**: the
+  Share page of a window whose computer runs an older one says "This
+  computer's muster-mirror is too old to share a session from" in place of
+  its form, and no link can be made there until it is updated. Rolling a
+  host's `muster-mirror` back to a version that does not report its tmux
+  server ends every live link to that host's windows, for good.
+- **The Share page makes a link to the window it showed.** Its form carries
+  the tmux server the page was drawn under; if the window's host has since
+  restarted tmux, the post makes no link and the page says "This window
+  changed since you opened this page. Open Share again."
+- **Lifetime.** The owner picks 1 hour, 8 hours, 24 hours (the default), 7
+  days or 14 days, for either kind of link; nothing else is accepted, by the
+  route, by the store, and by Postgres (`session_shares_window`: no more than
+  14 days and a minute). The link ends at whichever comes first: its
+  expiry, its revoke, or its **window closing** — its host is online and no
+  longer lists the window, or lists it under another tmux server. The link
+  follows the window, not the conversation in it: a `/clear` or a restart of
+  Claude Code there keeps it. muster records that end on the link, for good;
+  a host that is merely offline ends nothing. The check runs on every lookup,
+  on every open view every 4 seconds, and on **every live link** of the owner
+  whenever one of their hosts connects, changes its window list or drops —
+  whether or not anyone has the link open.
+- **Pointing an ended link at the window again.** A link that ended because
+  its window went away (not revoked, not expired) stays on the Share page of
+  its session, under "Links that stopped when their window went away", until
+  its expiry. On the Share page of the window it should show now, its owner
+  presses **Point at this window**, and the same address works again: for the
+  same account (a full-access link stays bound to whoever claimed it), until
+  the same expiry (re-pointing never extends a link). The rules
+  (`session_share_repoint.go`):
+  - **the owner only**, and **only a window of the same host and tmux session
+    name**: the page lists only the links made on its own host and session,
+    and the store refuses any other (404). A restart recreates a session
+    under its name; the person holding the link was given that session, never
+    one on another computer;
+  - **a fresh sign-in**, the same step-up as minting an access key ("Confirm
+    it's you" on the page; a stale press is refused 403 and points nothing):
+    it hands a window, and for a full-access link typing into it, to whoever
+    holds an old link;
+  - **the window the owner saw**: the form carries the tmux server its page
+    was drawn under, as making a link does;
+  - **never a revoked, expired or already re-pointed link** (404). Revoke on
+    such a row drops it from the page.
+  - **never a link bound to a removed account.** A guest removed before this
+    rule existed (its link's window had gone away more than an hour earlier),
+    or by an older muster during an upgrade, can never type again, so its link
+    is not listed as re-pointable and pointing it is refused (409, "the
+    account it was made for no longer exists"); the store holds the account
+    (`FOR KEY SHARE`, as a redemption does) so a removal running at the same
+    moment is waited for. Revoke it and make a new link.
+  - 🔴 **A new row, not a moved one.** Re-pointing writes a new
+    `session_shares` row for the new window (the token's hash moves to it)
+    and retires the old one (`repointed_at`, its hash replaced by one nobody
+    holds); Postgres refuses any change to a row's window in place
+    (`session_shares_binding_fixed`). So a link's id names one window for
+    good, and nothing issued for the old window — a preview code or cookie,
+    an open view, a guest's `/shared/<id>` page — reaches the new one. Every
+    door that reads a link (the token's lookup, a grant's, the preview
+    gateway's liveness check) reads the new row; the ledger of those doors is
+    `shareDoors` (`TestTheShareDoorsAreExactlyThese`), and
+    `TestEveryShareDoorFollowsARepoint` drives each.
+- **Open views end within 10 seconds.** A view's stream ends at the link's
+  expiry exactly, at once on a revoke (muster runs as one replica), and
+  within a sweep (every 4 seconds) of its window closing. The page then says
+  the link no longer works.
+- **At most 3 open views per link**, its anonymous watchers and its account
+  together. A fourth tab is refused (429, "This link is already open in 3
+  places. Close one of them, then try again."). Once a full-access link is
+  bound to an account, one of the 3 is kept for that account: people watching
+  without an account get at most 2, and the account can always open its view.
+  (If 3 people were already watching when someone claimed the link, the
+  account's first view still opens, so for a while that link holds 4.) This is
+  a bound per link, under the host's own caps (8 views per host): one link's
+  holders cannot take all of them, though several links to one host's windows
+  together can.
+- **Never the host's name.** What the holder's page and its streams say about
+  the computer — "this computer is not connected", "the connection to this
+  computer dropped" — never names the host.
+- **Audit.** Making, revoking and the first open of a link, muster
+  recording its end, and pointing it at another window each write an
+  `audit_log` row (`session.share.create`, `.revoke`, `.redeem`, `.end`,
+  `.repoint`) naming `session-share:<id>`, in the same transaction as the
+  change. The first open's row is the owner's (the holder is anonymous),
+  through `session-link`. A re-point's row names the new link's id and, in its
+  detail, the one it replaced (`repointed_from`) and the window it was on.
+- **A team's session is not shared this way.** The Share page answers 404 for
+  a team host's session (`owner=`).
+- **Served on the browser listener**, beside a page's share links
+  ([architecture.md](architecture.md#the-browser-listener)).
+
+### Full-access links and guest accounts
+
+With GoTrue accounts on (`MUSTER_AUTH_MODE=gotrue`), the Share page also offers
+**Watch and type**: a **full-access** link. It is not a bearer link. It binds to
+the **first account that redeems it**, so every keystroke is one person's. (The
+password mode has one login, the operator's, so it offers read-only links only.)
+
+- **Opening it** shows a join page, never the session: one card with three
+  choices. **Sign up** opens a form in the same card to make a **guest
+  account** (name, email, password: the GoTrue user is created confirmed and
+  the account and the link's binding are written in one transaction, the way
+  an [invite](#users-roles-and-invites) makes a member, so GoTrue's own sign-up
+  can stay off). Without JavaScript it is `/w/<token>?signup=1`. **Log in**
+  goes to the sign-in page and comes back to the join page afterwards (its
+  `next` is the join page's path: the token is in that query, which muster
+  writes to no log or span, and both pages send a `Referer` to muster only).
+  A browser that is already signed in sees **Continue as <their name>** in
+  place of Sign up and Log in. A member who redeems one keeps everything they
+  had; the grant attaches to their account.
+- **Watching without an account.** The join page's third choice, **Continue
+  as guest** (`/w/<token>/watch`), shows the session **read-only**,
+  exactly as a read-only link does: no message box, no answering its
+  questions, no live keys, and previews only as a read-only link has them
+  ([previews.md](previews.md#previews-of-a-shared-session)). 🔴 It **binds
+  nothing**: the link door hands every route the link's read-only view
+  (`Share.ReadOnlyView`: kind read, bound to nobody), so `redeemed_by` is never
+  written there, and anyone holding the link may watch this way while it
+  works — the same exposure as a read-only link. Typing stays with the one
+  account that claims it, and a link nobody has claimed can still be claimed
+  afterwards (the page says "Make an account to type"). The first watch
+  without an account is audited once, as the owner's row
+  (`session.share.watch`, `"anonymous": true`); a preview hand-off minted that
+  way is the owner's `session.share.guest.preview.handoff` row through
+  `session-link` with no guest, where the claimed account's names the guest
+  through `session`.
+- **A second redeemer is refused**: "This link is already in use by someone
+  else." The first account redeeming it again is fine.
+- **A guest account** (`users.kind = 'guest'`, migration 0212) is a person who
+  joined this way. It signs in like anyone, and reaches **only**:
+  - its shared sessions (`/shared`, `/shared/{id}`) and those sessions' own
+    open questions;
+  - the session's own Rendered stream, screen, subagent steps and sends,
+    through the same routes a team member uses (`owner=`), each decided by the
+    team route table's rule (`mirrorTeamRoutes`; its grant arm,
+    `mirrorGrantGate`);
+  - "Confirm it's you".
+
+  Every other route answers **404** to a guest, at every door
+  (`guestRoutes`, pinned by `TestAGuestReachesOnlyItsRoutes`): no tasks, asks,
+  agents, chief, tokens, hosts, plugins, pages, officers, settings or admin, and
+  home goes to their shared sessions. Postgres refuses a guest's insert into
+  `api_tokens`, `devices`, `mirror_tokens`, `agents`, `notes`, `plugins`,
+  `pages` and `session_shares` (a `RESTRICTIVE` policy, `guest_none`), whatever
+  route it came through. A guest is never a team member and never an admin.
+- **What a full-access grant reaches** is decided three times, at the route
+  gate, in the mirror plugin and in Postgres:
+  - the route gate aims the request at the owner's session through the
+    ONE grant on the window the request names — read from where its handler
+    reads it (a send's form body, a stream's query; `grantRequestWindow`) —
+    and refuses a request that names none (404). That grant must be live and
+    its window still the one it was made on: listed by its host, under the
+    same tmux server (`liveGrants`, the same check a read link gets, so a
+    session recreated under the same name is never reached);
+  - the mirror plugin's chokepoint (`accessWindow`) lets the grant's person
+    reach exactly the windows it names: never another window of that session,
+    another session on that host, or the session's "active window";
+  - Postgres shows a person their own grants (`session_shares.guest_read`) and
+    the questions raised on a host they hold a live grant on
+    (`attention_asks.guest_read`, `guest_answer`) — **only when the request
+    acts through that grant** (`muster.grant`, which muster sets on the shared
+    session's own page alone: `db.WithShareGrant`). A member who redeemed a
+    link therefore never sees its owner's questions on their own Attention,
+    through the MCP tools, or anywhere else. A question names only its host
+    and conversation, not a window, so this arm is per host; muster narrows it
+    to the conversation the granted window shows now. Postgres has no queue
+    arm: a person's row into someone else's session is refused.
+- **Typing** is the team operator's path: the person's **own** fresh sign-in
+  ("Confirm it's you") in the browser they type from, and a host that runs
+  `-interactive` (on one that does not, the page says they cannot type there
+  but can still watch it and answer its questions: answering needs no
+  `-interactive`, as on the owner's own Attention).
+  Live keys are offered too, on the same terms. A full-access link can be made
+  on **any** window, so whoever holds one can type anything into it, as the
+  owner can; the Share page says so beside the choice and on the link it
+  makes: "Whoever opens this link can type anything into this window on your
+  computer, like you can, until …".
+- **No send queue.** A grant types into its window now or not at all: every
+  `/send-queue` route answers a grant holder **403** (`grantRefusedRoute`,
+  pinned against the team route table by
+  `TestAGrantIsRefusedTheWholeSendQueue`), and a guest 404 (it is not one of
+  `guestRoutes`). So nothing a grant holder sent can be delivered after the
+  link ends.
+- **Questions.** A guest answers only the open questions the shared window's
+  current conversation raised (`attention_ask` from that conversation; after a
+  `/clear` in the window, the new conversation's). The answer goes through the
+  one answer path and records who answered (`answered_by_user`).
+- **The owner sees** each guest by name on the Share page ("<name> joined", "is
+  here now"), and apart from them the people watching without an account
+  ("1 person is watching without an account"), and an audit row, as the owner's own, for every guest write:
+  `session.share.guest.send` for each send or confirm (written as it is
+  attempted, naming the route), `session.share.guest.answer` for an answer,
+  and `session.share.guest.preview.handoff` each time muster hands the holder
+  of any link a preview hand-off ([previews.md](previews.md#previews-of-a-shared-session)).
+- **Ending.** A guest's open views and live keys end at once on a revoke, at
+  the expiry, and within 10 seconds of the window closing (the same sweep as a
+  read link's). A grant on a window that has closed — or that its host now
+  lists under another tmux server — is dead; a `/clear` or a Claude Code
+  restart in it is not a close. A grant holds at most 3 open views, as a read
+  link does.
+- **A guest account is removed once all its links have ended for good**
+  (migrations 0218 and 0224, `RunGuestCleanup`). When every full-access link
+  bound to a guest has expired, been revoked, or been pointed at another
+  window (its new row then holds the guest), and an hour has passed since the
+  last of those, muster removes the account: its GoTrue user is deleted, its
+  email and sign-in are cleared, it is disabled, and a browser still signed
+  in as it is signed out on its next request. The owner of each link it held
+  gets one audit row, `session.share.guest.remove`, naming the guest. The
+  sweep runs every 10 minutes, so a guest is removed within about 1 hour 10
+  minutes of its last link ending for good.
+  - **A link whose window went away does not count as ended here.** Its
+    owner can still point it at the session's window (above) until it
+    expires, and the account bound to it must still be there to type through
+    it, so the guest is kept until that link expires (14 days at most) or is
+    revoked. Revoking it is how its owner lets the guest go sooner (removed
+    about an hour later): on the Share page of its session, or — when that
+    session, or its whole computer, is gone for good, so its own page can no
+    longer be opened — on **any** Share page, which lists the owner's stopped
+    links on sessions that aren't there now, with Revoke
+    (`sessionSharesGone`). The hour after a revoke or expiry is there so an
+    owner can send the same person a new link, which they open with the
+    account they have.
+  - **Only guests.** An account made as a guest on a link's page is the only
+    kind ever removed. A member who opened a link with their own account
+    keeps it whatever happens to the link; Postgres refuses to mark any
+    account but a guest removed (`users_removed_guest`).
+  - **What stays.** The account's row stays as a tombstone with the name the
+    guest gave, and no way to sign in, so the owner's history still reads:
+    which link that person held, the audit rows of what they typed or
+    answered, and who answered a question. A removed guest cannot be enabled
+    again, and cannot open a new link; the same person can join again from a
+    new link with a new account, under the same email.
+- **A Share page lists only its owner's links**, even for a person who
+  redeemed someone else's link to a window of the same name.
+
+## The step-up window slides under a hard cap
+
+Some actions need a **recent** sign-in, not just a valid session: typing into
+a mirrored session or an agent's terminal, minting an access key, pairing a
+phone, approving a connector request or an agent start, and the others listed
+in [sending-and-step-up.md](sending-and-step-up.md#step-up-confirm-its-you).
+A session that is not recent is asked to "Confirm it's you" (its password or
+a passkey) first.
+
+- **The window** (`MUSTER_STEPUP_WINDOW`, default `1h`, `1m`–`24h`): a session
+  is recent for this long after its last real authorization — a password or
+  passkey sign-in, or a "Confirm it's you".
+- **It slides.** Each of those actions that the session **performs and that
+  succeeds** while it is recent restarts the window: a full hour from that
+  action. Only that counts. These move nothing:
+  - reading a page, a page's polling or live updates (event streams, sockets
+    that only watch);
+  - a refused action (the session was not recent) or a failed one (the action
+    answered an error);
+  - a request arriving or shown to you (a card, a push to your phone) that you
+    did not act on, or that you denied or cancelled;
+  - anything done without your browser: an agent's tool call, a retry, the
+    send queue delivering a message you queued earlier.
+
+  Opening an interactive terminal needs a recent session but does not slide
+  it (the page re-opens its terminal by itself on load and on reconnect, so an
+  idle open tab would otherwise stay recent), and keys typed into an open
+  terminal do not either. The terminal loses its live keys when the window
+  ends. Sending a message from the message box does slide it.
+- **The hard cap** (`MUSTER_STEPUP_MAX_AGE`, default `12h`, `1m`–`168h`, never
+  shorter than the window): however busy the session has been, once this long
+  has passed since its last real authorization the next action asks again.
+  Sliding never extends past it. Unset, it is `12h`, or the window when the
+  window is longer. Either variable out of range, or a cap shorter than the
+  window, refuses to boot.
+- **Per session.** The window and its slides belong to one browser session on
+  one device. Your action on a laptop does not extend your phone's session,
+  and nobody else's. A "Confirm it's you" starts a new session record (in
+  gotrue mode it is a new GoTrue session).
+- **Stricter rules are unchanged.** Adding a passkey needs a sign-in from the
+  last **5 minutes** ([Adding a passkey](#adding-a-passkey)), fixed, and an
+  action does not extend that. A browser signed in with "Sign in with the
+  muster app" is never recent, so nothing it does slides. A step-up action
+  your paired phone signs counts as a fresh authorization at that moment, as
+  before.
+- **A decision checked later is held to the same rule.** An answer to an Ask
+  or a queued message records when it was decided, with the cap folded in,
+  so a line held for delivery cannot be typed into a session past the cap any
+  more than a direct send could.
+- **Durability.** The sign-in time itself is in the session's credential (the
+  GoTrue token's `amr`, or the password-mode session cookie), so it survives a
+  restart as it always did. ⚠ **The slides are in muster's memory**: after a
+  restart each session is recent only until its sign-in time plus the window,
+  as if it had done nothing since. A restart can shorten a window, never
+  lengthen one. (A single sign-on's provider `auth_time` was already in memory
+  only: [Single sign-on](#single-sign-on).) A message you queue records when
+  your window started, in the database, so the queue judges it as the gate did.
+- **The page keeps up.** The answer to an action that slid the window carries
+  `X-Muster-Fresh-For` (milliseconds left), and the "Confirm it's you" dialog's
+  script reads it, so the page does not ask again at the old end.
 
 ## Passkeys
 
@@ -1198,7 +1531,7 @@ cannot change where the provider sends the browser back.
     reports an old `auth_time`, confirms nothing. Then a "fresh" single sign-on proves that this browser holds a live
     session at the provider, not that a credential was just typed. A stolen
     muster cookie alone still cannot pass it. Shorten `MUSTER_STEPUP_WINDOW`
-    if that is not enough for your provider.
+    and `MUSTER_STEPUP_MAX_AGE` if that is not enough for your provider.
   - ⚠ The record is in muster's memory: after a restart the session is stale
     and confirms again.
 - **The role is re-checked about daily.** Every 15 minutes muster looks for
@@ -1347,10 +1680,10 @@ loopback address), and `Origin` on `fetch` and htmx writes.
 
 | credential | acts as | notes |
 |---|---|---|
-| Personal API token (`mst_…`) | you: your user id and role | Minted only in the browser at `/account/tokens`, by a session that **signed in recently** (the step-up window; a stale one is asked to confirm it's you), and shown once. Sign out everywhere does not revoke it: revoke it on `/account/tokens`. Only its sha256 is stored. A token cannot mint another token. Revoking one refuses it on the next request. Disabling a user revokes all of their tokens (their mirror and flow runner tokens too, in the same transaction), and re-enabling them brings none back. |
+| Personal API token (`mst_…`) | you: your user id and role | Minted in the browser at `/account/tokens`, by a session that **signed in recently** (the step-up window; a stale one is asked to confirm it's you), and shown once — or, for the **task-delivery** scope only, at a machine's request that you approve on your paired phone ([below](#a-narrow-key-approved-on-your-phone)); such a key is **revoked with that machine's mirror token**. Sign out everywhere does not revoke it: revoke it on `/account/tokens`. Only its sha256 is stored. A token cannot mint another token. Revoking one refuses it on the next request. Disabling a user revokes all of their tokens (their mirror and flow runner tokens too, in the same transaction), and re-enabling them brings none back. |
 | `MUSTER_HOOK_TOKEN` | user 1, admin | A shared secret, required: muster refuses to boot without it, in both modes. |
 | `MUSTER_SERVICE_TOKEN` | user 1 | It also requires an `X-Muster-Actor` header. It fails closed (503 while unset) and must be at least 32 characters. |
-| Mirror token (`mmt_…`) | the host it was minted for | A **team host token** (owned by a team) is served a reduced tool set and never remotely; see [Teams](#teams) ("Team hosts"). A disabled owner's token is refused, and the owner's open host connections end at the next token recheck (30s). Disabling a user revokes all of their mirror tokens, and re-enabling them brings none back. Opens `GET /mirror/connect`, the `AskUserQuestion` hook's `/mirror/ask` routes, `POST /mirror/mcp`, `POST /mirror/ask-attachments` (a file for one of that host's listed sessions' asks, stored as an upload of its owner: [attention.md](attention.md#attachments-and-context)) and `POST /mirror/pages/{id}/assets` (an image or video for a page made from that host: [pages.md](pages.md#images-and-video)). Through `/mirror/mcp` a leaked one reaches, beyond the host's tunnel and its questions, the attention asks of that host's own Claude Code sessions (file, wait, cancel), the tasks those sessions created, and — through `attention_answer` — an answer as the operator to any of its owner's open asks not raised by a mirrored session on that host (recorded as via MCP from that host; accepted like any of your answers, **including as `agent_dispatch` instructions** — the accepted risk in [attention.md](attention.md#mirrored-claude-code-sessions)) — and, through `connector_request_decide`, an approval as the operator of any of its owner's agents' pending connector requests (recorded and shown as via MCP from that host; the accepted risk in [connectors.md](connectors.md#deciding-a-request-from-your-own-session)), and — through `plugin_drafts_list` — a READ of every one of its owner's pending plugin reply drafts (the inbound message's sender, subject and full text, and the reply), and through `plugin_draft_decide` an approval as the operator of any of them, which sends that text to an outside party with no fresh sign-in (recorded on the audit row as via MCP from that host; any of the owner's mirrored sessions may approve, the one a message was routed to included; the accepted risk in [plugins.md](plugins.md#deciding-a-draft-from-your-own-session)), and — through `plugin_outbound_batch_get` / `plugin_outbound_batch_decide` — a READ of its owner's officers' outreach batches (the people, their engagement excerpts, the officers' reasons) and an approval as the operator of any follows and likes in them (recorded as via MCP from that host; the same accepted risk), and — through `agent_destroy` — the **teardown of any of its owner's agents but the chief** (the tasks are kept; **no audit row**: the host is named only in muster's server log; also an accepted risk, by operator decision — [attention.md](attention.md#mirrored-claude-code-sessions)) — and, through `agents_list`, a READ of its owner's agents (name, kind, worker pool, Claude account name but never a token, status, task) — and, through `chief_restart`, a **restart (Stop then Start) of its owner's own chief**, which with `force` cuts off a turn in flight (the same as the agent page's Stop/Start, which need no fresh sign-in either; **no audit row**: the host is named in muster's server log — [chief.md](chief.md#restarting-the-chief)) — and, with the chief's dispatch on, through `dispatch_request` and `dispatch_approve`, the **start of a new agent on its owner's behalf** with a prompt of the caller's choosing, or a **machine-job worker in any pool it names**, on one of its owner's Claude accounts — **including a pool that carries deployment privileges** (`MUSTER_AGENT_CC_BYPASS_POOLS`: the pool's job turns run without permission prompts; `MUSTER_AGENT_CC_POOL_DEPLOY_KEYS`: the worker's pod holds a mirror of that pool's private repository, and must work on that one repository) — but **a pool worker takes no prompt** on this door (refused at the request, and again at the approval), so the token cannot give that worker instructions: its only turns are the jobs submitted to its pool. A worker it adds holds one of the owner's live slots and takes a share of the pool's jobs. All within the chief's caps (each request and approval is an audit row naming the host and session; each start notifies the owner — [chief.md](chief.md#starting-an-agent-from-your-own-session)) — never another task (but for the comment `route_reply` adds to a task the chief [routed](plugins.md#routing-a-task-to-a-session) to one of that host's sessions), another host's session, another owner's ask or request, a secret, or a chief tool. 🔴 **With a token whose host has started agents for the chief** (the token is marked the first time its host advertises `-agent-spawn` or has a host dispatch, and stays marked until it is rotated), or from a host running a host officer, every one of those decisions — `attention_answer`, `connector_request_decide`, `plugin_draft_decide`, `plugin_request_decide`, `plugin_message_route`, `plugin_outbound_batch_decide`, `route_reply`, `dispatch_approve`, `agent_destroy` — is instead a confirmation card that runs only when the owner confirms it on their paired phone ([mirroring.md](mirroring.md#a-machine-that-starts-agents-is-step-up-gated)), so such a token alone decides none of them (but for a `route_reply` from the session the route was sent to). It **can still restart its owner's chief**: `chief_restart` is not gated on any machine, so such a token, or any process on that host, can restart the chief and with `force` cut off a turn in flight, by operator decision ([mirroring.md](mirroring.md#chief_restart-is-not-gated)). Rotate a host's token when you turn its `-agent-spawn` off, once the agents it started have ended. See [mirroring.md](mirroring.md) and [attention.md](attention.md#mirrored-claude-code-sessions). |
+| Mirror token (`mmt_…`) | the host it was minted for | A **team host token** (owned by a team) is served a reduced tool set and never remotely; see [Teams](#teams) ("Team hosts"). A disabled owner's token is refused, and the owner's open host connections end at the next token recheck (30s). Disabling a user revokes all of their mirror tokens, and re-enabling them brings none back. Opens `GET /mirror/connect`, the `AskUserQuestion` hook's `/mirror/ask` routes, `POST /mirror/mcp`, `POST /mirror/ask-attachments` (a file for one of that host's listed sessions' asks, stored as an upload of its owner: [attention.md](attention.md#attachments-and-context)) and `POST /mirror/pages/{id}/assets` (an image or video for a page made from that host: [pages.md](pages.md#assets)), and `POST /mirror/token-requests` with its collect (a request for a task-delivery key, which mints nothing until its owner confirms it on their phone: [A narrow key approved on your phone](#a-narrow-key-approved-on-your-phone)). Through `/mirror/mcp` a leaked one reaches, beyond the host's tunnel and its questions, the attention asks of that host's own Claude Code sessions (file, wait, cancel), a read of its owner's whole task board with a comment or a status on any of its owner's tasks — **never `complete` and never a delete**, with no phone card on any machine; an accepted risk, by operator decision, so any of the owner's own sessions can work a task with the chief off. A session muster started keeps only the tasks it created and its own dispatch's task, and a team host's sessions only the tasks they created — but that narrow scope is a **mitigation, not a boundary**: the window a call names is the caller's claim, so an agent muster started on the same host (or any process there with the token) that names the owner's pane reaches the whole board too, and the accepted risk includes that. On a task linked to an outside tracker (a plugin's task reference), `task_comment` and `task_set_status` also **post to that tracker through the plugin's identity, with no approval step**, so the accepted risk covers every linked task on the board — and — through `attention_answer` — an answer as the operator to any of its owner's open asks not raised by a mirrored session on that host (recorded as via MCP from that host; accepted like any of your answers, **including as `agent_dispatch` instructions** — the accepted risk in [attention.md](attention.md#mirrored-claude-code-sessions)) — and, through `connector_request_decide`, an approval as the operator of any of its owner's agents' pending connector requests (recorded and shown as via MCP from that host; the accepted risk in [connectors.md](connectors.md#deciding-a-request-from-your-own-session)), and — through `plugin_drafts_list` — a READ of every one of its owner's pending plugin reply drafts (the inbound message's sender, subject and full text, and the reply), and through `plugin_draft_decide` an approval as the operator of any of them, which sends that text to an outside party with no fresh sign-in (recorded on the audit row as via MCP from that host; any of the owner's mirrored sessions may approve, the one a message was routed to included; the accepted risk in [plugins.md](plugins.md#deciding-a-draft-from-your-own-session)), and — through `plugin_outbound_batch_get` / `plugin_outbound_batch_decide` — a READ of its owner's officers' outreach batches (the people, their engagement excerpts, the officers' reasons) and an approval as the operator of any follows and likes in them (recorded as via MCP from that host; the same accepted risk), and — through `agent_destroy` — the **teardown of any of its owner's agents but the chief** (the tasks are kept; **no audit row**: the host is named only in muster's server log; also an accepted risk, by operator decision — [attention.md](attention.md#mirrored-claude-code-sessions)) — and, through `agents_list`, a READ of its owner's agents (name, kind, worker pool, Claude account name but never a token, status, task) — and, through `chief_restart`, a **restart (Stop then Start) of its owner's own chief**, which with `force` cuts off a turn in flight (the same as the agent page's Stop/Start, which need no fresh sign-in either; **no audit row**: the host is named in muster's server log — [chief.md](chief.md#restarting-the-chief)) — and, with the chief's dispatch on, through `dispatch_request` and `dispatch_approve`, the **start of a new agent on its owner's behalf** with a prompt of the caller's choosing, or a **machine-job worker in any pool it names**, on one of its owner's Claude accounts — **including a pool that carries deployment privileges** (`MUSTER_AGENT_CC_BYPASS_POOLS`: the pool's job turns run without permission prompts; `MUSTER_AGENT_CC_POOL_DEPLOY_KEYS`: the worker's pod holds a mirror of that pool's private repository, and must work on that one repository) — but **a pool worker takes no prompt** on this door (refused at the request, and again at the approval), so the token cannot give that worker instructions: its only turns are the jobs submitted to its pool. A worker it adds holds one of the owner's live slots and takes a share of the pool's jobs. All within the chief's caps (each request and approval is an audit row naming the host and session; each start notifies the owner — [chief.md](chief.md#starting-an-agent-from-your-own-session)), a start being a pod or a **Claude Code window on one of its owner's hosts that can start agents** (`host/<host>/claude`, in a connected repository that host allows) — and, through `session_route`, a **request pasted into any of its owner's other live mirrored Claude Code sessions** but a window muster started for the chief (fenced and labelled as another session's words, each route and call an audit row naming the host and session), whose answers it reads with `session_route_answers` — and, through `fleet_view`, `fleet_search` and `fleet_focus_history`, a READ of every one of its owner's sessions' focus, focus history, declared and linked tasks and pull requests — never another task (but for the comment `route_reply` adds to a task the chief [routed](plugins.md#routing-a-task-to-a-session) to one of that host's sessions), another host's session (but for `session_route`'s labelled request into it, and the fleet reads), another owner's ask or request, a secret, or a chief tool — 🔴 **except the token of the machine its owner chose for the chief** (`MUSTER_CHIEF_RUNTIME=host`): through it, a caller naming the chief's window and Claude session reaches the chief's own tools across the owner's fleet, with no confirmation per call, by operator decision ([chief.md](chief.md#on-one-of-your-machines)). 🔴 **With a token whose host has started agents for the chief** (the token is marked the first time its host advertises `-agent-spawn` or has a host dispatch, and stays marked until it is rotated), or from a host running a host officer, every one of those decisions — `attention_answer`, `connector_request_decide`, `plugin_draft_decide`, `plugin_request_decide`, `plugin_message_route`, `plugin_outbound_batch_decide`, `route_reply`, `dispatch_approve`, `agent_destroy` — is instead a confirmation card that runs only when the owner confirms it on their paired phone ([mirroring.md](mirroring.md#a-machine-that-starts-agents-is-step-up-gated)), so such a token alone decides none of them (but for a `route_reply` from the session the route was sent to). It **can still restart its owner's chief**: `chief_restart` is not gated on any machine, so such a token, or any process on that host, can restart the chief and with `force` cut off a turn in flight, by operator decision ([mirroring.md](mirroring.md#chief_restart-is-not-gated)). Rotate a host's token when you turn its `-agent-spawn` off, once the agents it started have ended. See [mirroring.md](mirroring.md) and [attention.md](attention.md#mirrored-claude-code-sessions). |
 | Flow runner token (`mfr_…`) | its owner, confined to one host | A disabled owner's token is refused. Disabling a user revokes all of their runner tokens, and re-enabling them brings none back. See [browser-flows.md](browser-flows.md). |
 | Plugin token (`mpl_…`) | its owner, on `/plugin/v1/*` only | Minted at `/plugins` and shown once. Every other route refuses it. See [plugins.md](plugins.md). |
 | Server app token (`mpl_…`, a plugin row with `scope = 'server'`) | **nobody**; on the act-for routes, the one person whose live grant the `Muster-Act-For` subject names | Installed by an admin for the whole server and shown once. The same shape as a plugin token, so every other route refuses it. See [Server apps](#server-apps-and-the-people-they-act-for). |
@@ -1453,6 +1786,24 @@ that let a sender choose its `thread` verbatim could aim a reply at a session
 bound for another plugin's thread. Give `threads` only to a plugin that reports
 a thread id it derived itself (for ClankMail, the root found by following
 verified `re` links, never the hub's unsigned `thread` field).
+
+### Messages routed by their conversation
+
+A plugin's message that certainly [continues a conversation](plugins.md#which-conversation-a-message-belongs-to)
+is pasted into that session **with no chief and no owner in between**, fenced as untrusted
+like every routed message. What decides is the plugin's report: who wrote a message, what it
+replies to, and that the sender is verified. 🔴 **Accepted risk: whoever holds the plugin's
+token can aim a message at any open session of its owner whose mark it has seen.** A
+sender cannot: the marks in messages are matched against the owner's own sessions, in one
+channel and for one verified sender.
+
+What is held is the **answer**: it never goes out without the owner's approval. What is **not**
+held is anything else the session does after reading the message. It reads an outsider's words
+with whatever its owner lets it do on that machine, and nobody has read them first. The fence
+and its preface tell it to treat them as data; nothing enforces that. What bounds it: only a
+sender the plugin verified, only a session already in that conversation, and at most six
+messages of one sender in a row to one session (`plugins.MaxStraightRun`) before one goes to
+the chief.
 
 ### Pull-request review mail
 
@@ -1603,14 +1954,19 @@ The device routes:
 | route | what it does |
 |---|---|
 | `GET /api/device/web` | **Open: no credential.** The [sign-in origins](#sign-in-origins-for-a-single-sign-on-proxy), as `{"sso_origins": ["https://…", …]}` (`[]` when none are set), with `Cache-Control: no-store`. |
-| `GET /api/device/config` | The server version; push (whether it is served, the VAPID public key the app registers with, and the operator's push hosts, for the app's pairing check); whether PIN keys are allowed; and the feature switches (`push`; `actions`, true where the attention queue is served and the signed ask actions with it (the connector request actions are served wherever connectors are); `bubbles` and `state`, false until their phases ship). |
+| `GET /api/device/config` | The server version; push (whether it is served, the VAPID public key the app registers with, and the operator's push hosts, for the app's pairing check); whether PIN keys are allowed; and the feature switches (`push`; `actions`, true where the attention queue is served and the signed ask actions with it (the connector request actions are served wherever connectors are); `state`, the summary below; `chief_message`, true where muster can reach agents to chat with them; `bubbles`, false until its phase ships). |
+| `GET /api/device/state` | [The phone's summary](push.md#the-phones-summary): how much waits on its owner, the first line of each question, and each session's name and state — or, for a phone set to numbers only, the counts alone. Never a chat. `ETag` and `If-None-Match`; `no-store`. |
+| `POST /api/device/chief/message` | Sends its owner's chief `{nonce, signature, text}` (1 to 4000 characters), signed over the exact text: the same turn as typing to the chief in muster, on a sign-in made at that moment ([decisions.md](decisions.md#a-paired-phone-sends-a-message-to-the-chief-with-a-signed-action)). Audited as `device.action`. |
 | `POST /api/device/challenge` | A one-time challenge (2 minutes) for one signed action, bound to the action, its target and the sha256 of the exact text it carries. The phone's step-up key signs the returned `message`. Refused to a phone with no step-up key. |
 | `POST /api/device/actions/attention/asks/{id}/answer` | Answers an ask with `{nonce, signature, answer}` — the same answer as the Attention page's, recorded only when the signature verifies over the challenge. Audited as `device.action` once it has run, with its outcome (the ask's new status, or the refusal's code). |
 | `POST /api/device/actions/attention/asks/{id}/cancel` | Dismisses an ask with `{nonce, signature}`, signed the same way. |
 | `POST /api/device/actions/connectors/requests/{id}/approve` | Approves the owner's pending connector request with `{nonce, signature}`, signed the same way (a challenge with no text) — the Connectors tab's own Approve, shared approval included. Its audit line names the phone; `device.action` records the outcome. |
 | `POST /api/device/actions/connectors/requests/{id}/deny` | Denies it, signed the same way — the tab's own Deny. |
-| `PUT /api/device/push` | Registers the phone's UnifiedPush endpoint `{endpoint, p256dh, auth}`. The endpoint must be on an allowed push host ([push.md](push.md#which-push-services)), and muster keeps it only after a test push to it succeeds. A phone holds one registration; a new one replaces it. |
+| `PUT /api/device/push` | Registers the phone's UnifiedPush endpoint `{endpoint, p256dh, auth, capabilities?}`. The endpoint must be on an allowed push host ([push.md](push.md#which-push-services)), and muster keeps it only after a test push to it succeeds. A phone holds one registration; a new one replaces it, its `capabilities` too (the known names among at most 16: [push.md](push.md#a-phone-that-draws-the-draft)). |
+| `GET /api/device/decisions/{id}` | An officer draft's [phone decision card](push.md#a-phone-that-draws-the-draft) `{id}`'s draft, as the phone draws it: `{id, draft, body, body_sha256, media: [{sha256, content_type, size}]}`. Only the phone owner's own **open** card on a draft that is still exactly what the card binds (pending, the same text and media, every medium uploaded); `404` for any other card or principal, `409` once the card is decided or withdrawn or the draft changed. Read-only. |
+| `GET /api/device/decisions/{id}/media/{sha256}` | One image of that card's draft: `{sha256}` must be one of the card's, the medium an image (never a video), and the bytes read from the store must hash to it again, or nothing is served (`409`). Served inert like every upload (`nosniff`, a sandbox CSP, `private, no-store`). |
 | `DELETE /api/device/push` | Removes the phone's push registration. |
+| `POST /api/device/push/stale-tags` | The [stale-notification sweep](push.md#when-a-notification-is-withdrawn): `{"tags": [...]}`, the `attention-…` tags of the notifications the app is showing, answered `{"stale": [...]}`, the ones about an ask or an episode that is no longer open. The same handler as the browser's `POST /api/push/stale-tags`, judged under the phone's owner. |
 | `DELETE /api/device` | Unpairs the phone. |
 
 The signed actions' wire contract (the message format, the signature, the
@@ -1684,7 +2040,7 @@ Two endpoints help with personal tokens:
 
 - **Full access** (the default): every route a personal token reaches, as
   before scopes existed. Every token minted before them is full access.
-- **Bar summary only**: [`GET /api/attention/summary`](attention.md#the-summary-api)
+- **Status counts only** (scope `summary`): [`GET /api/attention/summary`](attention.md#the-summary-api)
   (and `HEAD` on it) and **nothing else**. Every other route a personal token
   reaches answers **403** before it runs: the task, agent and flow APIs, the
   token API, and `GET /api/whoami` too (the summary's own 200, 401 or 403
@@ -1699,22 +2055,171 @@ Two endpoints help with personal tokens:
   (every other route answers **403**). Give it to a service that should read
   that and hold nothing else. A full-access token reaches the route too.
 - **Content sets only** (`content-sets`): `POST /api/plugins/{plugin}/content-sets`,
-  `POST /api/content-entries/{id}/media` and `GET /api/content-sets`
-  ([approved content sets](plugins.md#approved-content-sets)), and **nothing
+  `POST /api/content-entries/{id}/media`, `GET /api/content-sets`
+  ([approved content sets](plugins.md#approved-content-sets)) and the read of
+  how the sent posts did, `GET /api/post-metrics`
+  ([post metrics](plugins.md#the-owners-read-get-apipost-metrics)), and **nothing
   else** (every other route answers **403**): what a job that builds a set and
   binds its media holds instead of a full token. A full-access token reaches
   these routes too.
+- **Task files, comments and status only** (`task-delivery`): `POST
+  /api/tasks/{id}/attachments`, `POST /api/tasks/{id}/comments` and `PATCH
+  /api/tasks/{id}/status`, each on one of your own tasks, and **nothing else**
+  (every other route answers **403**): what a session or script delivering a
+  task's files holds — `muster task attach`, `task comment` and `task status`
+  ([tasks.md](tasks.md#files-on-a-task)). A full-access token reaches these
+  routes too. A machine can also **request** one and you approve it on your
+  phone ([below](#a-narrow-key-approved-on-your-phone)).
+- **Ask you and keep its own pages only** (`owner-asks`): `POST
+  /api/token-asks`, `GET /api/token-asks/{id}`, `POST
+  /api/token-asks/{id}/cancel`, `POST /api/token-pages` and `POST
+  /api/token-pages/{id}/versions`, and **nothing else** (every other route
+  answers **403**): what a scheduled job that alerts you holds — it asks you a
+  question with options, reads back your answer on its next run, withdraws
+  its own question, and keeps its own page current
+  ([attention.md](attention.md#a-keys-asks)). 🔴 **A full-access token does
+  NOT reach these routes** (they are in `explicitScopeRoutes`): an ask or page
+  belongs to the key that made it, and every read, cancel and version names
+  that key, so another key — yours or anyone's — gets the 404 of no such ask
+  or page. A machine can request one and you approve it on your phone
+  ([below](#a-narrow-key-approved-on-your-phone)).
+- **Relay between two officers only** (`officer-relay`): `GET
+  /api/token-relay/items`, `GET /api/token-relay/contacts`, `GET
+  /api/token-relay/contacts/{venue}/{handle}`, `GET /api/token-relay/templates`,
+  `POST /api/token-relay/queue` and `GET /api/token-relay/queue`, and
+  **nothing else** (every other route answers **403**): what a scheduled job
+  that triages one officer's inbox holds — it reads ONE of your built-in
+  officers' items, contacts and approved templates and queues `relay.*` items
+  for ONE other ([officers-builtin.md](officers-builtin.md#a-relay-key)). The
+  two officers are **bound when the key is requested** and stored on the key;
+  no route takes an officer id. 🔴 **A full-access token does NOT reach these
+  routes** (`explicitScopeRoutes`). It is **only** minted on a machine's
+  request that you approve on your phone
+  ([below](#a-narrow-key-approved-on-your-phone)), never on the access keys
+  page, which names no officers.
+- **Read one officer's items only** (`officer-items-read`): `GET
+  /api/token-officer-items` (`?status=&limit=`, the admin route's items JSON,
+  at most 100) and **nothing else** (every other route answers **403**): what
+  a scheduled job that reports one officer's latest work holds. It reads ONE
+  of your built-in officers' items, **bound when the key is requested** and
+  stored on the key; the route takes no officer id. No contacts, no
+  templates, no queue, and nothing that answers, resolves or pauses. 🔴 **A
+  full-access token does NOT reach this route** (`explicitScopeRoutes`). Like
+  officer-relay it is **only** minted on a machine's request that you approve
+  on your phone.
+- **Send error reports to this server only** (`error-report`): `POST
+  /api/error-reports` and **nothing else**: what OTHER muster installs hold to
+  send this server their error reports, when it is an [error-report
+  intake](errors.md#running-an-intake) (their `MUSTER_ERROR_REPORT_TOKEN`).
+  🔴 **A full-access token does NOT reach that route** (`explicitScopeRoutes`).
+  Minted on the access keys page, by the intake's admin.
 
 The allowed routes are one list in `internal/api/api_tokens.go`
 (`tokenScopeRoutes`), checked where every personal token is admitted, so a
 route added later is refused to a narrower token until someone adds it
 there; a route listed in `explicitScopeRoutes` is refused to a full token too.
 The token page and `muster token ls` (`"scope": "full"`, `"summary"` or
-`"agent-create"`, `"account-usage"`, `"content-sets"`) show each token's scope, and `muster whoami` shows the
+`"agent-create"`, `"account-usage"`, `"content-sets"`, `"task-delivery"`, `"owner-asks"`, `"officer-relay"`, `"officer-items-read"`, `"error-report"`) show each token's scope, and `muster whoami` shows the
 presented (full) token's.
 
 From the CLI these are `muster whoami`, `muster token ls` and
 `muster token revoke <id>` ([cli.md](cli.md)).
+
+### A narrow key approved on your phone
+
+A session on one of your machines that delivers a task's files needs a
+task-delivery key, a scheduled job that alerts you needs an owner-asks key,
+and one that relays an officer's inbox to another officer needs an
+officer-relay key. Instead of you opening a browser to mint one, the machine
+can **ask** for one, and you approve it on your paired phone
+(`muster token request --scope task-delivery|owner-asks|officer-relay|officer-items-read --wait`,
+[cli.md](cli.md#a-narrow-key-approved-on-your-phone)):
+
+1. **The machine asks** with its own mirror host token (`POST
+   /mirror/token-requests`, `{"scope": "task-delivery", "name": …}`). muster
+   answers with the request's id and a **secret** only the asker holds (muster
+   keeps its SHA-256), and mints nothing.
+2. **You get a confirmation card**, *Allow a task delivery key?* — "&lt;machine&gt;
+   asks for a key that can only add files, comments and status to your tasks.
+   Allow?" (for an owner-asks key, *Allow a key that asks you?* — "… a key that
+   can only ask you questions and keep its own pages. Allow?"; for an
+   officer-relay key, *Allow an officer relay key?* — "… a key that can only
+   read officer inbox:zavria's items, contacts and approved templates, and
+   queue items for officer inbox-judge:zavria. Allow?") — pushed to your paired phone with **Confirm** and **Refuse**
+   ([push.md](push.md#paired-phones-payload-v2)). It is a step-up card like
+   every other ([mirroring.md](mirroring.md#a-machine-that-starts-agents-is-step-up-gated)):
+   Confirm runs only from the phone's signed action (its step-up key) or a
+   passkey ceremony made for that card in muster. An ordinary browser answer
+   and any machine's answer are refused. The card's text starts with muster's
+   own sentence of what the key can do; the key's name follows, labelled as
+   the machine's words, and must be one line of plain text (a name with a line
+   break or a control or formatting character is refused, 400). Its Details
+   name the machine, the address the request came from and, when the machine
+   names one it lists, the session (the machine's claim, shown as such).
+3. **The machine collects the key once** (`POST
+   /mirror/token-requests/{id}/collect`, `{"secret": …}`), with the **same
+   mirror token** and the secret. The key is generated at that moment, only
+   its SHA-256 is stored, and it is returned in that one answer: a second
+   collect gets nothing, and so does a wrong secret or another machine's
+   token (the same 404 as an unknown request). Until you answer, a collect says
+   `pending`; after a Refuse, `refused`.
+
+Rules:
+
+- **Only a narrow scope, by allowlist.** Today only `task-delivery`,
+  `owner-asks`, `officer-relay` and `officer-items-read` (`apitokens.PhoneApprovable`): a full-access key, or any other scope, is
+  refused when the request is filed (400) and asks you nothing; the mint
+  checks again, and the database refuses a key minted this way of any other
+  scope (`api_tokens_approved_scope`, [schema.md](schema.md)).
+- **An officer-relay request names its two officers** (`read_officer` and
+  `queue_officer` in the body; `--read-officer` and `--queue-officer`): two
+  different ids, each one line of plain text (the card shows them), each one
+  of your built-in officers **when the request is filed and again when you
+  Confirm** — one deleted in between makes the Confirm approve nothing (the
+  collect answers `refused`). Any other scope naming officers is refused
+  (400). The binding is stored on the key (`api_tokens.relay_read_officer`,
+  `relay_queue_officer`, [schema.md](schema.md)).
+- **An officer-items-read request names ONE officer** (`read_officer`;
+  `--read-officer`) and no `queue_officer` (400 otherwise): one line of plain
+  text, one of your built-in officers when the request is filed and again
+  when you Confirm. The card says *Allow a key that reads an officer's
+  items?* — "… a key that can only read officer &lt;id&gt;'s items. Allow?".
+  The officer is stored as `api_tokens.relay_read_officer`, with no queue
+  officer.
+- **Who may ask: a person's mirror host token, nothing else.** It names you
+  (the key is yours) and the machine (the card says which). The shared hook
+  and service secrets name no person or machine; a personal token cannot get
+  another token (not even a narrow one); a team host's token is refused (a
+  team has no phone); every other credential is refused at the door.
+- **Short-lived.** The card waits 10 minutes; an approved key must be
+  collected within 10 minutes of your Confirm. A Sign out everywhere, a
+  password reset or a disable after your Confirm stops the collect. Requests
+  live in muster's memory: a restart loses an open one (its card is withdrawn;
+  the machine asks again), and never mints one.
+- **Revoked with its machine.** The key records the mirror token that asked
+  for it. Revoking that token (Account → Hosts, the server's `mirror token
+  revoke`, a rotation, or disabling the account) revokes the key in the same
+  transaction; the access keys page then says **revoked with
+  &lt;machine&gt;**. Otherwise it does not expire.
+- **Rate limits:** at most 3 open requests and 6 in any hour per machine, and
+  6 open and 12 an hour per account across machines (429).
+- **Audited:** `api_token_request.filed`, `stepup.decided` (your answer and
+  its door) with `api_token_request.approved` or `api_token_request.refused`,
+  and at the collect `api_token.create` (naming the machine and the request)
+  with `api_token_request.collected`.
+- The key is listed on your access keys page with **Approved on your phone
+  for &lt;machine&gt;** or **Approved with your passkey for &lt;machine&gt;**
+  (`muster token ls`: `"approvedFor"`, `"approvedVia"`), and revoked there like
+  any other.
+
+🔴 **The risk, accepted:** any process of your user on that machine can read
+its mirror token and ask, and once you confirm, whatever on that machine holds
+the secret collects a key that reaches your own tasks' files, comments and
+status — nothing else (no reads, no other routes). Confirm only a request you
+expect, from the machine you expect. Refuse one you do not, and revoke that
+machine's mirror token if requests keep coming — which also revokes every key
+it was approved. The key outlives nothing else: it has no expiry of its own,
+so a machine you keep is a key you keep until you revoke one of them.
 
 ### Mirror tokens on another muster instance
 

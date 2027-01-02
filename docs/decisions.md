@@ -188,19 +188,140 @@ not carded for the owner's. The cost: the owner's own sessions on such a
 machine get a card for each other owner-authority call.
 [mirroring.md](mirroring.md#a-machine-that-starts-agents-is-step-up-gated).
 
+## A routed reply that stays inside muster skips the card, by your own switch
+
+The rule above has one deliberate exception, in the style of `chief_restart`'s:
+**a covered caller always asks — except a session answering what its owner's
+chief routed to it, when the answer never leaves muster.** The operator did
+not want to approve these: a covered machine is exactly one that runs host
+officers or has spawned agents running, so every answer a working session gave
+to a routed request became a phone confirmation.
+
+- **What is skipped.** With the owner's switch on (Account → Sessions, **Let
+  sessions answer routed requests without confirming**,
+  `notify_preferences.route_reply_no_confirm`, migration 0223), a
+  `route_reply` files no card when all of these hold: the route was sent to
+  this very session on this very host (`SentToMirrorSessionOn`); its answer is
+  internal — a request or one-way route, answered to the chief's chat
+  (`AnswersToChief`), a task route whose task is not a reference (a task
+  synced from a tracker queues its comment upstream), a task handed back
+  (`decline`: it reaches only the owner's card, whatever the task is), or a message
+  said to need no answer (`no_answer`: it is settled, and nothing is sent); and the caller is not a
+  session mirrored to another muster. On a covered machine of any kind.
+- **What is never skipped.** A reply to an outside sender's plugin message
+  (where it goes is still the allowlist's rule), a comment on a reference
+  task, a remote caller, a route sent to another session or host, and every
+  other gated tool. A team owner never has it on, whatever is stored: nobody
+  signs in as a team to turn it off.
+- **On by default**, existing owners included (the operator's decision): the
+  column is `NOT NULL DEFAULT true`, and a person with no row reads on.
+- **Audited.** Every skip writes one `audit_log` row,
+  `stepup.route_reply_auto_confirmed`: the owner, the route, the destination
+  kind, the session and host, and that the switch allowed it. A skip whose
+  row cannot be written is not made; the card is filed.
+- 🔴 **The accepted risk, plainly.** On a machine that also runs host
+  officers or other agents, one of them could answer in the session's place:
+  the door names its caller by a pane, and any process of that machine's user
+  can name the routed session's pane. That answer reaches the owner's chief as
+  input (or becomes a comment on a local task), and no card stops it. It never
+  reaches anyone outside muster, and a session muster recorded as an agent it
+  started is still refused by the tool. The Account page says so in the
+  switch's own words ("Another agent on the same computer could answer in a
+  session's place."). An owner who does not accept it turns the switch off
+  and confirms each answer.
+- **A task that becomes synced afterwards.** The gate decides "internal" when
+  the call is made, but the answer can be relayed later (the sweep's deferred
+  path), after a plugin sync turned the task into a reference. So the answer
+  is recorded as one no card confirmed (`session_routes.answered_unconfirmed`),
+  and the relay never queues such an answer upstream: it keeps it on the task
+  in muster only and files the step-up card that would have been asked
+  ("Send this answer to the task's tracker?"). Confirm sends it, once.
+- **Only a route still waiting.** A reply to a route that is no longer waiting
+  is carded (and then refused by the tool); it writes no audit row.
+- **One rule, one place.** The gate asks one predicate
+  (`routeReplySpared`, `internal/api/host_stepup.go`), which holds both this
+  rule and the older one for a machine that only starts agents and runs none.
+
+## The chief may send a task to the session it judges is on it, with no tap
+
+A message or a task used to reach a session only when an exact identifier named
+one, after routing by similar words had sent a review follow-up to the wrong
+session. People write most tasks in plain words, so every one of those came to the
+owner instead. The owner asked for the chief to place new tasks by itself. So, for
+a task that nothing exact places, the chief picks the session, **and the paste
+tells that session to take the task on if it is its own work**. With a Claude Code
+or a model-API chief nobody taps anything in between.
+
+- **What that accepts.** Text a tracker holds, which someone else may have
+  written, can start work in one of the owner's own sessions, on a model's
+  judgement.
+- **What bounds it.** The session runs under the permissions it already had, and
+  is told the message grants none and to ask before anything destructive. It gets
+  the stored task, fenced as data, and must first check that the task is its own.
+  muster chooses which sessions can be named, from the owner's own online ones,
+  and checks the pick again. A gated, claimed or agent-held task, and one that
+  refers to a pull request, is never judged. One judged route per task event. A
+  task handed back or not answered goes to the owner, with what the session said.
+  Every route, with its reason, is on the task's page and in the audit log.
+- **A Codex chief still asks** before it hands over any task, as it does before
+  everything it does for its owner.
+- **Not taken: asking the owner to confirm each judged route.** That is the card
+  the owner asked to be rid of.
+
+[plugins.md](plugins.md#when-the-chief-judges).
+
+## The chief may choose a message's session too, per plugin, off by default
+
+A message kept the exact rule when tasks stopped being bound by it, because a
+message is written by somebody outside. The owner asked for the messages of one chat
+to be placed the same way. So the same selection, list and server check now serve
+both, behind a switch on each plugin's card that only the signed-in owner can press.
+
+- **What still holds from the exact rule.** An identifier wins and the chief's choice
+  is not consulted. A message about a pull request none of the owner's sessions made
+  is never judged: that misroute is why the exact rule exists.
+- **What is stricter than for a task.** The session's answer always waits for the
+  owner, an allowlisted sender's too, because a wrong guess would otherwise send one
+  session's work to somebody outside. There is one judged route per message, ever.
+- **What is quieter.** Fitting no session is the normal case for a chat, so it raises
+  no card.
+- **The list is eight lines, for tasks as well.** It was up to forty sessions and
+  8 KiB, kept in the chief's conversation on every later turn. On an invented owner of
+  sixty sessions (`internal/api/task_candidate_replay_test.go`, 18 tasks and 18
+  messages, on three versions of the owner) the first eight held the right session
+  for 53 of 54 tasks and 54 of 54 messages, in about 1.8 KiB. A message lists only
+  sessions sharing two telling words with its body. That keeps 23 of 24 notices free,
+  whatever channel they name, and costs a list for a few real messages: 50 of 54
+  listed the right session.
+- **The rule is the server's, not the chief's.** With nothing listed, a pick is
+  refused; the list is worked out again at the call rather than stored.
+- **The setting is a time on the plugin**, not a flag, so that a message from before it
+  is not judged by it.
+
+[plugins.md](plugins.md#letting-the-chief-choose-for-a-plugins-messages).
+
 ## Step-up: twelve hours, per browser session
 
 Typing into a mirrored session can run commands on a host, so it needs a recent
 sign-in. Here is how that rule settled:
 
 - **The window.** It was first a fixed five minutes, then 12 hours by default.
-  It is now **30 minutes** by default (`MUSTER_STEPUP_WINDOW`, bounded 1m–24h),
+  It was then **30 minutes** by default (`MUSTER_STEPUP_WINDOW`, bounded 1m–24h),
   with a passkey as the fast way to confirm: the same window now also gates
   creating an access key, pairing a phone, approving a connector request and
   typing into an agent's terminal, so a default of hours made a stolen session
   cookie worth a shell and a lasting credential for that long. A deployment
   that wants fewer prompts sets a longer window on purpose. A sign-in by "Sign
   in with the muster app" never counts as fresh.
+- **One hour, sliding, under a 12-hour cap** (operator decision, 2026-12). A
+  fixed window asked again in the middle of a working session. The default is
+  now **1 hour**, and every step-up action the session performs and that
+  succeeds restarts it from that action; reads, polling, refused or failed
+  actions and anything an agent does on its own do not. However busy the
+  session, it must sign in or confirm again **12 hours** after its last real
+  authorization (`MUSTER_STEPUP_MAX_AGE`). Adding a passkey keeps its fixed 5
+  minutes. The slides are kept in memory, so a restart only shortens a window
+  ([auth.md](auth.md#the-step-up-window-slides-under-a-hard-cap)).
 - **What counts as the sign-in time.** It is the sign-in's own `amr` timestamp,
   which a token refresh does not move. Otherwise a refresh would renew freshness
   forever. Only a password or a passkey counts (an allowlist): a link, a
@@ -264,7 +385,8 @@ The web service worker still offers no buttons.
 - **Why signed.** The operator's rule for the phone is one rule: every action
   that changes server state is signed by the step-up key, refusals included
   ([design/android.md](design/android.md#which-actions-are-gated)). A stolen
-  device credential alone can read nothing more and do nothing at all.
+  device credential alone changes nothing on the server; what it can read is
+  [below](#a-paired-phone-reads-a-short-summary-with-its-credential-alone).
 - **Why a challenge.** It is single use, lives two minutes, is bound to the
   action, the ask and the sha256 of the exact answer, and is spent before the
   signature is judged — so a replay, a retry after a refusal, or a signature
@@ -300,6 +422,66 @@ one tap"). One tap, then the phone's step-up prompt, decides it.
 - **A person's requests only.** A team agent's request goes to the team's
   managers without buttons: a manager decides it as the team, on the team's
   page, and a phone acts only as its own owner.
+
+## A paired phone reads a short summary with its credential alone
+
+A home-screen widget must draw without anyone unlocking a key, so the phone
+reads `GET /api/device/state` with its device credential and no signature
+(owner decision).
+
+- 🔴 **What a stolen device credential can read now**, until the phone is
+  removed: how many things wait on you and how many sessions are working,
+  finished or quiet; each session's and agent's **name** and state (at most 30);
+  **the first line of each question** put to you, cut to 140 characters, who
+  asks, **the reason they gave** (at most 280 characters), and the options of a
+  short one; the title of a task that waits for
+  you, and who a draft replies to (at most 10 of all these together); and
+  whether you have a chief and how many of its replies are unread. The links
+  open muster's own pages, and a mirrored session's names its computer and tmux
+  window. As before, it can also read an officer's draft while that draft's
+  card is open, and register an address of its own for this phone's
+  notifications, which carry a question's text.
+- **What it still cannot read:** any chat or transcript, what a session said
+  last before it asked, the command a session
+  waits to run, a reply draft's or a message's text (beyond that open card), a
+  task's body, pages, files or settings. No other route takes the credential.
+- **What it still cannot do:** change anything about your work. Every action is
+  signed by the phone's step-up key, the message to the chief included. The
+  credential alone can only replace or remove its own push registration and
+  unpair itself.
+- **Names and questions, or numbers only, per phone.** The default shows names.
+  **Account → Devices** switches one phone to the counts alone, and only that
+  signed-in page switches it, in either direction: the credential cannot turn
+  the names back on.
+- 🔴 **An answer is offered only when the phone has everything the ask's card
+  shows:** your own open question, one option to pick, with the whole question,
+  the whole reason and every option on the phone. "Proceed?" is another question
+  under "I will drop the customers table next." So a file, a reference, an
+  officer's account or recommendation, the session's last words, or a reason too
+  long to send whole each mean it is opened first. One list in the code says
+  what the card draws and what the phone gets of it, and a test fails when the
+  card gains a part the list does not have. The answer itself is still signed.
+- **The update signal is silent.** A `status` push carries no content, so the
+  push service learns only that something changed
+  ([push.md](push.md#the-silent-update-signal)).
+
+## A paired phone sends a message to the chief with a signed action
+
+`POST /api/device/chief/message` is you typing to your chief, from the phone.
+
+- **Same rule as the asks:** the step-up key signs a challenge bound to the
+  exact text, single use, two minutes. A signature for other words sends
+  nothing.
+- 🔴 **It counts as your own typed message on a fresh sign-in**, so the chief may
+  start an agent on it, as on a line you type in the browser soon after
+  signing in. The browser proves that with a session and a recent sign-in; the
+  phone proves it by unlocking its step-up key for these very words: a
+  fingerprint or face, or the phone's PIN where the operator allows PIN keys
+  (`MUSTER_ANDROID_ALLOW_PIN_KEYS`, off by default).
+  As in the browser, a message that had to wait for a sleeping chief to wake is
+  delivered without that: the chief then asks before it starts an agent.
+- **It answers none of the chief's questions**, as no line typed to the chief
+  does. Each has its own signed answer.
 
 ## The message box must not fail silently, or deliver twice
 
@@ -347,3 +529,89 @@ reports what happened to each one.
 
 Every id in it is a task number people cite. Renaming the table would be a data
 migration that buys only a word.
+
+## A chief chat shows its own asks
+
+For a while every chief chat pinned every open ask of the chief's at its top.
+The reason was real: the chief's page opens on the chat viewed last, and a card
+drawn only where it was raised could be out of sight. The result was worse. The
+first message of a brand-new chat brought a stack of cards about unrelated work
+into it, and a conversation about one thing opened on questions about ten
+others.
+
+The owner's decision: asks that are not about what is going on in this chat do
+not belong in it. They reach the owner through the queue and the notifications
+that already exist. So a chief chat draws an ask only when a call in that same
+chat raised it (or a reply in it names the ask), and there is no second list,
+no new surface and no extra notification to make up for the pin: the Asks page
+lists every open ask, its badge counts them, and each is notified, or not, by the
+rule it had before. `TestAChiefChatDrawsOnlyTheAsksRaisedInIt` and
+`TestEveryAskOutsideItsChatIsInTheAsksQueue` hold the two halves together: an
+ask that leaves the chats must be in the queue.
+
+## A saved prompt is not a nudge
+
+A nudge must quote its owner's recent words, checked byte for byte, because the
+chief picks them. That guard is why it seldom fires, and it is right: loosening
+it would let a model speak for the owner. Some sessions need something else.
+They run in rounds and go idle between them, and their owner would type the same
+words each time.
+
+So [managed sessions](managed-sessions.md) are a second, separate authority. The
+owner writes the words once, for one session, under a recent sign-in. The chief
+is asked only whether now is the time. What was chosen, and why:
+
+- **The limits are code and run three times**: before a model is asked, under a
+  row lock when the round is recorded, and as the prompt is typed. The model can
+  hold a prompt back; it can never cause one the limits refuse.
+- **It follows the conversation, not the window.** `/clear` puts a stranger in
+  the window, so managing pauses and says so rather than carry over.
+- **Only the owner's browser turns it on.** An agent can hand the owner a link
+  that fills in the form. A confirmation card was considered for that and
+  rejected: a card answers a tool call, and a tool that could turn this on, even
+  behind a card, is one more door to a standing permission to type.
+- **Resume is a turning on**, so it needs the recent sign-in too. A reply typed
+  into the session does not resume it: muster cannot tell who typed in a pane.
+- **A question, a usage limit or an error always stops it, and the owner is told
+  once.** The owner's decision. A question and a limit end by themselves, so they
+  hold it without pausing, and it carries on with nothing to press: answering in
+  the session, or the limit lifting, is all it takes. An error, and a stop the
+  chief judged, pause it until the owner resumes it. A question the owner is
+  already told of (on the screen, an open ask, a stop session state pushed) gets no
+  second notice, and one limit gets one, however many sessions it holds.
+- **Three tries in a row that come to nothing are the owner's to know.** Retrying
+  quietly for ever looks the same as working.
+- **The chief's answer is one JSON object and nothing else.** It reads the
+  session's words, and may quote them; an object picked out of prose could be one
+  the session wrote.
+- **Signing out everywhere ends it**, as it cancels queued messages. A prompt a
+  stolen session saved must not outlive the sign-out.
+- **An unread stop is still pushed.** Where no classifier can say whether the
+  session asked something, it is announced as for any session: quiet is only for
+  a stop that was read and asked nothing.
+
+## A message goes to its conversation, not to the words in it
+
+A chief that reads a chat channel had to guess from words which session a message was
+for, and guessed wrong or not at all. What a message replies to, and which agent wrote
+it, say it better, and cost no model call. So a message whose
+[conversation](plugins.md#which-conversation-a-message-belongs-to) is certain goes straight
+to that session, and only the rest costs a chief turn.
+
+- **Certain is narrow on purpose.** One part of a delivery that points elsewhere, one other
+  session that wrote in between, one edit: each leaves all of it to the chief. A wrong
+  direct route is silent; a chief turn is only a cost.
+- **A mark never decides alone.** It is text in a message, and anybody can copy text. It
+  groups what one verified sender writes in one channel. It cannot name another account's
+  session, and it does not make a reply go out unread: every such answer waits for the owner.
+- **Somebody looks now and then.** Six messages of a conversation in a row may pass the chief
+  and the owner; the next is the chief's. A session acts on what it reads, and an approved
+  answer is the only thing anybody else sees of it.
+- **A session may say that nothing is needed.** "Thanks" otherwise waits four hours, costs a
+  chief turn and ends a conversation that is going well.
+- **Straight comes before the owner's routing rules.** A rule says where a sender's messages
+  go in general; a reply says where this one goes.
+- **The chief is told, not asked.** One line in its next turn. A turn for each would cost
+  what the route saved.
+- **A straight message that comes back is delivered as new.** The chief never read it, so a
+  note naming its number would tell it nothing.

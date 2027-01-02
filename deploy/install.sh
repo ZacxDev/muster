@@ -1,5 +1,5 @@
 #!/bin/sh
-# capabilities: join adopt
+# capabilities: join adopt approve spawn
 # muster on this machine, in one line:
 #
 #   curl -fsSL https://github.com/ZacxDev/muster/releases/latest/download/install.sh | sh
@@ -42,9 +42,11 @@
 #
 # JOINING ANOTHER MACHINE'S muster (MUSTER_JOIN_URL=https://<hub>): 2's
 # stack checks and 3 above are skipped (no Docker needed); 4 installs the
-# binaries of the release the hub runs, uses the mirror token already in
-# ~/.config/muster-mirror/token (minted on the hub:
-# INSTALL.md, "Another machine"), and points muster-mirror at the hub; 5's
+# binaries of the release the hub runs and uses the mirror token in
+# ~/.config/muster-mirror/token — or, with none there, runs `muster host
+# join`: it prints a code, an owner approves it on the hub's Account → Hosts
+# in a browser, and the token arrives (a hub older than that: minted on the
+# hub, INSTALL.md "Another machine") — and points muster host at the hub; 5's
 # doctor checks the hub from here.
 #
 # The mirror token never goes on a command line (other users can read argv in
@@ -69,9 +71,19 @@
 # unless MUSTER_PACKAGE_DOWNGRADE=1),
 # MUSTER_MIRROR_HOST (default this machine's short hostname), MUSTER_LINGER
 # (yes/no: answer the linger question without asking), MUSTER_JOIN_URL (join
-# that hub instead of starting a server here), MUSTER_MIRROR_INTERACTIVE (0/1:
+# that hub instead of starting a server here; with no token here, an owner
+# approves this machine's code in the browser), MUSTER_JOIN_WAIT (seconds:
+# stop waiting for that approval after this long, exit non-zero with "JOIN
+# PENDING", and resume the same code on the next run), MUSTER_MIRROR_INTERACTIVE (0/1:
 # write it into muster-mirror's settings; unset keeps what is there),
-# MUSTER_MIRROR_ADOPT=1 (take over muster-mirror settings this script did not
+# MUSTER_MIRROR_AGENT_SPAWN (0/1, the same way: may muster start agents here,
+# the chief included; 1 needs MUSTER_MIRROR_INTERACTIVE=1, and also writes
+# MUSTER_MIRROR_MCP_LISTEN=127.0.0.1:47823 unless the settings name one, as the
+# spawned agents' tools come through it), MUSTER_MIRROR_AGENT_SPAWN_REPOS
+# (owner/name[,owner/name…]: the repositories agents may be started in; written
+# when given),
+# MUSTER_ERROR_REPORTS (yes/no: answer the error-reports offer without asking;
+# off by default), MUSTER_MIRROR_ADOPT=1 (take over muster-mirror settings this script did not
 # write, keeping every line it does not own), MUSTER_PRINT_PASSWORD=no (print
 # the command that shows the sign-in password, not the password: for an agent,
 # whose output is read by its provider). For testing only: MUSTER_RELEASE_BASE
@@ -80,7 +92,9 @@
 # (the terminal the sudo question for a package is asked on, default /dev/tty).
 #
 # The capabilities line at the top names the settings above a guide may rely
-# on (join: MUSTER_JOIN_URL; adopt: MUSTER_MIRROR_ADOPT): INSTALL.md's
+# on (join: MUSTER_JOIN_URL; adopt: MUSTER_MIRROR_ADOPT; approve: a join with
+# no token asks for an owner's approval, MUSTER_JOIN_WAIT; spawn:
+# MUSTER_MIRROR_AGENT_SPAWN and MUSTER_MIRROR_AGENT_SPAWN_REPOS): INSTALL.md's
 # "Install muster on this machine" reads it, without running this file, and
 # refuses an installer without them.
 set -eu
@@ -101,6 +115,10 @@ MARK="# written by muster's install.sh; edit freely, lines it does not own are k
 PHONE_DOC="$REPO/blob/main/docs/quickstart-local.md#add-your-phone"
 JOIN="${MUSTER_JOIN_URL:-}"; JOIN="${JOIN%/}"
 case "${MUSTER_MIRROR_INTERACTIVE:-}" in ""|0|1) ;; *) die "MUSTER_MIRROR_INTERACTIVE must be 0 or 1" ;; esac
+case "${MUSTER_MIRROR_AGENT_SPAWN:-}" in ""|0|1) ;; *) die "MUSTER_MIRROR_AGENT_SPAWN must be 0 or 1" ;; esac
+case "${MUSTER_MIRROR_AGENT_SPAWN_REPOS:-}" in *[!A-Za-z0-9._/,-]*) die "MUSTER_MIRROR_AGENT_SPAWN_REPOS is owner/name[,owner/name…]" ;; esac
+[ "${MUSTER_MIRROR_AGENT_SPAWN:-}" != 1 ] || [ "${MUSTER_MIRROR_INTERACTIVE:-}" = 1 ] ||
+  die "MUSTER_MIRROR_AGENT_SPAWN=1 needs MUSTER_MIRROR_INTERACTIVE=1: muster starts agents only on a machine it may type into"
 
 # --- 1. preflight -------------------------------------------------------------
 for t in curl tar uname sed grep; do have "$t" || die "this needs $t; install it and run again"; done
@@ -153,7 +171,13 @@ override() {
 }
 dc() {
   dc_ov=$(override)
-  if [ -n "$dc_ov" ]; then
+  dc_cf=$(env_value COMPOSE_FILE)
+  if [ -n "$dc_cf" ]; then
+    # .env names the Compose files (an add-on, addons/<name>.yml, beside
+    # docker-compose.yml): exactly what `docker compose` run in $DIR reads,
+    # plus the person's override as below. An explicit -f would drop them.
+    (cd "$DIR" && COMPOSE_FILE="$dc_cf${dc_ov:+:$dc_ov}" docker compose -p "$PROJECT" "$@" </dev/null)
+  elif [ -n "$dc_ov" ]; then
     docker compose -f "$DIR/docker-compose.yml" -f "$dc_ov" -p "$PROJECT" "$@" </dev/null
   else
     docker compose -f "$DIR/docker-compose.yml" -p "$PROJECT" "$@" </dev/null
@@ -188,6 +212,7 @@ if [ -n "$JOIN" ]; then
   URL="$JOIN"
 else
 fetch docker-compose.yml; verify docker-compose.yml
+chief_addon_fetch
 # Every host port the release's file publishes; the FIRST is the main port
 # (the file keeps its line first), the address this machine's CLI and
 # muster-mirror dial.
@@ -232,8 +257,10 @@ cp "$tmp/docker-compose.yml" "$DIR/docker-compose.yml"
 if [ -n "$fresh" ]; then
   (umask 077; printf 'MUSTER_PUBLIC_URL=%s\n' "$URL" > "$DIR/.env")
   say "wrote MUSTER_PUBLIC_URL=$URL to $DIR/.env (muster's own address; with HTTPS, set it to that address)"
+  error_reports
 fi
 printf 'installed-by: install.sh\nrelease: %s\n' "$RELEASE" > "$DIR/.muster-install"
+chief_addon
 say "starting muster $RELEASE in $DIR (compose project $PROJECT)"
 # --quiet-pull: the image downloads' progress bars are hundreds of KB that
 # bury this script's report (onboarding round 3); a failed pull still says why.
@@ -308,15 +335,47 @@ tok="$CFG/token"
 # never in curl's argv, which every user of this machine can read in `ps`.
 auth="$tmp/auth-header"
 authfile() { (umask 077; printf 'Authorization: Bearer %s\n' "$(cat "$tok")" > "$auth"); }
+# Joining from the browser (docs/design/three-components.md, PR 4): the
+# installed binary is the hub's own release, so when it has `muster host
+# join`, so does the hub. An older release's binary refuses the unknown
+# command (or, in the two-binary layout, has no host role at all).
+can_join=""
+if [ -n "$JOIN" ] && [ "$layout" = one ] && "$BIN/muster" host join -h </dev/null >/dev/null 2>&1; then can_join=1; fi
+mint_by_hand="On the hub, mint one for this machine: docker compose -f ~/muster/docker-compose.yml exec -T muster /muster-server mirror token create $host; write it to $tok (mode 600) and run this again"
 # A kept token must still be live (a `down -v` starts a new database).
 [ -s "$tok" ] && authfile
 if [ -s "$tok" ] && [ "$(curl -s -o /dev/null -w '%{http_code}' -H @"$auth" "$URL/mirror/host")" = 401 ]; then
-  [ -z "$JOIN" ] || die "$URL refused this machine's mirror token ($tok): mint a new one on the hub for host $host (INSTALL.md), write it there, and run this again"
-  say "this machine's mirror token is not known to this server any more; minting a new one"
+  if [ -n "$JOIN" ] && [ -z "$can_join" ]; then
+    die "$URL refused this machine's mirror token ($tok): mint a new one on the hub for host $host (INSTALL.md), write it there, and run this again"
+  fi
+  if [ -n "$JOIN" ]; then
+    say "$URL refused this machine's mirror token ($tok); asking the hub for a new one"
+  else
+    say "this machine's mirror token is not known to this server any more; minting a new one"
+  fi
   rm -f "$tok"
 fi
 if [ ! -s "$tok" ] && [ -n "$JOIN" ]; then
-  die "no mirror token in $tok. On the hub, mint one for this machine: docker compose -f ~/muster/docker-compose.yml exec -T muster /muster-server mirror token create $host; write it to $tok (mode 600) and run this again"
+  [ -n "$can_join" ] || die "no mirror token in $tok. $mint_by_hand"
+  # `muster host join` prints the code and where to approve it on stderr
+  # (shown as it runs), waits for an owner's approval in the browser, writes
+  # the token, and prints the approved name as `host=<name>` on stdout. With
+  # MUSTER_JOIN_WAIT (seconds; INSTALL.md sets it, so an agent's block
+  # returns and it can pass the code on) it stops waiting after that long and
+  # keeps the code: running this again resumes the same one.
+  case "${MUSTER_JOIN_WAIT:-}" in ""|*[!0-9]*) jwait="" ;; *) jwait="${MUSTER_JOIN_WAIT}s" ;; esac
+  say "this machine needs an owner's approval in the browser: open the address below, signed in to muster, and enter the code"
+  jrc=0
+  jout=$("$BIN/muster" host join -host "$host" -token-file "$tok" ${jwait:+-wait "$jwait"} "$URL" </dev/null) || jrc=$?
+  case "$jrc" in
+    0) ;;
+    3) die "$URL cannot add machines from the browser. $mint_by_hand" ;;
+    4) die "JOIN PENDING: nobody has approved the code above yet. Once an owner has entered it at the address above and approved it, run this again: it resumes the same code" ;;
+    *) die "this machine did not join (the reason is above); nothing was changed. Run this again for a new code" ;;
+  esac
+  approved=$(printf '%s\n' "$jout" | sed -n 's/^host=//p' | tail -n 1)
+  [ -z "$approved" ] || host="$approved"
+  say "joined muster at $URL as $host"
 fi
 if [ ! -s "$tok" ]; then
   (umask 077; dc exec -T muster /muster-server mirror token create "$host" > "$tok.tmp") && [ -s "$tok.tmp" ] && mv "$tok.tmp" "$tok" ||
@@ -330,6 +389,15 @@ authfile
 # already there (or its absence: read-only) is kept.
 owned='MUSTER_MIRROR_URL|MUSTER_MIRROR_TOKEN_FILE|MUSTER_MIRROR_HOST|MUSTER_MIRROR_WRITE_HOOK_CONFIG|PATH'
 [ -z "${MUSTER_MIRROR_INTERACTIVE:-}" ] || owned="$owned|MUSTER_MIRROR_INTERACTIVE"
+# The same for starting agents and its repositories (INSTALL.md's question 4).
+# Its MCP endpoint is never owned: written only when the settings name none,
+# so a port the person chose is kept.
+[ -z "${MUSTER_MIRROR_AGENT_SPAWN:-}" ] || owned="$owned|MUSTER_MIRROR_AGENT_SPAWN"
+[ -z "${MUSTER_MIRROR_AGENT_SPAWN_REPOS:-}" ] || owned="$owned|MUSTER_MIRROR_AGENT_SPAWN_REPOS"
+mcp_listen=""
+if [ "${MUSTER_MIRROR_AGENT_SPAWN:-}" = 1 ] && ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?MUSTER_MIRROR_MCP_LISTEN[[:space:]]*=' "$CFG/env" 2>/dev/null; then
+  mcp_listen=127.0.0.1:47823
+fi
 tmux_dir=$(dirname "$(command -v tmux 2>/dev/null || echo /usr/bin/tmux)")
 {
   echo "$MARK"
@@ -341,6 +409,9 @@ tmux_dir=$(dirname "$(command -v tmux 2>/dev/null || echo /usr/bin/tmux)")
   echo "MUSTER_MIRROR_HOST=$host"
   echo "MUSTER_MIRROR_WRITE_HOOK_CONFIG=1"
   [ -z "${MUSTER_MIRROR_INTERACTIVE:-}" ] || echo "MUSTER_MIRROR_INTERACTIVE=$MUSTER_MIRROR_INTERACTIVE"
+  [ -z "${MUSTER_MIRROR_AGENT_SPAWN:-}" ] || echo "MUSTER_MIRROR_AGENT_SPAWN=$MUSTER_MIRROR_AGENT_SPAWN"
+  [ -z "${MUSTER_MIRROR_AGENT_SPAWN_REPOS:-}" ] || echo "MUSTER_MIRROR_AGENT_SPAWN_REPOS=$MUSTER_MIRROR_AGENT_SPAWN_REPOS"
+  [ -z "$mcp_listen" ] || echo "MUSTER_MIRROR_MCP_LISTEN=$mcp_listen"
   echo "PATH=$tmux_dir:$BIN:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin"
 } > "$tmp/mirror-env"
 (umask 077; cp "$tmp/mirror-env" "$CFG/env")
@@ -605,6 +676,36 @@ upgrade_notes() {
         say "WARNING: MUSTER_PUBLIC_URL=$un_pub in $DIR/.env names the main port, which is no longer published beyond this machine: links muster writes there will not open. Point it at the browser listener (MUSTER_BROWSER_HOST_PORT, 8107) or the HTTPS address in front of it (docs/features.md#reaching-muster)." ;;
   esac
 }
+# chief_addon_fetch, then chief_addon: THE CHIEF'S CONTAINER IS AN ADD-ON
+# (three components PR 5c, addons/chief-container.yml). An install whose .env
+# runs the Compose chief (MUSTER_CHIEF_RUNTIME=compose), or already names the
+# add-on in COMPOSE_FILE, gets this release's copy of it and the COMPOSE_FILE
+# line that turns it on, so its chief keeps running across the update. Every
+# other install is left alone: its chief runs on a machine (docs/chief.md). A
+# release without the asset (older than the add-on) changes nothing.
+# chief_addon_fetch downloads and verifies it BEFORE anything in $DIR is
+# replaced, so a failed download or checksum really has installed nothing;
+# chief_addon, after the core file is copied, puts it in place.
+chief_addon_fetch() {
+  ca_get=""
+  [ -e "$DIR/.env" ] || return 0
+  ca_cf=$(env_value COMPOSE_FILE); ca_on=""
+  case ":$ca_cf:" in *:addons/chief-container.yml:*) ca_on=1 ;; esac
+  [ -n "$ca_on" ] || [ "$(env_value MUSTER_CHIEF_RUNTIME)" = compose ] || return 0
+  grep -q "  chief-container.yml\$" "$tmp/checksums.txt" || return 0
+  fetch chief-container.yml; verify chief-container.yml
+  ca_get=1
+}
+chief_addon() {
+  [ -n "$ca_get" ] || return 0
+  mkdir -p "$DIR/addons"
+  cp "$tmp/chief-container.yml" "$DIR/addons/chief-container.yml"
+  [ -z "$ca_on" ] || return 0
+  ca_new="${ca_cf:-docker-compose.yml}:addons/chief-container.yml"
+  (umask 077; { grep -v '^COMPOSE_FILE=' "$DIR/.env" || true; echo "COMPOSE_FILE=$ca_new"; } > "$DIR/.env.new") &&
+    cat "$DIR/.env.new" > "$DIR/.env" && rm -f "$DIR/.env.new" || die "could not add COMPOSE_FILE to $DIR/.env"
+  say "your chief runs in its Compose container (MUSTER_CHIEF_RUNTIME=compose), which is an add-on now: wrote $DIR/addons/chief-container.yml and COMPOSE_FILE=$ca_new to $DIR/.env (docs/chief.md)"
+}
 die() { printf 'muster-install: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
@@ -727,6 +828,37 @@ mirror_reason() {
   # in the system journal, which --user-unit reads.
   [ -n "$r" ] || r=$(journalctl --user-unit muster-mirror.service --since "$since" -o cat --no-pager 2>/dev/null | grep '^muster-mirror: ' | tail -n 1)
   printf '%s\n' "${r:-(it printed no reason; journalctl --user -u muster-mirror.service -n 30)}"
+}
+
+# The muster project's error-report intake (docs/errors.md): what
+# error_reports offers to send this server's error log to. Empty in a release
+# that names none, and then nothing is offered. MUSTER_ERROR_REPORT_URL and
+# MUSTER_ERROR_REPORT_TOKEN in the environment name another intake.
+ERROR_REPORT_URL=""
+ERROR_REPORT_TOKEN=""
+
+# error_reports: on a FRESH install, OFFER to send this server's error log to
+# the intake above. OFF unless the answer is yes: MUSTER_ERROR_REPORTS=yes/no
+# answers without asking; with no terminal to ask on it stays off. A yes
+# appends MUSTER_ERROR_REPORT_URL and MUSTER_ERROR_REPORT_TOKEN to .env (mode
+# 600); removing those two lines turns it off again. The sentence of what is
+# sent is `muster doctor`'s (cmd/muster ErrorReportsOffer; a test pins it).
+error_reports() {
+  er_url="${MUSTER_ERROR_REPORT_URL:-$ERROR_REPORT_URL}"; er_tok="${MUSTER_ERROR_REPORT_TOKEN:-$ERROR_REPORT_TOKEN}"
+  [ -n "$er_url" ] && [ -n "$er_tok" ] || return 0
+  ans="${MUSTER_ERROR_REPORTS:-}"; t="${MUSTER_TTY:-/dev/tty}"
+  if [ -z "$ans" ] && (: <"$t") 2>/dev/null; then
+    say "muster keeps a log of the errors it runs into, on this machine only. It can also send them to the muster project, to help fix them:" >>"$t"
+    say "every 15 minutes, each new error's kind, where in muster's code, how many times and when, the muster, muster-mirror and Claude Code versions, its message with ids, paths and addresses removed, and a random install id — never names, addresses, prompts, messages or keys (docs/errors.md)." >>"$t"
+    printf 'muster-install: send error reports? [y/N] ' >>"$t"
+    read -r ans <"$t" || ans=
+  fi
+  case "$ans" in
+    y|Y|yes|YES)
+      (umask 077; printf 'MUSTER_ERROR_REPORT_URL=%s\nMUSTER_ERROR_REPORT_TOKEN=%s\n' "$er_url" "$er_tok" >> "$DIR/.env")
+      say "error reports ON: wrote MUSTER_ERROR_REPORT_URL and MUSTER_ERROR_REPORT_TOKEN to $DIR/.env (remove both lines to turn them off)" ;;
+    *) say "error reports left OFF: the error log stays on this machine (muster doctor offers them again)" ;;
+  esac
 }
 
 # linger: muster-mirror is a systemd USER service, which runs only while this

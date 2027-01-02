@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/fence"
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/plugins"
@@ -122,6 +123,9 @@ type liveSession struct {
 	repo, githubRepo string
 	status           string
 	activeAt         time.Time
+	// arc is a mirrored session's cached arc (SessionView.Arc, fleet_arc.go);
+	// nil for an agent or when its host pushed none.
+	arc *mirror.WindowArc
 }
 
 // liveSessions is ctx's principal's live sessions, newest-active first, minus
@@ -176,7 +180,7 @@ func (s *Server) liveSessions(ctx context.Context, exclude int64) []liveSession 
 			status = "unknown"
 		}
 		ls := liveSession{sub: focus.MirrorSubject(key), kind: "mirror", name: codeName(fi.mirrorName(e), e),
-			host: e.Host, where: e.Where(), repo: e.Repo, githubRepo: e.GitHubRepo, status: status, activeAt: at}
+			host: e.Host, where: e.Where(), repo: e.Repo, githubRepo: e.GitHubRepo, status: status, activeAt: at, arc: e.Arc}
 		if rt, ok := e.Spec(); ok {
 			ls.runtime = rt.Name
 		}
@@ -231,9 +235,11 @@ func liveOf(sessions []liveSession) focus.Live {
 // title and body as stored, and the event's change line), never on the event's
 // JSON, whose keys would match every session that ever touched a task; and the
 // agents already bound to the task are left out — the event names them
-// already, and a hint is for who ELSE may be on it.
+// already, and a hint is for who ELSE may be on it. When the task's or the
+// message's session is the chief's to judge, it also carries the sessions to
+// judge between (candidates), which the turn then shows in the hint's place.
 func (s *Server) pluginSessionHints(ctx context.Context, chief agents.Agent, m plugins.Message) plugins.Hints {
-	h := plugins.Hints{Window: focus.HistoryWindow}
+	h := plugins.Hints{Window: focus.HistoryWindow, Straight: s.straightUntold(ctx)}
 	text, bound := m.Subject+"\n"+m.Body, map[int64]bool(nil)
 	if plugins.IsTaskEvent(m) {
 		text, bound = s.taskEventHintText(ctx, m)
@@ -243,6 +249,7 @@ func (s *Server) pluginSessionHints(ctx context.Context, chief agents.Agent, m p
 	byPR := s.prHints(ctx, text)
 	if s.ext.Focus == nil {
 		h.Sessions = mergeHints(plugins.MaxHintSessions, byPR)
+		s.addCandidates(ctx, chief, m, &h)
 		return h
 	}
 	live := hintableSessions(s.liveSessions(ctx, chief.ID))
@@ -280,7 +287,24 @@ func (s *Server) pluginSessionHints(ctx context.Context, chief agents.Agent, m p
 		}
 	}
 	h.Sessions = mergeHints(plugins.MaxHintSessions, byPR, byFocus, s.repoHints(ctx, text))
+	s.addCandidates(ctx, chief, m, &h)
 	return h
+}
+
+// addCandidates puts the sessions the chief may judge m between on its hint h,
+// which the turn shows in the hint's place. With none to list the hint stays, as
+// for a plugin that is not switched on.
+func (s *Server) addCandidates(ctx context.Context, chief agents.Agent, m plugins.Message, h *plugins.Hints) {
+	on, err := s.chiefJudgesMessage(ctx, m)
+	if err != nil {
+		s.logger.Printf("plugins: message %d: may its session be judged: %v", m.ID, err)
+	}
+	h.ChiefJudges = on
+	in := s.addConversations(ctx, m, h)
+	if !on && !plugins.IsTaskEvent(m) {
+		return
+	}
+	h.Candidates = s.candidates(ctx, chief, m, h.Sessions, in)
 }
 
 // mergeHints is the lists' sessions in order — each list in its own order, a
@@ -348,24 +372,37 @@ func mergeHints(limit int, lists ...[]plugins.SessionHint) []plugins.SessionHint
 // as much that session's as one naming an open one. Rows unseen for
 // PRSessionRetention are never read.
 func (s *Server) prHints(ctx context.Context, text string) []plugins.SessionHint {
+	return s.prHintsFor(ctx, prroute.Mentions(text), prroute.BranchCandidates(text), plugins.MaxHintSessions)
+}
+
+// prHintsFor is prHints for pull requests and branches already read out of a
+// text (or named outright: fleet_find's pr and branch), at most limit
+// sessions: the same sessions, rows and order.
+func (s *Server) prHintsFor(ctx context.Context, mentions []prroute.Mention, branches []string, limit int) []plugins.SessionHint {
+	out, _ := s.prHintsRead(ctx, s.mirrorRouteEntries(ctx), mentions, branches, limit)
+	return out
+}
+
+// prHintsRead is prHintsFor with whether its read failed (it is logged
+// either way): a caller that must not mistake a failure for "none" reads it.
+func (s *Server) prHintsRead(ctx context.Context, among []mirror.SessionView, mentions []prroute.Mention, branches []string, limit int) ([]plugins.SessionHint, error) {
 	if s.ext.PRSessions == nil {
-		return nil
+		return nil, nil
 	}
-	mentions, branches := prroute.Mentions(text), prroute.BranchCandidates(text)
 	if len(mentions) == 0 && len(branches) == 0 {
-		return nil // nothing the text could name: no query
+		return nil, nil // nothing the text could name: no query
 	}
 	entries := map[string]mirror.SessionView{}
 	var keys []string
-	for _, e := range s.mirrorClaudeEntries(ctx) {
-		if _, seen := entries[e.ClaudeSession]; seen {
+	for _, e := range among {
+		if _, seen := entries[e.SessionKey()]; seen {
 			continue
 		}
-		entries[e.ClaudeSession] = e
-		keys = append(keys, e.ClaudeSession)
+		entries[e.SessionKey()] = e
+		keys = append(keys, e.SessionKey())
 	}
 	if len(keys) == 0 {
-		return nil
+		return nil, nil
 	}
 	// The store narrows to the rows these can name BEFORE its bound
 	// (SessionRefs), so busy sessions' newer rows cannot push an idle
@@ -373,9 +410,9 @@ func (s *Server) prHints(ctx context.Context, text string) []plugins.SessionHint
 	rows, err := s.ext.PRSessions.SessionRefs(ctx, keys, mentions, branches)
 	if err != nil {
 		s.logger.Printf("plugins: session hint by pull request: %v", err)
-		return nil
+		return nil, err
 	}
-	return matchPRHints(mentions, branches, rows, entries, plugins.MaxHintSessions)
+	return matchPRHints(mentions, branches, rows, entries, limit), nil
 }
 
 // matchPRHints is prHints' matching over rows (most recently seen first) for
@@ -417,9 +454,9 @@ func matchPRHints(mentions []prroute.Mention, branches []string, rows []plugins.
 	return out
 }
 
-// repoHints is the hint's repo matches for text: the online mirrored Claude
-// Code windows of ctx's principal — every one, idle or not, the windows
-// route_to_session takes (mirrorClaudeEntries, the most recently active window
+// repoHints is the hint's repo matches for text: the online mirrored
+// windows of ctx's principal — every one, idle or not, the windows
+// route_to_session takes (mirrorRouteEntries, the most recently active window
 // per conversation) — whose repo name the text covers in hintMinTerms parts
 // (focus.MatchRepos), best first. The window LABEL is not matched: it is a
 // host codename, not a task title (session_meta.go).
@@ -430,8 +467,8 @@ func matchPRHints(mentions []prroute.Mention, branches []string, rows []plugins.
 func (s *Server) repoHints(ctx context.Context, text string) []plugins.SessionHint {
 	var metas []focus.SessionMeta
 	entries := map[focus.Subject]mirror.SessionView{}
-	for _, e := range s.mirrorClaudeEntries(ctx) {
-		sub := focus.MirrorSubject(e.ClaudeSession)
+	for _, e := range s.mirrorRouteEntries(ctx) {
+		sub := focus.MirrorSubject(e.SessionKey())
 		if _, seen := entries[sub]; seen {
 			continue
 		}
@@ -478,10 +515,11 @@ func (s *Server) taskEventHintText(ctx context.Context, m plugins.Message) (stri
 	return text, bound
 }
 
-// pluginHints is the deliverer's HintFunc for ext: nil without a focus store
-// and without pull-request routing's store.
+// pluginHints is the deliverer's HintFunc for ext: nil without a focus store,
+// without pull-request routing's store, without task events a session could
+// take and without messages one could.
 func (s *Server) pluginHints(ext Extensions) plugins.HintFunc {
-	if ext.Focus == nil && ext.PRSessions == nil {
+	if ext.Focus == nil && ext.PRSessions == nil && !(taskRoutingOn(ext) && routesOn(ext)) && !messageRoutingOn(ext) {
 		return nil
 	}
 	return s.pluginSessionHints
@@ -602,19 +640,29 @@ func (s *Server) toolSessionsOverview(ctx context.Context, caller agents.Agent, 
 			rows = append(rows, row)
 		}
 	}
-	out := []any{}
-	for _, row := range rows {
-		n := len(toolJSON(row)) + 1
-		// 🔴 THE HARD CAP: room is kept for the truncation marker itself. At
-		// least one row is always shown, so a page can never be empty while
-		// sessions remain (a cursor that never moves).
-		if len(out) > 0 && size+n > overviewMaxBytes-overviewMarkerRoom {
-			break
-		}
-		size += n
-		out = append(out, row)
+	// The arc lines (fleet_arc.go): only with MUSTER_FLEET_CAIRN, from each
+	// host's cached copy, with room held for them while rows are admitted.
+	arcsOn, nonce := s.fleetArcsOn(ctx), ""
+	lines, ids := make([]fleetArcEntry, len(rows)), make([]string, len(rows))
+	for i, ls := range page {
+		ids[i] = ls.sub.String()
 	}
+	if arcsOn {
+		nonce = fence.NewNonce()
+		for i, ls := range page {
+			if l := fleetArcLine(ls.arc, now, view == viewCompact); l != "" {
+				lines[i] = fleetArcEntry{id: ls.sub.String(), line: l}
+			}
+		}
+	}
+	// 🔴 THE HARD CAP: room is kept for the truncation marker itself (and the
+	// arc lines' slice). At least one row is always shown, so a page can never
+	// be empty while sessions remain (a cursor that never moves).
+	out, arcs, size := admitFleetRows(rows, ids, lines, size, overviewMaxBytes-overviewMarkerRoom, nonce)
 	res["sessions"] = out
+	if arcsOn {
+		fitFleetArcs(res, size, overviewMaxBytes-overviewMarkerRoom, arcs, nonce)
+	}
 	if shown := start + len(out); shown < len(all) {
 		next := nextPageCursor(sessionsOverviewToolName, keys[shown-1], view, cur, now)
 		res["next_cursor"] = next

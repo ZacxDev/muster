@@ -34,7 +34,7 @@ export MUSTER_TEST_PG_PORT
 # database, which is the specific failure that file's header is about.
 TEST_DSN := postgres://muster:muster@127.0.0.1:$(MUSTER_TEST_PG_PORT)/muster_test?sslmode=disable
 
-.PHONY: release-dry-run release-logic-test release-tooling-test changelog compose-check compose-up-test features-config-test install-guide-test build vet run image test test-db test-db-down test-liveclaude leakscan css css-check check help verb-ledger icons e2e screenshots docshots-check
+.PHONY: deadcode release-dry-run release-logic-test release-tooling-test changelog compose-check compose-up-test features-config-test install-guide-test build vet run image test test-db test-db-down test-liveclaude leakscan css css-check check help verb-ledger icons e2e screenshots docshots-check
 
 # The stylesheet the UI serves, and the classes that prove each Tailwind content
 # entry is still matching something. See css-check.
@@ -86,9 +86,11 @@ TAILWIND ?= npx --yes tailwindcss@3
 # the one document this app emits from outside internal/ui — so it is the
 # positive control for that entry. Without it, deleting `./internal/api/login.go`
 # from tailwind.config.js would ship a login page with an unwrapped heading
-# and every check here would stay green. `gap-x-4` is the same for the ask
-# page's entry, internal/api/attention_ask_page.go, the only file writing it.
-CSS_REQUIRED_CLASSES := text-accent bg-danger bg-st-review-bg text-st-warning-fg text-balance gap-x-4
+# and every check here would stay green. `-mt-3` is the same for the ask
+# page's entry, internal/api/attention_ask_page.go, the only file writing it
+# (askPageSourceRowClass; it was `gap-x-4`, the page's footer, until the
+# footer's links moved into the source row).
+CSS_REQUIRED_CLASSES := text-accent bg-danger bg-st-review-bg text-st-warning-fg text-balance -mt-3
 
 # The pages content document's twin of app.css (web/css/page-content.css,
 # tailwind.pages.config.js): the same palette and theme, only the utilities
@@ -110,6 +112,7 @@ help:
 	@echo "  make run          the server, against \$$DATABASE_URL (see docs/development.md)"
 	@echo "  make image        the container image, css-check included"
 	@echo "  make vet          go vet ./..."
+	@echo "  make deadcode     every unreachable function is in .github/deadcode-ledger.txt (two-way)"
 	@echo "  make test-db      start the throwaway Postgres, migrate it, print the exports"
 	@echo "                    (MUSTER_TEST_PG_PORT=55433 make test-db for a second checkout)"
 	@echo "  make test         CI's full Go suite, database REQUIRED (CI runs it; locally run only the tests you changed)"
@@ -137,6 +140,27 @@ build:
 
 vet:
 	go vet ./...
+
+# 🔴 NO FUNCTION IS DEAD UNLESS THE LEDGER SAYS WHY. deadcode lists every
+# function no main and no test can reach, and EXITS 0 WHATEVER IT FINDS, so the
+# verdict is .github/scripts/deadgate.py against .github/deadcode-ledger.txt:
+# a dead function that is not listed fails (NEW), and so does a listed one that
+# is no longer reported (STALE). pipefail makes a scan that could not load the
+# module fail the target instead of feeding the verdict a short stream. CI's
+# `build` job runs this target, spelled the same way.
+#
+# ⚠ DEADCODE_TAGS IS EVERY OPT-IN BUILD TAG IN THE TREE, so a function only a
+# tag-gated test calls (tmuxit, chart, ...) is not reported dead.
+# tests/deadgate_test.py derives the set from the `//go:build` lines and fails
+# when this list and the tree disagree. The OS names and muster_client_only
+# are deliberately absent: each switches a build VARIANT, and turning one on
+# removes the files its negation guards.
+DEADCODE ?= go run golang.org/x/tools/cmd/deadcode@v0.52.0
+DEADCODE_TAGS := chart,e2emirror,e2eterm,liveclaude,liveenv,opencodereal,realcli,s3live,tmuxit
+
+deadcode:
+	python3 tests/deadgate_test.py
+	set -o pipefail; $(DEADCODE) -test -tags $(DEADCODE_TAGS) ./... | python3 .github/scripts/deadgate.py --ledger .github/deadcode-ledger.txt
 
 # Run the server. Every MUSTER_* name is spelled once, in
 # internal/cmd/server/config.go; DATABASE_URL is required and the binary says so.
@@ -283,6 +307,11 @@ icons:
 	cp $(ICON_SRC)/lockup-horizontal.svg $(ICON_OUT)/lockup-horizontal.svg
 	$(RSVG) -w 96 -h 96 $(ICON_SRC)/shortcut-new.svg -o $(ICON_OUT)/shortcut-new-96.png
 	$(RSVG) -w 96 -h 96 $(ICON_SRC)/shortcut-tasks.svg -o $(ICON_OUT)/shortcut-tasks-96.png
+	@# The notification kind badges (internal/push/kinds.go Kinds): white glyphs
+	@# on transparent, 96 px; Android draws a badge from its alpha only.
+	@# Their own directories, apart from the brand pack's (brand_assets_test.go).
+	mkdir -p web/static/badges
+	for f in web/badge-src/*.svg; do $(RSVG) -w 96 -h 96 "$$f" -o web/static/badges/$$(basename "$$f" .svg)-96.png; done
 
 # Rebuild the stylesheet from the Go views.
 css:
@@ -428,13 +457,17 @@ install-guide-test:
 # docs/features.md's anchors, and deploy/.env.example, the compose file and the
 # server's variables agreeing (tests/features_config_test.py); the guides, their
 # index and docs/features.md agreeing (tests/docs_guides_test.py); the README,
-# the docs index and the community files (tests/repo_front_door_test.py). Static.
+# the docs index and the community files (tests/repo_front_door_test.py);
+# docs/how-it-works.md's pictures as their script draws them
+# (tests/how_diagrams_test.py); and AGENTS.md's size ceiling and CONTRIBUTING.md's `make check` list (tests/agents_md_test.py). Static.
 features-config-test:
 	python3 tests/features_config_test.py
 	python3 tests/docs_guides_test.py
 	python3 tests/repo_front_door_test.py
+	python3 tests/how_diagrams_test.py
+	python3 tests/agents_md_test.py
 
-check: vet test leakscan css-check verb-ledger install-guide-test features-config-test
+check: vet deadcode test leakscan css-check verb-ledger install-guide-test features-config-test
 
 # The release pipeline, without a tag: the exact asset set the `release` job in
 # .github/workflows/ci.yml publishes, built and self-verified into dist/

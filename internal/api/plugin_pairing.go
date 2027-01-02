@@ -256,7 +256,7 @@ func (s *Server) decidePairForm(w http.ResponseWriter, r *http.Request, approve 
 		s.renderPluginsPage(w, r, http.StatusNotFound, "", "No such pairing request.")
 		return
 	}
-	if approve && !stepup.Fresh(r.Context(), s.stepUpNow()) {
+	if approve && !stepup.Admit(r.Context(), s.stepUpNow()) {
 		if isDocumentNavigation(r) {
 			w.Header().Set("X-Muster-Step-Up", "required")
 			s.renderPluginsPage(w, r, http.StatusForbidden, "", "Approving a pairing request needs a recent sign-in. Confirm it's you, then approve again.")

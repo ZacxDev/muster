@@ -67,6 +67,11 @@ type execServer struct {
 	// from the frame already buffered client-side — writes that happen whether
 	// or not the connection is still open.
 	big bool
+	// replyLag, when set, holds the stderr stream's SYN_REPLY back by this
+	// long after the stream reaches ServeHTTP: the scheduling gap in which a
+	// server that writes before every reply is sent deadlocks the client (see
+	// ServeHTTP). It turns a once-in-a-thousand interleaving into every run.
+	replyLag time.Duration
 }
 
 // floodChunk is one write of a flood.
@@ -111,9 +116,16 @@ func (s *execServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if tty {
 		want++ // resize
 	}
-	streams := make(chan httpstream.Stream, want)
-	conn := spdy.NewResponseUpgrader().UpgradeResponse(w, r, func(st httpstream.Stream, _ <-chan struct{}) error {
-		streams <- st
+	type arrived struct {
+		st      httpstream.Stream
+		replied <-chan struct{}
+	}
+	streams := make(chan arrived, want)
+	conn := spdy.NewResponseUpgrader().UpgradeResponse(w, r, func(st httpstream.Stream, replySent <-chan struct{}) error {
+		streams <- arrived{st, replySent}
+		if s.replyLag > 0 && st.Headers().Get(corev1.StreamType) == corev1.StreamTypeStderr {
+			time.Sleep(s.replyLag)
+		}
 		return nil
 	})
 	if conn == nil {
@@ -122,12 +134,33 @@ func (s *execServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.Close()
 	byType := map[string]httpstream.Stream{}
+	var replies []<-chan struct{}
 	for len(byType) < want {
 		select {
-		case st := <-streams:
-			byType[st.Headers().Get(corev1.StreamType)] = st
+		case a := <-streams:
+			byType[a.st.Headers().Get(corev1.StreamType)] = a.st
+			replies = append(replies, a.replied)
 		case <-time.After(5 * time.Second):
 			s.t.Errorf("only %d of %d streams arrived: %v", len(byType), want, keys(byType))
+			return
+		}
+	}
+	// 🔴 NOTHING IS WRITTEN UNTIL EVERY STREAM'S SYN_REPLY HAS BEEN SENT, as a
+	// kubelet does (it waits on each replySent before it starts the command).
+	// The handler above returns BEFORE apimachinery sends the reply, so the last
+	// stream can reach this goroutine with its reply still unsent. Writing then
+	// deadlocks the client for createStreamResponseTimeout (30s): client-go
+	// creates its streams one at a time and reads none of them until all exist,
+	// spdystream's per-stream dataChan is unbuffered, so the stdout worker blocks
+	// on the first data frame, its 50-frame queue fills, and the connection's one
+	// read loop blocks pushing the next one — never reaching stderr's SYN_REPLY
+	// behind it ("Timeout occurred"). Stderr data that beats its reply is also
+	// dropped by the client as unreplied.
+	for _, replied := range replies {
+		select {
+		case <-replied:
+		case <-time.After(5 * time.Second):
+			s.t.Error("a stream's SYN_REPLY was never sent")
 			return
 		}
 	}
@@ -402,6 +435,7 @@ func TestExecWithOneBufferForStdoutAndStderrIsSafe(t *testing.T) {
 	eachMode(t, func(t *testing.T, m nsMode) {
 		srv := newExecServer(t)
 		srv.flood = 64
+		srv.replyLag = 50 * time.Millisecond
 		d, ref, _ := execRig(t, m, srv)
 		for _, viaContainer := range []bool{false, true} {
 			var out bytes.Buffer
@@ -572,4 +606,47 @@ func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.b.String()
+}
+
+// TestExecNeverGoesIntoAPodThatIsEnding: right after a Stop and a Start the old
+// pod can be the only one there is. A command is refused as for no pod, and goes
+// to the new one once it is there; the ending one's log can still be read.
+func TestExecNeverGoesIntoAPodThatIsEnding(t *testing.T) {
+	eachMode(t, func(t *testing.T, m nsMode) {
+		srv := newExecServer(t)
+		ts := httptest.NewServer(srv)
+		t.Cleanup(ts.Close)
+		d, cs := newDriver(t, m, func(c *k8s.Config) { c.RESTConfig = &rest.Config{Host: ts.URL} })
+		ctx := context.Background()
+		spec := provisiontest.MinimalSpec("termy")
+		if err := d.Create(ctx, spec); err != nil {
+			t.Fatal(err)
+		}
+		ns := m.ns("termy")
+		seedPod(t, cs, ns, "termy")
+		pod, err := cs.CoreV1().Pods(ns).Get(ctx, "termy-5f7c9", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := metav1.Now()
+		pod.DeletionTimestamp = &now
+		if _, err := cs.CoreV1().Pods(ns).Update(ctx, pod, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if err := d.Exec(ctx, spec.Ref, []string{"echo", "hi"}, nil, &out, &out); !errors.Is(err, provision.ErrNotFound) || out.Len() != 0 {
+			t.Fatalf("a command in a pod that is ending: %v, %q; want no running pod", err, out.String())
+		}
+		if err := d.StreamLogs(ctx, spec.Ref, nil); err != nil {
+			t.Errorf("its log: %v", err)
+		}
+		next := pod.DeepCopy()
+		next.Name, next.DeletionTimestamp, next.ResourceVersion = "termy-new", nil, ""
+		if _, err := cs.CoreV1().Pods(ns).Create(ctx, next, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.Exec(ctx, spec.Ref, []string{"echo", "hi"}, nil, &out, &out); err != nil || !strings.Contains(srv.path, "termy-new") {
+			t.Fatalf("with the new pod there: %v, asked %s", err, srv.path)
+		}
+	})
 }

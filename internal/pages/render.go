@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/siteroutes"
 )
@@ -18,24 +19,29 @@ import (
 // ---------------------------------------------------------------------------
 // THE SANDBOX (docs/design/pages.md#the-sandbox).
 //
-// 🔴 ContentCSP IS AN HTTP HEADER ON EVERY CONTENT RESPONSE, NOT ONLY THE
-// FRAME'S sandbox ATTRIBUTE. `sandbox` without allow-same-origin gives the
+// 🔴 THE CONTENT'S CSP IS AN HTTP HEADER ON EVERY CONTENT RESPONSE, NOT ONLY
+// THE FRAME'S sandbox ATTRIBUTE. `sandbox` without allow-same-origin gives the
 // document an OPAQUE origin however it is reached — framed by the shell,
 // opened directly in a tab, fetched — so agent-written script is never
 // muster's origin: it cannot read document.cookie (it throws), storage, or any
 // muster window, and its requests carry `Origin: null`, which every
-// cookie-authenticated write refuses (requireSameOrigin). connect-src 'none'
-// and no external img/font/media source leave page script NO network at all:
-// it reaches muster only through the shell's relay (ShellScript), which calls
-// the two capability routes itself with credentials omitted.
+// cookie-authenticated write refuses (requireSameOrigin). With nothing granted,
+// connect-src 'none' and no external img/font/media source leave page script
+// NO network at all: it reaches muster only through the shell's relay
+// (ShellScript), which calls the two capability routes itself with
+// credentials omitted. What a page's OWNER grants it beyond that (network to
+// named https origins, WebAssembly, eval, workers, fullscreen, pointer lock,
+// downloads; in their own view the camera, the microphone and trusted sends)
+// is capabilities.go's, and PolicyFor builds the header from the granted set.
 //
-// The flags are ContentSandbox, and the frame's attribute and this header use
-// the SAME constant: a browser applies the intersection of the two, so a flag
-// in only one of them is a flag the page does not have.
+// The flags are Policy.Sandbox, and the frame's attribute and this header use
+// the SAME string from the same PolicyFor: a browser applies the intersection
+// of the two, so a flag in only one of them is a flag the page does not have.
 //
-// No allow-top-navigation (of any kind), allow-popups, allow-modals or
-// allow-downloads: page script cannot move the viewer's tab, open a window,
-// show a dialog or download a file. A LINK in the page still opens: the SDK
+// No allow-top-navigation (of any kind), allow-popups or allow-modals, whatever
+// is granted (allow-downloads only with the downloads capability): page script
+// cannot move the viewer's tab, open a window or show a dialog. A LINK in the
+// page still opens: the SDK
 // sends a click on one to the shell ({op:"open", href}, over its private
 // port), and the SHELL checks the address (an http(s) URL, or a path naming
 // one of muster's routes: internal/siteroutes) and opens it in a new tab,
@@ -46,45 +52,11 @@ import (
 // origin may frame it (measured in Chromium by e2e/tests/pages.spec.ts, whose
 // stranger reads the page through the shell's frame).
 //
-// TestTheContentHeadersAreExactlyTheSandbox (and the api route tests) assert
-// the WHOLE value of each, so a weakened policy is a red test, not a review
+// TestTheContentHeadersAreExactlyTheSandbox and
+// TestEachCapabilityIsExactlyItsPolicy (and the api route tests) assert the
+// WHOLE value of each, so a weakened policy is a red test, not a review
 // comment.
 // ---------------------------------------------------------------------------
-
-// ContentSandbox is the content document's sandbox flags: the frame's
-// sandbox attribute (Shell) and the sandbox directive of ContentCSP.
-const ContentSandbox = "allow-scripts allow-forms"
-
-// ContentCSP is the content document's Content-Security-Policy.
-const ContentCSP = "sandbox " + ContentSandbox + "; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
-	"img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
-
-// ContentPermissionsPolicy denies the content document every powerful
-// feature (the app's own policy grants the microphone to muster's pages).
-const ContentPermissionsPolicy = "camera=(), microphone=(), geolocation=(), display-capture=(), usb=(), payment=()"
-
-// ContentHeaders is every header a content document is served with, exactly.
-func ContentHeaders() map[string]string {
-	return map[string]string{
-		"Content-Security-Policy":      ContentCSP,
-		"X-Content-Type-Options":       "nosniff",
-		"X-Frame-Options":              "SAMEORIGIN",
-		"Referrer-Policy":              "no-referrer",
-		"Cross-Origin-Resource-Policy": "same-origin",
-		"Permissions-Policy":           ContentPermissionsPolicy,
-		"Cache-Control":                "no-store",
-		"Content-Type":                 "text/html; charset=utf-8",
-	}
-}
-
-// SetContentHeaders sets ContentHeaders on h, REPLACING whatever the app's
-// middleware set (its page CSP allows script from 'self' with the origin
-// intact; this one does not).
-func SetContentHeaders(h http.Header) {
-	for k, v := range ContentHeaders() {
-		h.Set(k, v)
-	}
-}
 
 // ShellCSP is the shell's Content-Security-Policy for a script nonce: its one
 // script, its own styles, the brand logo, and frames of this origin only.
@@ -170,6 +142,16 @@ type RenderOptions struct {
 	// contentThemeCSS, so the tenant's palette is the page's: its rules are
 	// on `:root:root`, which out-rank the embedded palette's.
 	ThemeCSS string
+	// When writes a time of a fleet block (a session's last activity, a
+	// message's time) in words: the server's is ui.RelativeWhen against the
+	// request's now ("5 min ago"; the content document is no-store, so the
+	// words are as fresh as the load). nil writes the day ("on Dec 6, 2026").
+	When func(time.Time) string
+	// Embeds is how this view draws the page's links to other pages
+	// (embed.go); nil leaves each link as it was written.
+	Embeds *Embeds
+	// embeds is the document's one pass over them, set by Content.
+	embeds *embedPass
 	// chatLangs are the page's chat languages (ChatVariants), set by Content:
 	// each chat draws one text per language, and the page one switch.
 	chatLangs []string
@@ -181,18 +163,36 @@ const TeamUploadsOff = "Files can't be sent from a team page yet."
 
 // Content is the content document of version v: muster's base styles, the
 // SDK, then every block. It is served with ContentHeaders. A link's viewer
-// and the page's owner get the SAME document: whose a response is, is the
-// shell's route's to say (ShellScript), never the content's.
+// and the page's owner get the same document but for its EMBEDS of other
+// pages, which show each reader only what they may see (o.Embeds; embed.go).
+// Whose a response is, is the shell's route's to say (ShellScript), never the
+// content's.
 //
 // 🔴 ITS THEME IS THE APP'S, AND IT IS THE SAME FOR EVERY VIEWER. The <html>
 // carries contentThemeClass, as every document of the app does, and the
 // stylesheet is the app's palette (contentThemeCSS); nothing about the viewer
-// (a cookie, a header, the device's colour scheme) is read, so the document
-// stays one document and no cache can hand one viewer's theme to another.
+// (a cookie, a header, the device's colour scheme) is read for it, so no
+// cache can hand one viewer's theme to another.
 // The INSTANCE's theme (o.ThemeCSS) is inlined after it: the document
 // depends on the server's branding, never on who is looking.
 func Content(v Version, o RenderOptions) string {
 	esc := html.EscapeString
+	o.embeds = newEmbedPass(o)
+	var blocks strings.Builder
+	// The chats' one language switch, above every block (chat.go).
+	if o.chatLangs = ChatVariants(v.Blocks); len(o.chatLangs) > 0 {
+		blocks.WriteString(chatLangSwitch(o.chatLangs) + "\n")
+	}
+	for _, blk := range v.Blocks {
+		blocks.WriteString(renderBlock(blk, o))
+		blocks.WriteString("\n")
+	}
+	drawn := o.embeds.finish(blocks.String())
+	// The blocks' styles its large embeds use, beside its own.
+	large, fleet, chat := len(o.embeds.drew) > 0, HasFleet(v.Blocks), HasChat(v.Blocks)
+	for _, r := range o.embeds.drew {
+		fleet, chat = fleet || r.Fleet, chat || r.Chat
+	}
 	var b strings.Builder
 	b.WriteString("<!doctype html>\n<html lang=\"en\" class=\"" + contentThemeClass + "\"><head><meta charset=\"utf-8\">" +
 		"<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
@@ -203,24 +203,29 @@ func Content(v Version, o RenderOptions) string {
 	if HasReview(v.Blocks) {
 		b.WriteString("\n" + reviewCSS)
 	}
-	if HasChat(v.Blocks) {
+	if chat {
 		b.WriteString("\n" + chatCSS)
 	}
+	if HasDisplay(v.Blocks) || fleet || large {
+		// The fleet blocks use its .mp-sr too.
+		b.WriteString("\n" + displayCSS)
+	}
+	if fleet {
+		b.WriteString("\n" + fleetCSS)
+	}
+	if len(o.embeds.held) > 0 {
+		b.WriteString("\n" + embedCSS)
+	}
+	if large {
+		b.WriteString("\n" + readCSS)
+	}
+	if !HasHTML(v.Blocks) {
+		// The owner's field microphones (field_dictate.go): never on a
+		// version with an html block.
+		b.WriteString("\n" + fieldDictateCSS)
+	}
 	b.WriteString("</style>\n<script>")
-	var blocks strings.Builder
-	// The chats' one language switch, above every block (chat.go).
-	if o.chatLangs = ChatVariants(v.Blocks); len(o.chatLangs) > 0 {
-		blocks.WriteString(chatLangSwitch(o.chatLangs) + "\n")
-	}
-	for _, blk := range v.Blocks {
-		blocks.WriteString(renderBlock(blk, o))
-		blocks.WriteString("\n")
-	}
-	ids := make([]string, 0, len(o.Assets))
-	for _, a := range o.Assets {
-		ids = append(ids, a.PublicID)
-	}
-	b.WriteString(sdkScript(v, blocks.String(), ids))
+	b.WriteString(sdkScript(v, drawn, o.Assets))
 	b.WriteString("</script></head>\n<body><main class=\"mp\"></main></body></html>\n")
 	return b.String()
 }
@@ -236,6 +241,11 @@ const keysHint = `<span class="mp-kbd" aria-hidden="true" data-muster-keys>Ctrl+
 func sendRow(label string) string {
 	return `<div class="mp-send"><button type="submit" aria-keyshortcuts="Control+Enter Meta+Enter">` + html.EscapeString(label) + `</button>` + keysHint + `</div>`
 }
+
+// changeButton is a chat's and an approval's Change, drawn hidden: once a
+// decision is sent the SDK hides the decision buttons and shows it (decided),
+// and pressing it gives them back for another decision.
+const changeButton = `<button type="button" class="mp-secondary" data-muster-change hidden>Change</button>`
 
 func submitLabel(b Block, def string) string {
 	if b.SubmitLabel != "" {
@@ -257,7 +267,7 @@ func renderBlock(b Block, o RenderOptions) string {
 		return `<section class="mp-block mp-markdown"><pre>` + esc(b.Text) + `</pre></section>`
 	case BlockHTML:
 		// 🔴 VERBATIM, ON PURPOSE: this is the page's own markup and script.
-		// It runs inside the sandbox (ContentCSP), never as muster.
+		// It runs inside the sandbox (PolicyFor's CSP), never as muster.
 		return `<section class="mp-block mp-html">` + b.HTML + `</section>`
 	case BlockQuestion:
 		input := `<input type="text" id="` + id + `-a" name="answer" maxlength="4000"` + req(b.Required) + `>`
@@ -312,13 +322,31 @@ func renderBlock(b Block, o RenderOptions) string {
 		}
 		return open + `<form data-muster-form><p class="mp-label">` + esc(b.Label) + `</p>` + comment +
 			`<div class="mp-buttons"><button type="submit" name="decision" value="approve">Approve</button>` +
-			`<button type="submit" name="decision" value="decline" class="mp-secondary">Decline</button></div>` + status + `</form></section>`
+			`<button type="submit" name="decision" value="decline" class="mp-secondary">Decline</button></div>` + status + changeButton + `</form></section>`
 	case BlockGallery:
 		return renderGallery(b)
 	case BlockReview:
 		return renderReview(b, o)
 	case BlockChat:
 		return renderChat(b, o)
+	case BlockCallout:
+		return renderCallout(b, o)
+	case BlockStats:
+		return renderStats(b)
+	case BlockSections:
+		return renderSections(b, o)
+	case BlockSession:
+		return renderSessionBlock(b, o)
+	case BlockFleet:
+		return renderFleet(b, o)
+	case BlockOfficers:
+		return renderOfficers(b)
+	case BlockPage:
+		if o.embeds == nil {
+			o.embeds = newEmbedPass(o)
+			return o.embeds.finish(o.embeds.block(b))
+		}
+		return o.embeds.block(b)
 	}
 	return ""
 }
@@ -449,12 +477,15 @@ func MarkdownImageDrawn(m string) bool {
 }
 
 // markdownWithAssets is markdown text through o.Markdown, with each
-// ![alt](asset:<id>) naming one of o.Assets drawn as that asset: an <img>, or a
-// <video controls> for a video, its src the reference itself (the SDK puts the
+// ![alt](asset:<id>) naming one of o.Assets drawn as that asset: an <img> for
+// an image, a <video controls> for a video, an <audio controls> for audio (any
+// other kind is left as written), its src the reference itself (the SDK puts the
 // asset's blob: URL in its place, sdkScript) — and each inline
 // ![alt](data:image/png|jpeg|webp|gif;base64,...) (markdownDataImage) drawn as
 // an <img> of it (the content document's policy allows img-src data:). Any
 // other image syntax is the renderer's to draw as text.
+//
+// A link to another page is drawn as its embed (embedPass.markdown).
 //
 // It is the PAGE's markdown only: ui.MarkdownHTML, which task bodies, chat
 // and comments also use, draws no image at all.
@@ -472,7 +503,7 @@ func markdownWithAssets(text string, o RenderOptions) string {
 	hasAsset := len(kinds) > 0 && strings.Contains(text, "](asset:")
 	hasData := strings.Contains(text, "](data:image/")
 	if !hasAsset && !hasData {
-		return o.Markdown(text)
+		return o.embeds.markdown(o.Markdown(text))
 	}
 	nonce := make([]byte, 9)
 	_, _ = rand.Read(nonce)
@@ -490,9 +521,18 @@ func markdownWithAssets(text string, o RenderOptions) string {
 				return m
 			}
 			alt, src := html.EscapeString(sub[1]), AssetScheme+sub[2]
-			tag := `<img src="` + src + `" alt="` + alt + `">`
-			if IsVideo(ct) {
+			var tag string
+			switch {
+			case IsImage(ct):
+				tag = `<img src="` + src + `" alt="` + alt + `">`
+			case IsVideo(ct):
 				tag = `<video src="` + src + `" controls playsinline preload="metadata" aria-label="` + alt + `"></video>`
+			case IsAudio(ct):
+				tag = `<audio src="` + src + `" controls preload="metadata" aria-label="` + alt + `"></audio>`
+			default:
+				// A model, script, font or data file is the page's script's
+				// to use (muster.asset), not a picture: left as written.
+				return m
 			}
 			return hold(m, tag)
 		})
@@ -506,7 +546,7 @@ func markdownWithAssets(text string, o RenderOptions) string {
 			return hold(m, `<img src="`+sub[2]+`" alt="`+html.EscapeString(sub[1])+`">`)
 		})
 	}
-	return spliceAssets(o.Markdown(text), mark, tags, literals)
+	return o.embeds.markdown(spliceAssets(o.Markdown(text), mark, tags, literals))
 }
 
 // placeholderAt matches a placeholder's number at the start of what follows
@@ -599,7 +639,8 @@ func jsString(s string) string {
 // and the page's blocks (markup, its whole HTML, as one string).
 //
 // 🔴 IT HOLDS NO CREDENTIAL AND MAKES NO REQUEST: the document has no network
-// (ContentCSP), and the token is the shell's, not the SDK's. The parent is
+// (PolicyFor's CSP, unless its owner granted network to named origins), and
+// the token is the shell's, not the SDK's. The parent is
 // muster's shell because only 'self' may frame the document (frame-ancestors).
 //
 // 🔴 EVERYTHING BETWEEN THE PAGE AND THE SHELL GOES OVER ONE PRIVATE PORT THE
@@ -634,24 +675,44 @@ func jsString(s string) string {
 // What the page sends is NOT checked here: in the owner's view the SHELL
 // shows it to the owner and posts it only on their own tap (ShellScript);
 // through a link it is recorded, as it always was.
-func sdkScript(v Version, blocks string, assets []string) string {
-	ids, _ := json.Marshal(assets)
-	if assets == nil {
-		ids = []byte("[]")
+func sdkScript(v Version, blocks string, assets []Asset) string {
+	list, types, sizes := make([]string, 0, len(assets)), map[string]string{}, map[string]int64{}
+	for _, a := range assets {
+		list = append(list, a.PublicID)
+		types[a.PublicID], sizes[a.PublicID] = a.ContentType, a.Size
 	}
+	ids, _ := json.Marshal(list)
+	typesJSON, _ := json.Marshal(types)
+	sizesJSON, _ := json.Marshal(sizes)
 	return `(function(){"use strict";
 var R=Reflect.apply,W=window,D=document,PARENT=W.parent,gd=function(p,k){var x=p&&Object.getOwnPropertyDescriptor(p,k);return x&&x.get;},
  PM=MessagePort.prototype.postMessage,RAF=W.requestAnimationFrame,AEL=EventTarget.prototype.addEventListener,SIP=Event.prototype.stopImmediatePropagation,
  DE=EventTarget.prototype.dispatchEvent,EV=W.Event,P=W.Promise,ST=W.setTimeout,BL=W.Blob,COU=URL.createObjectURL,
+ PT=P.prototype.then,BT=BL.prototype.text,BAB=BL.prototype.arrayBuffer,FRD=W.FileReader,FRU=FRD&&FRD.prototype.readAsDataURL,
  QSA=Document.prototype.querySelectorAll,CLO=Element.prototype.closest,SA=Element.prototype.setAttribute,RA=Element.prototype.removeAttribute,GA=Element.prototype.getAttribute,ML=HTMLMediaElement.prototype.load,
  gTag=gd(Element.prototype,"tagName"),gPar=gd(Node.prototype,"parentNode"),
  gSrc=gd(MessageEvent.prototype,"source"),gData=gd(MessageEvent.prototype,"data"),gPorts=gd(MessageEvent.prototype,"ports"),
  gTarget=gd(Event.prototype,"target"),gFocus=gd(Document.prototype,"activeElement"),gTop=gd(Element.prototype,"scrollTop"),gRS=gd(Document.prototype,"readyState"),
  SE=D.scrollingElement||D.documentElement,
- BLOCKS=` + jsString(blocks) + `,ASSETS=` + string(ids) + `,PH=` + jsString(assetPlaceholder) + `,urls=Object.create(null),loading=false,port=null,shown=false,waitedDCL=false,queued=false,seq=0,waiting=Object.create(null),tries=0;
+ BLOCKS=` + jsString(blocks) + `,ASSETS=` + string(ids) + `,TYPES=` + string(typesJSON) + `,SIZES=` + string(sizesJSON) + `,PH=` + jsString(assetPlaceholder) + `,urls=Object.create(null),
+ blobs=Object.create(null),texts=Object.create(null),datas=Object.create(null),streamed=Object.create(null),settled=Object.create(null),waits=Object.create(null),loading=false,port=null,shown=false,waitedDCL=false,queued=false,seq=0,waiting=Object.create(null),tries=0;
 // onBack is what the shell's "back" closes (a gallery's open viewer), null
 // when nothing is open: the shell pops the history entry viewer(true) pushed.
 var onBack=null;
+// LIVE DATA (live.go): the page's keyed data, as the shell's live stream
+// delivers it ("data" on the port), and the page's subscriptions to it.
+// scrollY: where the shell asks the page to be once it is shown (a reload
+// for a new version keeps the reader's place). dirty: the reader has typed
+// into the page, so a new version waits for their Reload.
+var DATA=Object.create(null),SUBS=Object.create(null),scrollY=-1,dirty=false;
+function dataIn(k,v){
+ if(v===null||v===undefined)delete DATA[k];else DATA[k]=v;
+ var l=(SUBS[k]||[]).concat(SUBS["*"]||[]);
+ for(var i=0;i<l.length;i++){try{l[i](DATA[k]===undefined?null:DATA[k],k);}catch(e){(function(x){R(ST,W,[function(){throw x;},0]);})(e);}}
+}
+function scrollToY(){if(scrollY>=0&&shown){try{SE.scrollTop=scrollY;}catch(e){}scrollY=-1;}}
+// swKey: the shell has a page switcher, so Ctrl+K (⌘K) is handed on to it.
+var swKey=false;
 function later(){R(ST,W,[show,0]);}
 // RENDER FIRST, FILL IN (asset.go). The page goes in at once, each asset:<id>
 // in its markup a placeholder (PH+id: a 1x1 transparent image, drawn as a
@@ -672,27 +733,108 @@ function fill(a){
   R(RA,e,["data-muster-asset"]);
   if(t==="SOURCE"){var p=R(gPar,e,[]);if(p instanceof HTMLMediaElement)R(ML,p,[]);}}
 }
+// AN ASSET THE PAGE'S CODE USES (asset.go, docs/pages.md "Assets"). The
+// frame has no network, so nothing here loads by URL from muster: each asset
+// comes from the shell as a Blob, and
+//  - a script element whose src is asset:<id> (a JavaScript asset) becomes
+//    an INLINE script of its text, and a stylesheet link whose href is
+//    asset:<id> (a CSS asset) a style element of its text, each in its
+//    place, so they run in
+//    document order with the page's own (the content policy's
+//    'unsafe-inline', which a page's script has anyway: no source is added);
+//  - a font asset the page's styles name (url(asset:<id>)) becomes a data:
+//    URL (font-src data:);
+//  - show() waits for those (the scripts and stylesheets the page's markup
+//    names, and every font) before the page goes in; images and video fill
+//    in after, as before;
+//  - muster.asset(id) is {url, type, size} (a blob: URL, or a stream's),
+//    and muster.assetBytes(id) its bytes as an ArrayBuffer (a model, a
+//    WebAssembly module, JSON).
+//  - a video or audio asset is asked for as a STREAM: the shell answers a
+//    stream's URL when the frame may play one (page_asset_stream.go), and
+//    the Blob otherwise; a stream that will not play is fetched whole.
+function kind(a){var t=TYPES[a]||"";return t==="text/javascript"?"script":t==="text/css"?"style":t.indexOf("font/")===0?"font":t.indexOf("video/")===0||t.indexOf("audio/")===0?"media":"";}
+function code(a){var k=kind(a);return k==="font"||(k==="script"||k==="style")&&BLOCKS.indexOf("asset:"+a)>=0;}
+function ready(){for(var i=0;i<ASSETS.length;i++)if(code(ASSETS[i])&&!settled[ASSETS[i]])return false;return true;}
+function settle(a){
+ settled[a]=true;var w=waits[a]||[];delete waits[a];for(var i=0;i<w.length;i++)w[i]();
+ if(!shown){if(ready())later();return;}
+ if(urls[a])fill(a);else mark(a,"failed");
+}
+function got(a,x,done){
+ if(x instanceof BL){
+  blobs[a]=x;try{urls[a]=R(COU,URL,[x]);}catch(e){}
+  var k=kind(a);
+  if(k==="script"||k==="style"){R(PT,R(BT,x,[]),[function(t){texts[a]=t;done();},done]);return;}
+  if(k==="font"&&FRD){var fr=new FRD();fr.onload=function(){datas[a]=String(fr.result);done();};fr.onerror=done;R(FRU,fr,[x]);return;}
+ }else if(x&&typeof x.stream==="string"){urls[a]=x.stream;streamed[a]=true;}
+ done();
+}
 function load(){
  if(loading)return;loading=true;
- ASSETS.forEach(function(a){send("asset",a,null,function(ok,x){
-  if(ok&&x instanceof BL){try{urls[a]=R(COU,URL,[x]);}catch(e){}}
-  if(!shown)return;if(urls[a])fill(a);else mark(a,"failed");
+ ASSETS.forEach(function(a){send("asset",a,kind(a)==="media",function(ok,x){
+  if(ok)got(a,x,function(){settle(a);});else settle(a);
  });});
+}
+// whole is a streamed asset fetched whole after its stream would not play:
+// every element still playing the stream's URL is given the Blob's.
+function whole(a){
+ if(!streamed[a])return;streamed[a]=false;var old=urls[a];
+ send("asset",a,false,function(ok,x){
+  if(!(ok&&x instanceof BL)){delete urls[a];mark(a,"failed");return;}
+  blobs[a]=x;try{urls[a]=R(COU,URL,[x]);}catch(e){return;}
+  var l=R(QSA,D,['[src="'+old+'"]']);
+  for(var i=0;i<l.length;i++){var e=l[i];R(SA,e,["src",urls[a]]);
+   if(R(gTag,e,[])==="SOURCE"){var p=R(gPar,e,[]);if(p instanceof HTMLMediaElement)R(ML,p,[]);}}
+ });
+}
+R(AEL,D,["error",function(ev){
+ var e=R(gTarget,ev,[]);if(!(e instanceof HTMLMediaElement||e instanceof HTMLSourceElement))return;
+ var src=R(GA,e,["src"]);for(var a in streamed)if(streamed[a]&&urls[a]===src){whole(a);return;}
+},true]);
+// aid is an asset's id as the page's script names it: asset:<id> (which the
+// markup swap made PH+id before the script ran), or the bare id. Only an
+// asset the version refers to as asset:<id> is one of its assets.
+function aid(x){x=String(x);if(x.indexOf(PH)===0)x=x.slice(PH.length);return x.replace(/^asset:/,"");}
+function when(a,cb){if(settled[a])cb();else(waits[a]=waits[a]||[]).push(cb);}
+// cssText is a stylesheet asset's text with each asset:<id> it names as the
+// asset's address: a font's data: URL, anything else's blob: URL.
+function cssText(t){ASSETS.forEach(function(b){var u=datas[b]||(streamed[b]?"":urls[b]);if(u)t=t.split("asset:"+b).join(u);});return t;}
+// inline puts each script and stylesheet asset of fragment f in its place,
+// as an inline script or style element of its text.
+function inline(f){
+ ASSETS.forEach(function(a){
+  var k=kind(a);if(k!=="script"&&k!=="style")return;
+  var l=f.querySelectorAll(k==="script"?'script[src="'+ph(a)+'"]':'link[href="'+ph(a)+'"]');
+  for(var i=0;i<l.length;i++){var o=l[i],n;
+   if(typeof texts[a]!=="string"){R(SA,o,["data-muster-asset","failed"]);if(k==="script")R(RA,o,["src"]);continue;}
+   if(k==="script"){n=D.createElement("script");
+    for(var j=0;j<o.attributes.length;j++){var at=o.attributes[j].name;if(at!=="src"&&at!=="async"&&at!=="defer"&&at!=="integrity")n.setAttribute(at,o.attributes[j].value);}
+    n.text=texts[a]+"\n//# sourceURL=asset-"+a+".js";}
+   else{n=D.createElement("style");if(o.hasAttribute("media"))n.setAttribute("media",o.getAttribute("media"));n.textContent=cssText(texts[a]);}
+   o.parentNode.replaceChild(n,o);}
+ });
 }
 function show(){
  if(shown)return;var m=D.querySelector("main.mp");
  if(!m||R(gRS,D,[])==="loading"){if(!waitedDCL){waitedDCL=true;R(AEL,D,["DOMContentLoaded",later]);}return;}
- ASSETS.forEach(function(a){BLOCKS=BLOCKS.split("asset:"+a).join(ph(a));});
- shown=true;var r=D.createRange();r.selectNodeContents(m);m.appendChild(r.createContextualFragment(BLOCKS));
- ASSETS.forEach(function(a){if(urls[a])fill(a);else mark(a,"loading");});
- gal();rev();chat();toc();keyHints();
+ if(port&&!ready())return;
+ ASSETS.forEach(function(a){BLOCKS=BLOCKS.split("asset:"+a).join(datas[a]||ph(a));});
+ shown=true;var r=D.createRange();r.selectNodeContents(m);var fr=r.createContextualFragment(BLOCKS);inline(fr);m.appendChild(fr);
+ ASSETS.forEach(function(a){if(kind(a)==="script"||kind(a)==="style"||datas[a])return;if(urls[a])fill(a);else if(settled[a])mark(a,"failed");else mark(a,"loading");});
+ gal();rev();chat();large();toc();keyHints();mics();
  R(DE,D,[new EV("DOMContentLoaded",{bubbles:true})]);
  if(R(gRS,D,[])==="complete")R(DE,W,[new EV("load")]);
+ scrollToY();
 }
 function report(){queued=false;if(port)R(PM,port,[{muster:1,op:"scroll",y:R(gTop,SE,[])}]);}
 function answer(ev){
  var d=R(gData,ev,[]);if(!d||d.muster!==1)return;
  if(d.op==="back"&&d.id===undefined){var b=onBack;onBack=null;if(b)b();return;}
+ if(d.op==="keys"&&d.id===undefined){swKey=d.switcher===true;return;}
+ if(d.op==="dictate"&&d.id===undefined){dictate(d);return;}
+ if(d.op==="data"&&d.id===undefined&&typeof d.key==="string"){dataIn(d.key,d.value);return;}
+ if(d.op==="scrollTo"&&d.id===undefined&&typeof d.y==="number"&&isFinite(d.y)&&d.y>=0){scrollY=d.y;scrollToY();return;}
  if(typeof d.id!=="string")return;
  var cb=waiting[d.id];if(!cb)return;delete waiting[d.id];
  if(d.ok===true)cb(true,d.result);else cb(false,typeof d.error==="string"?d.error:"Not sent.");
@@ -724,12 +866,15 @@ function linkOpen(ev){
  ev.preventDefault();R(PM,port,[{muster:1,op:"open",href:h}]);
 }
 R(AEL,W,["click",linkOpen]);R(AEL,W,["auxclick",linkOpen]);
+// The reader typed into the page: told once, so a new version waits for
+// their Reload rather than taking what they typed (the shell's live stream).
+R(AEL,D,["input",function(ev){if(ev.isTrusted===true&&!dirty&&port){dirty=true;R(PM,port,[{muster:1,op:"dirty"}]);}},true]);
 // send posts one message, an object literal with its own op, and calls
 // done(ok, x) with the shell's answer.
 function send(op,component,value,done){
  if(!port)return done(false,"open this page through its link");
  var id="m"+(++seq);waiting[id]=done;
- R(PM,port,[op==="asset"?{muster:1,id:id,op:"asset",asset:component}:op==="upload"?{muster:1,id:id,op:"upload",component:component,files:value}:
+ R(PM,port,[op==="asset"?{muster:1,id:id,op:"asset",asset:component,stream:value===true}:op==="upload"?{muster:1,id:id,op:"upload",component:component,files:value}:
   op==="keep"?{muster:1,id:id,op:"keep",key:component,value:value}:op==="recall"?{muster:1,id:id,op:"recall",key:component}:{muster:1,id:id,op:"submit",component:component,data:value}]);
  R(ST,W,[function(){var c=waiting[id];if(c){delete waiting[id];c(false,"No answer came back. Try again.");}},` + sdkWaitMs + `]);
 }
@@ -744,7 +889,39 @@ W.muster=Object.freeze({
  upload:function(file,o){
   if(!(file instanceof Blob))return P.reject(new TypeError("muster.upload takes a File"));
   return promise("upload",name(o),[{file:file,name:String(file.name||"file")}]);
- }
+ },
+ // One of the version's assets, once loaded: {url, type, size}. The url is
+ // a blob: URL (a stream's, for a streamed video), for an <img>, a <video>,
+ // an import() of a module, a Worker where the policy allows one.
+ asset:function(id){return new P(function(res,rej){
+  id=aid(id);if(!TYPES[id])return rej(new Error("no such asset in this version: "+id));
+  if(!port)return rej(new Error("open this page through its link"));
+  when(id,function(){if(urls[id])res(Object.freeze({url:urls[id],type:TYPES[id],size:SIZES[id]}));else rej(new Error("the asset could not be loaded"));});
+ });},
+ // Its bytes, as an ArrayBuffer: a model to parse, a WebAssembly module, a
+ // JSON or CSV file (a streamed video's are fetched whole for this).
+ assetBytes:function(id){return new P(function(res,rej){
+  id=aid(id);if(!TYPES[id])return rej(new Error("no such asset in this version: "+id));
+  if(!port)return rej(new Error("open this page through its link"));
+  when(id,function(){
+   if(blobs[id])return R(PT,R(BAB,blobs[id],[]),[res,rej]);
+   send("asset",id,false,function(ok,x){if(ok&&x instanceof BL){blobs[id]=x;R(PT,R(BAB,x,[]),[res,rej]);}else rej(new Error("the asset could not be loaded"));});
+  });
+ });},
+ // The page's live data (docs/pages.md "Live updates"): get, keys, and
+ // subscribe(key or "*", fn(value, key)) → unsubscribe. A subscriber is
+ // called at once (in a task) with each value there is, then on each change;
+ // a deleted key arrives as null.
+ data:Object.freeze({
+  get:function(k){var v=DATA[String(k)];return v===undefined?null:v;},
+  keys:function(){return Object.keys(DATA).sort();},
+  subscribe:function(k,fn){
+   if(typeof fn!=="function")throw new TypeError("muster.data.subscribe takes a key and a function");
+   k=String(k);(SUBS[k]=SUBS[k]||[]).push(fn);
+   (k==="*"?Object.keys(DATA):(DATA[k]!==undefined?[k]:[])).forEach(function(x){var v=DATA[x];R(ST,W,[function(){fn(v,x);},0]);});
+   return function(){var l=SUBS[k]||[],j=l.indexOf(fn);if(j>=0)l.splice(j,1);};
+  }
+ })
 });
 function collect(kind,form,submitter){
  if(kind==="question")return {answer:form.elements.answer.value};
@@ -761,7 +938,15 @@ R(AEL,D,["submit",function(ev){
  var form=ev.target,sec=form.closest&&form.closest("[data-muster-component]");
  if(!sec)return;
  ev.preventDefault();
+ // The recording box's "Transcribe & send" (field_dictate.go micSend): held
+ // until the transcript is in, then sent through this same path.
+ if(micSend(ev.submitter))return;
  var id=sec.getAttribute("data-muster-component"),kind=sec.getAttribute("data-muster-kind");
+ // A DECIDED chat or approval sends nothing more until its Change (decided):
+ // its buttons are hidden and held too, but a press that still reaches here
+ // (a page's own requestSubmit, a stale event) must not record the same
+ // decision twice.
+ if(decides(kind)&&sec.hasAttribute("data-muster-decided"))return;
  var status=form.querySelector("[data-muster-status]"),btns=form.querySelectorAll("button");
  function say(t,bad){if(status){status.textContent=t;status.className="mp-status"+(bad?" mp-bad":" mp-good");}}
  var value;
@@ -775,12 +960,45 @@ R(AEL,D,["submit",function(ev){
  if(kind==="chat"&&value.decision==="feedback"&&!String(value.feedback||"").trim()){say("Write your feedback first.",true);if(form.elements.feedback)form.elements.feedback.focus();return;}
  var sub=ev.submitter;
  btns.forEach(function(b){b.disabled=true;});say("Sending…");
+ // The pressed decision itself reads "Sending…" until the answer: the status
+ // line under the buttons can be below the fold on a phone.
+ var pend=decides(kind)&&sub&&sub.closest&&sub.closest(".mp-buttons")?sub:null,plbl="";
+ if(pend){plbl=pend.textContent;pend.textContent="Sending…";pend.setAttribute("aria-busy","true");}
  // Every file goes in one send (the owner confirms them together; the shell
  // sends them in turn and stops at the first refusal).
  send(kind==="upload"?"upload":"submit",id,value,function(ok,x){
+  if(pend){pend.textContent=plbl;pend.removeAttribute("aria-busy");}
   btns.forEach(function(b){b.disabled=false;});
-  if(ok){say("Sent. Thank you.");form.reset();if(kind==="chat")chatSent(sec,sub);next(sec);}else say(x||"It could not be sent.",true);
+  if(ok){say("Sent. Thank you.");form.reset();if(decides(kind))decided(sec,sub,kind);next(sec);}else say(x||"It could not be sent.",true);
  });
+}]);
+// THE DECIDED STATE (docs/pages.md#chat, #approval). A chat's or an
+// approval's decision, once sent, SETTLES: the status names it ("Sent:
+// Approve & send."), the decision buttons are hidden and held, and a Change
+// button stands in their place. Nothing is sent again until Change is pressed
+// (the submit path above refuses a decided component), so a repeat tap — the
+// same decision, seconds later — records nothing; Change gives the buttons
+// back, and the next press records another response, as ever.
+function decides(kind){return kind==="chat"||kind==="approval";}
+function decided(sec,sub,kind){
+ var d=sub&&sub.value||"",form=sec.querySelector("form[data-muster-form]");if(!form)return;
+ var w=kind==="chat"?chatWord(sec,sub):(sub?sub.textContent:"");
+ sec.setAttribute("data-muster-decided",d);
+ var st=form.querySelector("[data-muster-status]");if(st){st.textContent="Sent: "+w+".";st.className="mp-status mp-good mp-sent";}
+ if(kind==="chat")chatSent(sec,sub);
+ var bt=form.querySelectorAll("button"),ch=form.querySelector("[data-muster-change]"),row=form.querySelector(".mp-buttons");
+ for(var j=0;j<bt.length;j++)if(bt[j]!==ch)bt[j].disabled=true;
+ if(row)row.hidden=true;
+ if(ch){ch.hidden=false;ch.disabled=false;}
+}
+R(AEL,D,["click",function(ev){
+ var t=R(gTarget,ev,[]),ch=t&&t.closest?t.closest("[data-muster-change]"):null;if(!ch||ev.isTrusted!==true)return;
+ var sec=ch.closest("section[data-muster-component]"),form=sec&&sec.querySelector("form[data-muster-form]");if(!form)return;
+ sec.removeAttribute("data-muster-decided");ch.hidden=true;
+ var row=form.querySelector(".mp-buttons");if(row)row.hidden=false;
+ var bt=form.querySelectorAll("button");for(var j=0;j<bt.length;j++)if(bt[j]!==ch)bt[j].disabled=false;
+ var st=form.querySelector("[data-muster-status]");if(st){st.textContent="";st.className="mp-status";}
+ var f=row&&row.querySelector("button");if(f)f.focus();
 }]);
 // THE KEYBOARD (docs/pages.md "Answering by keyboard"). Tab walks every
 // control of the built-in components in document order (native elements:
@@ -801,6 +1019,9 @@ R(AEL,D,["keydown",function(ev){
  var kind=sec.getAttribute("data-muster-kind");
  if(kind==="gallery"||kind==="review"){var sb=sec.querySelector("[data-muster-save]");if(sb&&!sb.disabled)sb.click();return;}
  var form=sec.querySelector("form[data-muster-form]");if(!form)return;
+ // A decided chat or approval takes no key until its Change (decided): its
+ // "Sent: …" stays as it is.
+ if(decides(kind)&&sec.hasAttribute("data-muster-decided"))return;
  // An approval and a chat have no one submit: the decision that has the
  // keyboard, or in a chat's note its Send (never Approve).
  var pick=kind==="approval"||kind==="chat",sub=pick?(t.getAttribute("name")==="decision"&&t.type==="submit"?t:null):form.querySelector('button[type="submit"]');
@@ -810,6 +1031,17 @@ R(AEL,D,["keydown",function(ev){
   return;
  }
  if(!sub.disabled)form.requestSubmit(sub);
+}]);
+// THE PAGE SWITCHER'S SHORTCUT (the owner's view: pages.SwitcherShortcut).
+// While the keyboard is in the page, a trusted Ctrl+K (⌘K) — not a repeat,
+// not in a text box, a select or editable text, and not one the page's own
+// script already took (defaultPrevented), where it is the page's — is handed
+// to the shell, which opens its switcher; only once the shell said it has one
+// (swKey), so a link's viewer keeps the browser's own Ctrl+K.
+R(AEL,W,["keydown",function(ev){
+ if(ev.isTrusted!==true||!swKey||!port||ev.defaultPrevented||ev.repeat||!(ev.ctrlKey||ev.metaKey)||ev.altKey||ev.shiftKey||(ev.key!=="k"&&ev.key!=="K"))return;
+ var t=R(gTarget,ev,[]);if(t&&(t.isContentEditable||t.tagName==="SELECT"||texty(t)))return;
+ ev.preventDefault();R(PM,port,[{muster:1,op:"switcher"}]);
 }]);
 // keyHints writes the submit hints as a Mac spells the shortcut.
 function keyHints(){
@@ -875,6 +1107,8 @@ R(AEL,W,["submit",function(ev){if(landing(ev.submitter)||landing(R(gFocus,D,[]))
 ` + galleryJS(v) + `
 ` + reviewJS(v) + `
 ` + chatJS(v) + `
+` + largeJS(blocks) + `
+` + fieldMicJS(v) + `
 // THE JUMP LIST (docs/pages.md "On this page"). A page with three or more
 // headings — a markdown block's ## (never one inside a review's body) and a
 // review's group headings — gets a list of them at the top of its content,
@@ -973,12 +1207,16 @@ button{font:inherit;min-height:44px;padding:8px 18px;border:0;border-radius:10px
 button.mp-secondary{background:transparent;color:var(--fg);border:1px solid var(--line)}button:disabled{opacity:.6}
 .mp-buttons{display:flex;gap:10px;flex-wrap:wrap}.mp-status{margin:0;font-size:14px;color:var(--fg2);min-height:1.5em}
 .mp-status.mp-bad{color:var(--bad)}.mp-status.mp-good{color:var(--good)}
+.mp-status.mp-sent{font-size:16px;font-weight:600}.mp-status.mp-sent::before{content:"\2713  "}
+.mp-buttons[hidden],[data-muster-change][hidden]{display:none}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .mp-option:has(input:focus-visible),.mp-check:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
 .mp-send{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
 .mp-kbd{font:12px/1.5 ui-monospace,monospace;color:var(--fg2);padding:0 5px;border:1px solid var(--line);border-radius:4px}
 @media (hover:none) and (pointer:coarse){.mp-kbd{display:none}}
 [data-muster-asset]{display:block;width:100%;aspect-ratio:16/9;background:var(--line);border-radius:8px;object-fit:contain;max-height:80vh}
+audio[data-muster-asset]{aspect-ratio:auto;height:54px}
+audio{display:block;width:100%}
 .mp-toc{margin:0 0 20px;border:1px solid var(--line);border-radius:12px;padding:4px 14px}
 .mp-toc summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:pointer}
 .mp-toc ol{margin:0 0 10px;padding-left:1.4em;display:flex;flex-direction:column;gap:4px}
@@ -1071,10 +1309,28 @@ type ShellView struct {
 	// ThemeCSS is the server's theme block, as RenderOptions.ThemeCSS: the
 	// header is drawn in the instance's palette, as the frame is.
 	ThemeCSS string
-	// Feedback draws the Feedback pill and its panel (feedback.go), posting
-	// to Base+FeedbackPathSuffix; nil draws none. Its microphone is the
-	// owner's alone (FeedbackChrome).
-	Feedback *FeedbackChrome
+	// Preview is what a chat app draws of the link (preview.go), set for a
+	// LIVE share link's shell only. The owner's view draws none, whatever is
+	// set here.
+	Preview *LinkPreview
+	// Live is the shell's live stream (liveJS; internal/api page_live.go):
+	// a new version reloads the page, and its live data reaches the page's
+	// script. nil draws none.
+	Live *LiveChrome
+	// Policy is what the page's granted capabilities make of this view
+	// (PolicyFor, capabilities.go): the frame's sandbox and allow attributes
+	// come from it, and the content route serves the SAME policy's headers.
+	// The zero value draws the policy of a page granted nothing.
+	Policy Policy
+	// Dictation is the recorder for the page's own text boxes
+	// (field_dictate.go), drawn only where ShellDictates holds; nil draws
+	// none.
+	Dictation *DictationChrome
+	// MediaStream: the content document's policy lets its <video> and
+	// <audio> play a stream (MediaStreamAllowed), so the relay mints one
+	// for a video or audio asset (internal/api page_asset_stream.go) instead
+	// of fetching it whole. false hands every asset over whole, as before.
+	MediaStream bool
 }
 
 // OwnerChrome is what the owner's own view draws beyond a link's: the
@@ -1105,7 +1361,7 @@ type OwnerChrome struct {
 	// then no session button and no "Made by" link are drawn — never a guess.
 	SessionHref  string
 	SessionLabel string
-	// ShareButton is the page's Share button (ui.PageShareButton), drawn at
+	// ShareButton is the page's Share button (ui.PageShareIconButton), drawn at
 	// the header's end, and ShareScript its behaviour (ui.PageShareScript):
 	// the ONE share flow, the chat's and the Pages screens' own. "" draws no
 	// Share: the caller sets it only for a reader who may manage the page
@@ -1127,7 +1383,44 @@ type OwnerChrome struct {
 	// 🔴 ITS ZERO VALUE KEEPS THE BAR, and nothing the frame says sets it:
 	// only the route that knows the version's blocks may.
 	ScriptFree bool
+	// MenuSrc is the route of the sidebar's own document (ui.NavFramePath):
+	// the header then starts with the menu button that opens it over the page
+	// (shell_menu.go). "" draws none, and nor does ShellView.Embed.
+	MenuSrc string
+	// Switcher draws the page switcher: the first crumb ("Pages" and its
+	// chevron) as the one button that opens its dropdown (a bottom sheet on a
+	// phone), whose "All pages" goes where the crumb would have, and its
+	// shortcut. nil draws none, and leaves the crumb a link. Only the owner's
+	// view has an OwnerChrome, so a link's viewer is never drawn one.
+	Switcher *SwitcherChrome
 }
+
+// SwitcherChrome is the owner's header's page switcher (internal/api
+// page_switcher.go answers its cards).
+type SwitcherChrome struct {
+	// Src is the switcher's route (ui.PageSwitcherPath, with embed=1 in a
+	// session's panel), fetched when the switcher is OPENED and for each
+	// search, never when the view is rendered.
+	Src string
+	// DebounceMS is how long the search waits after the last keystroke (the
+	// Pages list form's own: ui.PagesSearchDebounce).
+	DebounceMS int
+	// Script redraws the cards' relative times (ui.RelativeWhenScript).
+	// 🔴 TRUSTED SCRIPT, written as it is: muster's own, never a page's.
+	Script string
+}
+
+// SwitcherShortcut is the page switcher's keyboard shortcut, as
+// aria-keyshortcuts spells it: Ctrl+K, or ⌘K on a Mac. The shell takes it
+// while the keyboard is in the shell (on a Mac only ⌘K in a text field of
+// the shell's own, where Ctrl+K deletes to the end of the line); the SDK hands
+// it on from the frame (sdkScript), outside a text box and unless the page's
+// own script took it.
+const SwitcherShortcut = "Control+K Meta+K"
+
+// SwitcherListID is the element id of the listbox the switcher's route
+// answers (ui.PageSwitcherHTML): the search box's aria-controls.
+const SwitcherListID = "page-switcher-options"
 
 // Crumb is one breadcrumb of the owner's header: its words, and where a tap
 // goes ("" draws it as words alone).
@@ -1156,13 +1449,20 @@ type ShellVersion struct {
 const sessionIcon = `<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">` +
 	`<rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M4.5 6.5 6.5 8.5 4.5 10.5M8.5 10.5h3"/></svg>`
 
+// chevronIcon is the small chevron after a header button's words that says it
+// opens a list: the "Pages" crumb's and the version selector's.
+const chevronIcon = `<svg class="cv" viewBox="0 0 12 12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg>`
+
 // shellCSS is the shell's styles. The popover is a bottom sheet on a phone
 // and anchored under the chip from 640px, every target in it at least 44px.
-// The header's own two buttons are 30px boxes at y 5 to 35 (border-box, top
-// aligned, so both sit exactly there); each takes taps over 44px, its ::after
-// from y -4 (past the screen's top edge) to 40, the header's bottom (an
-// ::after is placed against the padding box, inside the 1px border, so
-// bottom -6px is the box's bottom edge plus 5): never over the page below.
+// The session button, the version selector and Share are 30px boxes at y 5 to
+// 35 (border-box, top aligned, so all sit exactly there); each takes taps over
+// 44px, its ::after from y -4 (past the screen's top edge) to 40, the header's
+// bottom: never over the page below. (An ::after is placed against the padding
+// box, so the session button's, inside its 1px border, is bottom -6px where
+// the two borderless ones' is -5px.) Those two are drawn as text and as an
+// icon, and are still at least 40px wide to a finger. The "Pages" crumb's
+// button is the header's whole height, its padding reaching to the "›".
 //
 // Its colours are the app's palette, the same contentThemeCSS the frame
 // carries (Shell writes it first), named by role as the app names them: the
@@ -1183,18 +1483,20 @@ header a.cr:hover,header a.cr:focus-visible{color:var(--fg);text-decoration:unde
 header .cr.team{flex:0 1 auto;min-width:1.5em;max-width:30%}
 header .sep{flex:none;color:var(--muted)}
 header form{display:contents}
-header form>button{position:relative;box-sizing:border-box;align-self:flex-start;margin-top:5px;flex:none;display:flex;align-items:center;gap:4px;height:30px;padding:0 10px;
-border-radius:999px;border:1px solid var(--accent);background:var(--accent);color:var(--on-accent);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
-header form>button::after{content:"";position:absolute;left:-4px;right:-4px;bottom:-6px;height:44px}
-header form>button[aria-busy=true]{opacity:.6}
+header form>button{position:relative;box-sizing:border-box;align-self:flex-start;margin-top:5px;flex:none;display:flex;align-items:center;justify-content:center;width:36px;height:30px;padding:0;
+border:0;border-radius:8px;background:transparent;color:var(--muted);cursor:pointer}header form>button svg{width:18px;height:18px}
+header form>button::after{content:"";position:absolute;left:-2px;right:-2px;bottom:-5px;height:44px}
+header form>button:hover,header form>button:focus-visible{color:var(--fg);background:var(--s2)}
+header form>button[aria-busy=true]{opacity:.5}
 iframe{position:fixed;top:0;left:0;width:100%;height:100%;border:0}
 .sess{position:relative;box-sizing:border-box;align-self:flex-start;margin-top:5px;flex:none;display:flex;align-items:center;gap:4px;height:30px;max-width:9rem;padding:0 8px;border-radius:999px;
 border:1px solid var(--edge);color:inherit;text-decoration:none;font-size:13px}
 .sess::after{content:"";position:absolute;left:-2px;right:-2px;bottom:-6px;height:44px}.sess svg{flex:none;width:14px;height:14px}
 .sess .sl{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media (max-width:480px){.sess{max-width:5.5rem}header .n{max-width:22%}header{gap:6px}header form>button{padding:0 9px}header form>button span+span{display:none}}
-.chip{position:relative;box-sizing:border-box;align-self:flex-start;margin-top:5px;flex:none;height:30px;padding:0 10px;border-radius:999px;border:1px solid var(--edge);
-background:transparent;color:inherit;font:inherit;font-weight:600;cursor:pointer}.chip::after{content:"";position:absolute;left:-4px;right:-4px;bottom:-6px;height:44px}
+@media (max-width:480px){.sess{max-width:5.5rem}header .n{max-width:22%}header{gap:6px}}
+.chip{position:relative;box-sizing:border-box;align-self:flex-start;margin-top:5px;flex:none;display:flex;align-items:center;justify-content:center;gap:3px;min-width:36px;height:30px;padding:0 4px;
+border:0;background:transparent;color:var(--muted);font:inherit;font-size:13px;cursor:pointer}.chip::after{content:"";position:absolute;left:-2px;right:-2px;bottom:-5px;height:44px}
+.chip:hover,.chip:focus-visible,.chip[aria-expanded=true]{color:var(--fg)}.cv{flex:none;width:10px;height:10px}
 .scrim{position:fixed;inset:0;z-index:3;background:rgb(0 0 0/.35)}
 .pop{position:fixed;z-index:4;left:0;right:0;bottom:0;box-sizing:border-box;max-height:75vh;overflow:auto;background:var(--s1);
 padding:8px 8px calc(8px + env(safe-area-inset-bottom));border-radius:14px 14px 0 0;box-shadow:0 -4px 24px rgb(0 0 0/.25)}
@@ -1211,6 +1513,19 @@ background:transparent;color:inherit;font:inherit;text-align:left;text-decoratio
 .pop summary{display:flex;align-items:center;min-height:44px;padding:0 12px;border-radius:8px;cursor:pointer;list-style:none;font-size:13px;color:var(--muted)}
 .pop summary::-webkit-details-marker{display:none}.pop summary:hover,.pop summary:focus-visible{background:var(--s2)}
 @media (min-width:640px){.pop.about{right:auto;left:8px}}
+header .psw-btn{display:flex;align-items:center;gap:4px;box-sizing:border-box;margin:0 -6px;padding:0 6px;border:0;background:transparent;font:inherit;cursor:pointer}
+header .psw-btn:hover,header .psw-btn:focus-visible,header .psw-btn[aria-expanded=true]{color:var(--fg)}
+header .psw-btn:focus-visible,header .chip:focus-visible,header form>button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:8px}
+.pop.psw:not([hidden]){display:flex;flex-direction:column;overflow:hidden;padding:0 0 env(safe-area-inset-bottom)}
+@media (min-width:640px){.pop.psw{right:auto;left:8px;width:26rem;max-height:min(70vh,36rem)}}
+.psw-q{flex:none;box-sizing:border-box;margin:8px;width:calc(100% - 16px);min-height:44px;padding:0 12px;border:1px solid var(--edge);border-radius:10px;background:var(--bg);color:var(--fg);font:inherit;font-size:16px}
+.pop a.psw-all{flex:none;margin:0 8px 4px;width:calc(100% - 16px);font-size:14px;color:var(--fg2)}
+.psw-list{position:relative;flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 8px 8px}
+.pop a.psw-opt{flex-direction:column;align-items:stretch;justify-content:center;gap:2px;padding:8px 12px;white-space:normal;font-weight:400}
+.pop a.psw-opt[aria-selected=true]{background:var(--s2)}.pop a.psw-opt[aria-current]{box-shadow:inset 3px 0 0 var(--accent);font-weight:400}
+.psw-t{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.psw-m{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:var(--muted)}
+.psw-empty{margin:8px 12px 12px;font-size:14px;color:var(--muted)}
 .about .ft{margin:8px 12px 4px;font-weight:600;white-space:normal;overflow-wrap:anywhere}.about .meta{margin:0 12px 6px;font-size:13px;color:var(--muted)}
 #action-toasts{position:fixed;z-index:5;left:50%;bottom:16px;transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;max-width:90vw}
 .confirm{position:fixed;z-index:6;left:0;right:0;bottom:0;box-sizing:border-box;max-height:60vh;overflow:auto;background:var(--s1);
@@ -1239,16 +1554,27 @@ func Shell(v ShellView) string {
 <meta name="referrer" content="no-referrer"><meta name="robots" content="noindex, nofollow">
 <title>` + esc(v.Title) + `</title>
 `)
+	// Early in the document: some readers of these tags stop after its first
+	// few KiB.
+	if v.Preview != nil && v.Owner == nil {
+		b.WriteString(v.Preview.tags())
+	}
 	if v.Icon != "" {
 		b.WriteString(`<link rel="icon" type="image/png" sizes="192x192" href="` + esc(v.Icon) + `"><link rel="apple-touch-icon" href="` + esc(v.Icon) + `">
 `)
 	}
 	css := shellCSS
-	if v.Feedback != nil {
-		css += "\n" + feedbackCSS
+	if v.Live != nil {
+		css += "\n" + liveCSS
+	}
+	if menuDrawn(v) {
+		css += "\n" + menuCSS
 	}
 	b.WriteString(`<style>` + contentThemeCSS + "\n" + themeBlock(v.ThemeCSS) + css + `</style></head>
 <body><header data-page-brand>`)
+	if menuDrawn(v) {
+		b.WriteString(menuButton(v.Owner.MenuSrc))
+	}
 	if v.BrandLogo != "" {
 		b.WriteString(`<img src="` + esc(v.BrandLogo) + `" alt="` + esc(v.BrandLogoAlt) + `" data-brand-logo>`)
 	}
@@ -1266,7 +1592,12 @@ func Shell(v ShellView) string {
 			if i > 0 {
 				cls += " team"
 			}
-			if c.Href != "" {
+			if i == 0 && o.Switcher != nil {
+				// The whole crumb, its word and its chevron, opens the page
+				// switcher, whose "All pages" is the link it takes the place of.
+				b.WriteString(`<button type="button" class="cr psw-btn" data-page-crumb data-page-switcher-open aria-haspopup="dialog" aria-expanded="false" aria-controls="page-switcher" ` +
+					`aria-label="` + esc(c.Label) + `: switch to another page" title="Switch page" aria-keyshortcuts="` + SwitcherShortcut + `">` + esc(c.Label) + chevronIcon + `</button>`)
+			} else if c.Href != "" {
 				b.WriteString(`<a class="` + cls + `" href="` + esc(c.Href) + `"` + top + ` data-page-crumb>` + esc(c.Label) + `</a>`)
 			} else {
 				b.WriteString(`<span class="` + cls + `" title="` + esc(c.Label) + `" data-page-crumb>` + esc(c.Label) + `</span>`)
@@ -1290,25 +1621,58 @@ func Shell(v ShellView) string {
 	if o != nil {
 		vn := strconv.Itoa(o.Version)
 		b.WriteString(`<button type="button" class="chip" data-version-chip aria-haspopup="dialog" aria-expanded="false" aria-controls="page-versions" ` +
-			`aria-label="Version ` + vn + `: show versions">v` + vn + ` <span aria-hidden="true">▾</span></button>` + o.ShareButton)
+			`aria-label="Version ` + vn + `: show versions">v` + vn + chevronIcon + `</button>` + o.ShareButton)
+	}
+	pol := v.Policy
+	if pol.Sandbox == "" {
+		pol = NoCaps()
+	}
+	allow := ""
+	if pol.FrameAllow != "" {
+		allow = ` allow="` + esc(pol.FrameAllow) + `"`
 	}
 	b.WriteString(`</header>
-<iframe id="page" title="` + esc(v.Title) + `" src="` + esc(v.FrameSrc) + `" sandbox="` + ContentSandbox + `" referrerpolicy="no-referrer"></iframe>
+<iframe id="page" title="` + esc(v.Title) + `" src="` + esc(v.FrameSrc) + `" sandbox="` + esc(pol.Sandbox) + `"` + allow + ` referrerpolicy="no-referrer"></iframe>
 `)
 	// The bar is kept for every owner's view but one whose version the
-	// server said holds no html block (OwnerChrome.ScriptFree).
-	confirm := o != nil && !o.ScriptFree
-	script := ShellScript(v.Base, o != nil, confirm, v.Keeps...)
-	if v.Feedback != nil {
-		// The Feedback pill (feedback.go): muster's own markup in the shell,
-		// where the page's script cannot reach.
-		b.WriteString(feedbackHTML(v.Feedback, o != nil))
-		script += "\n" + feedbackScript(v.Base+FeedbackPathSuffix, o != nil)
-		if v.Feedback.MicScript != "" {
-			script += "\n" + v.Feedback.MicScript
-		}
+	// server said holds no html block (OwnerChrome.ScriptFree), or whose page
+	// its owner granted trusted-sends (Policy.TrustedSends: PolicyFor sets it
+	// only for the owner's own view).
+	confirm := o != nil && !o.ScriptFree && !pol.TrustedSends
+	script := shellScript(v.Base, o != nil, confirm, v.MediaStream, v.Keeps...)
+	if v.Live != nil {
+		// The live stream's "Updated" notice, muster's own markup in the
+		// shell, and its script.
+		b.WriteString(`<div class="live-note" role="status" aria-live="polite" data-live-note hidden></div>
+`)
+		script += "\n" + liveJS(*v.Live)
+	}
+	// The page's own text boxes' microphones (field_dictate.go): the owner's
+	// view of a version with no html block only.
+	if ShellDictates(v) {
+		b.WriteString(fieldDictateHTML(v.Dictation))
+		script += "\n" + v.Dictation.Script + "\n" + fieldDictateShellJS()
 	}
 	if o != nil {
+		if o.Switcher != nil {
+			// The page switcher's dropdown: a search box (a combobox over the
+			// listbox the route answers), the link to the whole list, and the
+			// cards, fetched on open. "All pages" is the shell's own markup,
+			// outside what a fetch replaces: there before the cards are, and
+			// when they fail to load. It is no option of the listbox: Tab
+			// from the search box reaches it.
+			all := ""
+			if len(o.Crumbs) > 0 && o.Crumbs[0].Href != "" {
+				all = `<a class="psw-all" href="` + esc(o.Crumbs[0].Href) + `"` + top + ` data-page-switcher-all>All pages</a>`
+			}
+			b.WriteString(`<div class="scrim" data-page-switcher-scrim hidden></div>
+<div class="pop psw" id="page-switcher" role="dialog" aria-label="Switch to another page" data-page-switcher data-src="` + esc(o.Switcher.Src) +
+				`" data-debounce="` + strconv.Itoa(o.Switcher.DebounceMS) + `" hidden>
+<input type="search" class="psw-q" role="combobox" aria-expanded="true" aria-controls="` + SwitcherListID + `" aria-autocomplete="list" aria-label="Search pages" ` +
+				`placeholder="Search pages" autocomplete="off" spellcheck="false" enterkeyhint="go" data-page-switcher-search>` + all +
+				`<div class="psw-list" data-page-switcher-list></div></div>
+`)
+		}
 		b.WriteString(`<div class="scrim" data-versions-scrim hidden></div>
 <div class="pop" id="page-versions" role="dialog" aria-label="Versions of this page" data-versions hidden>
 <h2>Versions</h2><ul>`)
@@ -1384,6 +1748,12 @@ func Shell(v ShellView) string {
 `)
 		}
 		script += "\n" + ownerScript + "\n" + o.ShareScript
+		if o.Switcher != nil {
+			script += "\n" + o.Switcher.Script
+		}
+		if menuDrawn(v) {
+			script += "\n" + menuScript
+		}
 	}
 	b.WriteString(`<script nonce="` + esc(v.Nonce) + `">` + script + `</script>
 </body></html>
@@ -1441,8 +1811,8 @@ func Shell(v ShellView) string {
 //   - only a report below the last one, past the header's height AND more
 //     than the header's height below where it last came back, hides it;
 //   - keyboard focus inside it (CSS :focus-within) and an open popover of
-//     its own (the version chip's, the title's) show it whatever the
-//     reports say;
+//     its own (the version chip's, the title's) or the open menu
+//     (shell_menu.go) show it whatever the reports say;
 //   - 🔴 and, needing nothing of the page: it comes back once no report
 //     FURTHER DOWN has arrived for revealMs, and in any case hideCapMs after
 //     it hid, whatever the reports say. So it is never hidden for longer
@@ -1471,9 +1841,15 @@ func Shell(v ShellView) string {
 // keydown after the quiet window; any other keydown in the bar (a letter, a
 // modified Enter, a repeat) starts the window again, so a held Enter or the
 // burst that opened the bar never sends, and an Enter elsewhere in the shell
-// (Feedback, the chip) never confirms — and Escape cancels. An Enter on
+// (the chip, the switcher's search) never confirms — and Escape cancels. An Enter on
 // Cancel is Cancel's own.
 func ShellScript(base string, owner, confirm bool, keeps ...string) string {
+	return shellScript(base, owner, confirm, false, keeps...)
+}
+
+// shellScript is ShellScript, minting a stream for a video or audio asset
+// when stream (ShellView.MediaStream).
+func shellScript(base string, owner, confirm, stream bool, keeps ...string) string {
 	creds, refpol, gate, ask := `"omit"`, `"no-referrer"`, "false", "false"
 	if owner {
 		creds, refpol, gate = `"same-origin"`, `"same-origin"`, "true"
@@ -1487,6 +1863,7 @@ func ShellScript(base string, owner, confirm bool, keeps ...string) string {
 	keepJSON, _ := json.Marshal(keeps)
 	return `(function(){"use strict";
 var f=document.getElementById("page"),hdr=document.querySelector("header"),base=` + jsString(base) + `,OWNER=` + gate + `,CONFIRM=` + ask + `,port=null,KEEPS=` + string(keepJSON) + `;
+var STREAM=` + strconv.FormatBool(stream) + `,MEDIA=` + jsString(MediaStreamPath) + `;
 var H=hdr?(hdr.offsetHeight||` + shellHeaderPx + `):` + shellHeaderPx + `,lastY=0,floorY=0,quiet=0,cap=0,queue=Promise.resolve(),MAXBODY=` + strconv.Itoa(MaxReviewSubmitBytes+4<<10) + `;
 ` + pageOpenJS() + `
 function hidden(){return !!hdr&&hdr.hasAttribute("data-hidden");}
@@ -1498,7 +1875,9 @@ function setHidden(h){
 }
 function reveal(){setHidden(false);}
 window.__musterHeader=function(show){setHidden(!show);};
-function popOpen(){return !!document.querySelector('header [aria-haspopup="dialog"][aria-expanded="true"]');}
+// The page's last reported scroll (liveJS keeps it across a reload).
+window.__musterY=function(){return lastY;};
+function popOpen(){return !!document.querySelector('header [aria-expanded="true"]');}
 function onY(y){
  if(typeof y!=="number"||!isFinite(y)||y<0)return;
  var prev=lastY,down=y>prev;lastY=y;
@@ -1540,15 +1919,18 @@ var box=document.querySelector("[data-send-confirm]"),asking=null,openAt=0,armed
 // past it; Send then needs a press that STARTS on it after a quiet window.
 function guard(){openAt=Date.now();armed=false;}
 function settled(){return Date.now()-openAt>=` + confirmGuardMs + `;}
+// The menu that covered the bar closing starts it too (shell_menu.go).
+window.__musterGuard=guard;
 function ask(what,summary,cb){
  if(asking)return false;
  asking=cb;
  box.querySelector("[data-send-what]").textContent=what;
  box.querySelector("[data-send-summary]").textContent=summary;
  box.hidden=false;guard();
- // The bar takes the keyboard — unless the owner is typing in the shell's own
- // part of the screen (Feedback): then the keyboard stays there, and its keys
- // never reach the bar (audit round 2, 🟡-B). Send and Tab still reach it.
+ // The bar takes the keyboard — unless the owner is typing in a text field
+ // of the shell's own (the page switcher's search): then the keyboard stays
+ // there, and its keys never reach the bar (audit round 2, 🟡-B). Send and Tab
+ // still reach it.
  var ae=document.querySelector(":focus");
  if(!(ae&&(ae.isContentEditable||ae.tagName==="TEXTAREA"||(ae.tagName==="INPUT"&&!/^(checkbox|radio|button|submit|reset|file|image|range|color)$/.test(ae.type)))))box.focus();
  giveUp=setTimeout(function(){decide(false);},` + confirmWaitMs + `);
@@ -1574,8 +1956,8 @@ if(box){
 }
 document.addEventListener("keydown",function(e){if(e.key==="Escape"&&asking){e.preventDefault();decide(false);}},true);
 // The bar's keyboard (audit round 1, 🔴-1). ONLY A KEY WHOSE TARGET IS IN
-// THE BAR counts (the bar takes focus on opening): an Enter in the Feedback
-// box, on the version chip or anywhere else in the shell never confirms.
+// THE BAR counts (the bar takes focus on opening): an Enter in the switcher's
+// search, on the version chip or anywhere else in the shell never confirms.
 // In the bar, a plain Enter (no Shift, Ctrl, Meta or Alt), trusted, not a
 // repeat, after the quiet window confirms; EVERY other keydown that reaches
 // the bar starts the window again — so typing that lands in it, a modified
@@ -1659,11 +2041,21 @@ function relay(d){
  // An asset the version refers to (asset.go): a READ, fetched here — the
  // frame has no network — by the route under base (the link's token, or the
  // owner's session), and handed back as a Blob. No confirm: nothing is sent.
+ // A video or audio asset asked for as a stream ({stream:true}) is answered
+ // with a stream's URL instead (page_asset_stream.go) — only when the frame
+ // may play one (STREAM), only a URL under the stream route (MEDIA), and
+ // whole, as a Blob, when either is not so or the mint fails.
  if(d.op==="asset"){
-  if(!only(d,["muster","id","op","asset"])||typeof d.asset!=="string"||!/^[A-Za-z0-9_-]{22}$/.test(d.asset))return reply(false,"muster does not take that");
-  return fetch(base+"/assets/"+d.asset,{credentials:` + creds + `,referrerPolicy:` + refpol + `}).then(function(r){
+  if(!only(d,["muster","id","op","asset","stream"])||typeof d.asset!=="string"||!/^[A-Za-z0-9_-]{22}$/.test(d.asset)||(d.stream!==undefined&&typeof d.stream!=="boolean"))return reply(false,"muster does not take that");
+  var whole=function(){return fetch(base+"/assets/"+d.asset,{credentials:` + creds + `,referrerPolicy:` + refpol + `}).then(function(r){
    if(!r.ok)throw new Error("muster answered "+r.status);return r.blob();
-  }).then(function(b){reply(true,b);},function(){reply(false,"the asset could not be loaded");});
+  }).then(function(b){reply(true,b);},function(){reply(false,"the asset could not be loaded");});};
+  if(d.stream!==true||!STREAM)return whole();
+  return fetch(base+"/assets/"+d.asset+"/stream",{credentials:` + creds + `,referrerPolicy:` + refpol + `}).then(function(r){
+   if(!r.ok)throw new Error("muster answered "+r.status);return r.json();
+  }).then(function(j){
+   if(!j||typeof j.url!=="string"||j.url.indexOf(MEDIA)!==0||j.url.length>400)throw new Error("not a stream");reply(true,{stream:j.url});
+  }).catch(whole);
  }
  var comp=typeof d.component==="string"?d.component.slice(0,64):"",what,summary,run,i;
  if(d.op==="submit"){
@@ -1711,8 +2103,21 @@ window.addEventListener("message",function(ev){
  if(!f||port||ev.source!==f.contentWindow)return;
  var d=ev.data;if(!d||d.muster!==1||d.op!=="hello")return;
  var ch=new MessageChannel();port=ch.port1;
- port.onmessage=function(e){var m=e.data;if(!m||typeof m!=="object"||m.muster!==1)return;if(m.op==="scroll")onY(m.y);else if(m.op==="viewer")viewer(m.open===true);else if(m.op==="open")pageOpen(m.href);else relay(m);};
+ // "dictate" is the field microphone's (field_dictate.go): taken only where
+ // the shell drew it (window.__musterFieldMic), ignored everywhere else.
+ var fm=window.__musterFieldMic;
+ port.onmessage=function(e){var m=e.data;if(!m||typeof m!=="object"||m.muster!==1)return;if(m.op==="scroll")onY(m.y);else if(m.op==="viewer")viewer(m.open===true);else if(m.op==="open")pageOpen(m.href);else if(m.op==="dictate"){if(fm)fm.on(m);}else if(m.op==="dirty"){window.__musterDirty=true;}else relay(m);};
  f.contentWindow.postMessage({muster:1,op:"port"},"*",[ch.port2]);
+ // The live stream's half (liveJS): it hands the page its data, and the
+ // scroll a reload for a new version kept, on this port.
+ if(window.__musterLive)window.__musterLive(port);
+ if(fm)fm.attach(port);
+ // The page switcher's shortcut from the frame (sdkScript): wanted, and
+ // taken, only where the owner's script drew a switcher.
+ if(window.__musterSwitcher){
+  port.postMessage({muster:1,op:"keys",switcher:true});
+  port.addEventListener("message",function(e){var m=e.data;if(m&&typeof m==="object"&&m.muster===1&&m.op==="switcher"&&window.__musterSwitcher)window.__musterSwitcher();});
+ }
 });
 })();`
 }
@@ -1758,28 +2163,113 @@ window.__musterPageHref=pageHref;`
 // (its scrim) or its button again closes it, and focus returns to the
 // button. Copy ID puts the page's id on the clipboard (cgCopyText, from
 // ShareScript) and says so in a toast.
+//
+// THE PAGE SWITCHER (OwnerChrome.Switcher), the third popover, opens the same
+// way — the "Pages" crumb, or its shortcut (SwitcherShortcut: here, or handed on from
+// the frame through the shell's port, window.__musterSwitcher) — and on open
+// fetches its cards (the route's one answer: the whole Pages list), scrolls
+// the current page to the middle of the list and puts
+// focus in its search box: a combobox whose ↑/↓ move the highlighted card
+// (aria-activedescendant), Enter opens it, and Escape closes the switcher
+// and returns focus to the crumb. A search is the route's own (?q=, the Pages
+// list's), asked for after the list form's debounce; only the newest answer
+// is drawn; Enter before the first answer is drawn does nothing. "All pages"
+// is a plain link after the search box, none of the combobox's.
 const ownerScript = `(function(){"use strict";
 var pairs=[];
 function set(p,open,back){
  if(open)pairs.forEach(function(q){if(q!==p&&!q.pop.hidden)set(q,false,false);});
  p.btn.setAttribute("aria-expanded",open?"true":"false");p.pop.hidden=!open;p.scrim.hidden=!open;
- if(open){window.__musterHeader&&window.__musterHeader(true);var c=p.pop.querySelector("a[aria-current]")||p.pop.querySelector("a,button");if(c)c.focus();}
+ if(open){window.__musterHeader&&window.__musterHeader(true);if(p.onOpen){p.onOpen();return;}var c=p.pop.querySelector("a[aria-current]")||p.pop.querySelector("a,button");if(c)c.focus();}
  else if(back)p.btn.focus();
 }
-function wire(btn,pop,scrim){
- if(!btn||!pop||!scrim)return;
- var p={btn:btn,pop:pop,scrim:scrim};pairs.push(p);
+function wire(btn,pop,scrim,onOpen){
+ if(!btn||!pop||!scrim)return null;
+ var p={btn:btn,pop:pop,scrim:scrim,onOpen:onOpen};pairs.push(p);
  btn.addEventListener("click",function(){set(p,pop.hidden,true);});
  scrim.addEventListener("click",function(){set(p,false,false);});
+ return p;
 }
+// Every popover shut, for the menu that opens over them (shell_menu.go).
+window.__musterPopsClose=function(){pairs.forEach(function(p){if(!p.pop.hidden)set(p,false,false);});};
 wire(document.querySelector("[data-version-chip]"),document.getElementById("page-versions"),document.querySelector("[data-versions-scrim]"));
 wire(document.querySelector("button[data-page-title]"),document.getElementById("page-about"),document.querySelector("[data-about-scrim]"));
 document.addEventListener("keydown",function(e){if(e.key!=="Escape")return;pairs.forEach(function(p){if(!p.pop.hidden){e.preventDefault();set(p,false,true);}});});
+var sw=document.getElementById("page-switcher");
+if(sw)(function(){
+ var q=sw.querySelector("[data-page-switcher-search]"),box=sw.querySelector("[data-page-switcher-list]"),SRC=sw.getAttribute("data-src")||"",
+  WAIT=parseInt(sw.getAttribute("data-debounce"),10)||300,seq=0,timer=0,busy=false,go=false,act=null,asked="",
+  MAC=/Mac|iPhone|iPad|iPod/.test(navigator.platform||"");
+ var p=wire(document.querySelector("[data-page-switcher-open]"),sw,document.querySelector("[data-page-switcher-scrim]"),function(){
+  q.value="";clearTimeout(timer);timer=0;go=false;pick(null);load("");q.focus();
+ });
+ if(!p||!q||!box)return;
+ function get(u){return fetch(u,{credentials:"same-origin",cache:"no-store",headers:{"Accept":"text/html"}}).then(function(r){if(!r.ok)throw new Error(String(r.status));return r.text();});}
+ function opts(){return box.querySelectorAll('[role="option"]');}
+ function into(o,center){
+  var top=o.offsetTop,h=o.offsetHeight,v=box.clientHeight;
+  if(center)box.scrollTop=Math.max(0,top-(v-h)/2);
+  else if(top<box.scrollTop)box.scrollTop=top;else if(top+h>box.scrollTop+v)box.scrollTop=top+h-v;
+ }
+ function pick(o,scroll){
+  if(act)act.setAttribute("aria-selected","false");act=o||null;
+  if(!act){q.removeAttribute("aria-activedescendant");return;}
+  act.setAttribute("aria-selected","true");q.setAttribute("aria-activedescendant",act.id);if(scroll)into(act,false);
+ }
+ function load(text){
+  var n=++seq;busy=true;asked=text;box.setAttribute("aria-busy","true");
+  get(SRC+(SRC.indexOf("?")<0?"?":"&")+"q="+encodeURIComponent(text)).then(function(h){
+   if(n!==seq)return;busy=false;box.removeAttribute("aria-busy");box.innerHTML=h;
+   var cur=text===""?box.querySelector('[role="option"][aria-current]'):null;
+   pick(cur||opts()[0]||null,false);
+   if(cur)into(cur,true);else box.scrollTop=0;
+   if(window.__musterRelWhen)window.__musterRelWhen();
+   if(go){go=false;if(act)act.click();}
+  },function(){
+   if(n!==seq)return;busy=false;go=false;box.removeAttribute("aria-busy");pick(null);
+   box.innerHTML='<p class="psw-empty" role="status" data-page-switcher-error>The pages could not be loaded. Close this and try again.</p>';
+  });
+ }
+ q.addEventListener("input",function(){clearTimeout(timer);timer=setTimeout(function(){timer=0;load(q.value.trim());},WAIT);});
+ q.addEventListener("keydown",function(e){
+  if(e.isComposing)return;
+  if(e.key==="ArrowDown"||e.key==="ArrowUp"){
+   e.preventDefault();var l=opts();if(!l.length)return;
+   var i=Array.prototype.indexOf.call(l,act);
+   i=e.key==="ArrowDown"?Math.min(l.length-1,i+1):Math.max(0,i-1);
+   pick(l[i],true);
+  }else if(e.key==="Enter"){
+   e.preventDefault();
+   // A search still on its way: open its first card once it comes. The
+   // first load (no search) is not one: Enter does nothing until it is drawn.
+   if(timer||busy){
+    var text=timer?q.value.trim():asked;if(text==="")return;
+    go=true;if(timer){clearTimeout(timer);timer=0;load(text);}return;
+   }
+   if(act)act.click();
+  }
+ });
+ box.addEventListener("mousemove",function(e){var o=e.target.closest&&e.target.closest('[role="option"]');if(o&&o!==act)pick(o,false);});
+ // A card, or All pages, that opens a new tab (the panel's frame) leaves the
+ // switcher shut.
+ sw.addEventListener("click",function(e){var o=e.target.closest&&e.target.closest('[role="option"],[data-page-switcher-all]');if(o&&o.target==="_blank")set(p,false,false);});
+ function openSw(){if(document.querySelector("[data-send-confirm]:not([hidden])"))return;if(sw.hidden)set(p,true,false);else q.focus();}
+ window.__musterSwitcher=openSw;
+ document.addEventListener("keydown",function(e){
+  if((e.key!=="k"&&e.key!=="K")||!(e.ctrlKey||e.metaKey)||e.altKey||e.shiftKey||e.repeat||!e.isTrusted||e.defaultPrevented)return;
+  // On a Mac, Ctrl+K in a text field is "delete to the end of the line": there
+  // only ⌘K opens the switcher.
+  var t=e.target;
+  if(MAC&&!e.metaKey&&t&&(t.isContentEditable||t.tagName==="TEXTAREA"||(t.tagName==="INPUT"&&!/^(checkbox|radio|button|submit|reset|file|image|range|color)$/.test(t.type))))return;
+  e.preventDefault();openSw();
+ });
+})();
 function toast(msg){
  var host=document.getElementById("action-toasts");if(!host)return;
  var t=document.createElement("div");t.setAttribute("role","status");t.setAttribute("data-page-toast","");t.textContent=msg;host.appendChild(t);
  setTimeout(function(){t.remove();},5000);
 }
+window.__musterToast=toast;
 var copy=document.querySelector("[data-copy-page-id]");
 if(copy)copy.addEventListener("click",function(){
  var id=copy.getAttribute("data-copy-page-id");
@@ -1787,3 +2277,98 @@ if(copy)copy.addEventListener("click",function(){
  window.cgCopyText(id).then(function(){toast("ID copied");},function(){toast("Page ID: "+id);});
 });
 })();`
+
+// LiveChrome is the shell's live stream (liveJS).
+type LiveChrome struct {
+	// Src is the stream's route, with ?since= the version the shell shows
+	// (/s/{token}/live, or /pages/{id}/live for the owner's view).
+	Src string
+	// Pinned: the owner is looking at an older version on purpose (?v=N),
+	// so a new version does not move them; the data still arrives.
+	Pinned bool
+}
+
+// LiveSrc is a live stream's address: path with the version the shell shows.
+func LiveSrc(path string, since int) string { return path + "?since=" + strconv.Itoa(since) }
+
+// liveCSS is the "Updated" notice: small, at the top, out of the way.
+const liveCSS = `.live-note{position:fixed;z-index:5;top:` + shellHeaderPx + `px;right:8px;margin-top:6px;padding:6px 10px;border-radius:8px;background:var(--s1);color:var(--fg);` +
+	`border:1px solid var(--line);font-size:13px;box-shadow:0 2px 10px rgb(0 0 0/.15)}.live-note[hidden]{display:none}` +
+	`.live-note button{margin-left:6px;min-height:32px;padding:0 10px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:var(--on-accent);font:inherit;font-weight:600;cursor:pointer}`
+
+// liveJS is the shell's live stream (internal/api page_live.go): one
+// EventSource on muster's own origin — the page's frame still has no network
+// to muster. "version": a new current version: the shell keeps the reader's
+// scroll (sessionStorage, muster's origin) and reloads, which re-renders
+// everything the server decides per version (the confirm, the kept keys,
+// the policy) — unless the reader typed into the page (the SDK's "dirty"),
+// when it shows "This page was updated." with Reload instead, and never for
+// an owner pinned to a version on purpose. At most one such reload per
+// liveReloadGapMs: a version arriving sooner waits for the rest of the gap,
+// and every version meanwhile is that one reload. "data": handed to the
+// page's script over the SDK's port (muster.data), held until the port
+// exists. After a reload it tells the page where to scroll and shows
+// "Updated".
+//
+// The stream is open only while the tab is visible (closed when hidden,
+// reopened when shown: a hidden tab holds no connection, and the reopened
+// stream's since still catches a version it missed), and a stream the
+// browser gave up on is reopened after a backoff (5 s doubling to 5 min,
+// jittered); a "busy" answer carries its own retry.
+func liveJS(l LiveChrome) string {
+	pinned := "false"
+	if l.Pinned {
+		pinned = "true"
+	}
+	return `(function(){"use strict";
+var SRC=` + jsString(l.Src) + `,PINNED=` + pinned + `,KEY="muster-live-y:"+location.pathname+location.search,AT=KEY+":at",GAP=` + liveReloadGapMs + `,port=null,pend=[],note=document.querySelector("[data-live-note]"),noteT=0,es=null,tries=0,retryT=0,reloadT=0;
+function say(t,btn){
+ if(!note)return;note.textContent=t;clearTimeout(noteT);
+ if(btn){var b=document.createElement("button");b.type="button";b.textContent="Reload";b.setAttribute("data-live-reload","");b.addEventListener("click",reload);note.appendChild(b);}
+ else noteT=setTimeout(function(){note.hidden=true;},4000);
+ note.hidden=false;
+}
+function reload(){try{sessionStorage.setItem(KEY,String(window.__musterY?window.__musterY():0));sessionStorage.setItem(AT,String(Date.now()));}catch(e){}location.reload();}
+function reloadSoon(){
+ if(reloadT)return;var last=0;try{last=Number(sessionStorage.getItem(AT))||0;}catch(e){}
+ var wait=last+GAP-Date.now();if(wait<=0)return reload();
+ reloadT=setTimeout(function(){reloadT=0;reload();},wait);
+}
+function toFrame(m){if(port)port.postMessage(m);else pend.push(m);}
+var kept=null;try{kept=sessionStorage.getItem(KEY);sessionStorage.removeItem(KEY);}catch(e){}
+if(kept!==null)say("Updated");
+window.__musterLive=function(p){
+ port=p;var y=Number(kept);
+ if(kept!==null&&isFinite(y)&&y>0)p.postMessage({muster:1,op:"scrollTo",y:y});
+ for(var i=0;i<pend.length;i++)p.postMessage(pend[i]);pend=[];
+};
+if(typeof EventSource!=="function")return;
+function open(){
+ if(es||document.visibilityState==="hidden")return;
+ clearTimeout(retryT);retryT=0;es=new EventSource(SRC);
+ es.addEventListener("open",function(){tries=0;});
+ es.addEventListener("version",function(){
+  if(PINNED)return;
+  if(window.__musterDirty){say("This page was updated.",true);return;}
+  reloadSoon();
+ });
+ es.addEventListener("data",function(e){
+  var d=null;try{d=JSON.parse(e.data);}catch(x){return;}
+  if(!d||typeof d!=="object"||typeof d.key!=="string")return;
+  toFrame({muster:1,op:"data",key:d.key,value:d.value===undefined?null:d.value});
+ });
+ es.addEventListener("error",function(){
+  if(!es||es.readyState!==2)return;
+  es=null;var d=Math.min(300000,5000*Math.pow(2,tries++));
+  retryT=setTimeout(open,d/2+Math.random()*d/2);
+ });
+}
+function shut(){clearTimeout(retryT);retryT=0;if(es){es.close();es=null;}}
+document.addEventListener("visibilitychange",function(){if(document.visibilityState==="hidden")shut();else open();});
+open();
+})();`
+}
+
+// liveReloadGapMs is the least time between two reloads the live stream
+// forces (liveJS).
+const liveReloadGapMs = "30000"

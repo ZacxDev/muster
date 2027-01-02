@@ -61,10 +61,10 @@ func TestAnExpiredStoredCardIsStillAnsweredByATypedReply(t *testing.T) {
 	}
 }
 
-// TestOneTypedReplySettlesOneCard (Y2): two cards asked since the owner last
-// typed. The chat draws ONE card (the second is its plain row), and the
-// owner's typed reply settles only the oldest ask; the other stays open for
-// its own answer on the Attention view.
+// TestOneTypedReplySettlesOneCard (Y2, since "Chief: never close"): two cards
+// asked since the owner last typed. A line the owner TYPES settles neither; a
+// card's own answer (the message it sends, naming it) settles that card alone —
+// the newer one included, never the oldest in its place.
 func TestOneTypedReplySettlesOneCard(t *testing.T) {
 	f := newDeliveryFixture(t)
 	// Another asker's older open card: the rule is per asker, so it is neither
@@ -82,43 +82,29 @@ func TestOneTypedReplySettlesOneCard(t *testing.T) {
 	if st, _ := f.cardState(t); st != ui.OwnerAskWaiting { // cardState fails on two cards
 		t.Fatalf("the one card is %q", st)
 	}
-	f.srv.askerAddressed(asUser(1), attention.Asker{AgentID: f.chief.ID}, "host-bravo")
+	// A line the owner TYPED settles no chief card ("Chief: never close").
+	f.srv.askerAddressedCard(asUser(1), attention.Asker{AgentID: f.chief.ID}, "host-bravo", 0)
+	if a1, _ := f.attn.Get(asUser(1), first); a1.Status != attention.Open {
+		t.Fatalf("a typed line settled the chief's card: %+v", a1.Status)
+	}
+	// The NEWER card's own answer settles it — not the oldest open card in its
+	// place — and it alone.
+	f.srv.askerAddressedCard(asUser(1), attention.Asker{AgentID: f.chief.ID}, "qwen/qwen3-coder", second)
 	a1, _ := f.attn.Get(asUser(1), first)
 	a2, _ := f.attn.Get(asUser(1), second)
-	if a1.Status != attention.AnsweredInSession || a1.Answer != "host-bravo" {
-		t.Fatalf("the first card: %+v", a1.Status)
+	if a2.Status != attention.AnsweredInSession || a2.Answer != "qwen/qwen3-coder" {
+		t.Fatalf("the second card after its own answer: %+v", a2.Status)
 	}
-	if a2.Status != attention.Open {
-		t.Fatalf("one typed reply also settled the second card: %+v", a2.Status)
+	if a1.Status != attention.Open {
+		t.Fatalf("the second card's answer settled the first card: %+v", a1.Status)
 	}
 	if a, _ := f.attn.Get(asUser(1), theirs.ID); a.Status != attention.Open {
 		t.Fatalf("a reply to the chief settled another asker's card: %+v", a.Status)
 	}
-	// The next reply answers the next card.
-	f.srv.askerAddressed(asUser(1), attention.Asker{AgentID: f.chief.ID}, "qwen/qwen3-coder")
-	if a2, _ = f.attn.Get(asUser(1), second); a2.Status != attention.AnsweredInSession || a2.Answer != "qwen/qwen3-coder" {
-		t.Fatalf("the second card after a second reply: %+v", a2)
-	}
-}
-
-// TestATypedReplyStillSettlesEveryPlainAsk (Y2's control): the one-card rule is
-// the owner cards' only — two attention_ask questions by the same chief are
-// both settled by one message, as before.
-func TestATypedReplyStillSettlesEveryPlainAsk(t *testing.T) {
-	f := newDeliveryFixture(t)
-	var ids []int64
-	for _, q := range []string{"Plain one?", "Plain two?"} {
-		a, err := f.attn.Create(asUser(1), attention.New{Asker: callerOfAgent(f.chief).asker, Question: q, Options: []string{"yes", "no"}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		ids = append(ids, a.ID)
-	}
-	f.srv.askerAddressed(asUser(1), attention.Asker{AgentID: f.chief.ID}, "yes")
-	for _, id := range ids {
-		if a, _ := f.attn.Get(asUser(1), id); a.Status != attention.AnsweredInSession {
-			t.Fatalf("plain ask %d: %+v", id, a.Status)
-		}
+	// The first card's answer answers the first card.
+	f.srv.askerAddressedCard(asUser(1), attention.Asker{AgentID: f.chief.ID}, "host-bravo", first)
+	if a1, _ = f.attn.Get(asUser(1), first); a1.Status != attention.AnsweredInSession || a1.Answer != "host-bravo" {
+		t.Fatalf("the first card after its own answer: %+v", a1)
 	}
 }
 

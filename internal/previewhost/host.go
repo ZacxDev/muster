@@ -89,8 +89,10 @@ type HostConfig struct {
 	// Now is the clock (nil = time.Now).
 	Now func() time.Time
 
-	// Tests only: the loopback dial of a CONNECT (nil = dialLoopback).
+	// Tests only: the loopback dial of a CONNECT (nil = dialLoopback), and
+	// the read of previews.json a reload makes (nil = Load).
 	dial func(context.Context, int) (net.Conn, error)
+	load func(string) (Config, error)
 }
 
 // Errors of RequestOpen and RequestClose, by their tool error code.
@@ -106,6 +108,11 @@ type Host struct {
 	hc      HostConfig
 	scanner *Scanner
 	logger  *log.Logger
+
+	// reloadMu serialises reload: held across its read of previews.json AND
+	// the apply, so an older read is never applied over a newer one. Lock
+	// order: reloadMu, then mu (never the reverse).
+	reloadMu sync.Mutex
 
 	mu       sync.Mutex
 	cfg      Config
@@ -151,6 +158,9 @@ func NewHost(hc HostConfig) *Host {
 	}
 	if hc.dial == nil {
 		hc.dial = dialLoopback
+	}
+	if hc.load == nil {
+		hc.load = Load
 	}
 	return &Host{
 		hc:      hc,
@@ -243,11 +253,18 @@ func (h *Host) poll(ctx context.Context) {
 // reload re-reads previews.json. A change is applied at once: a bad file turns
 // previews off (every open preview closes), and a port that left the list
 // loses its previews and its live connections.
+//
+// It holds h.reloadMu across the read and the apply (then h.mu for the
+// apply), so concurrent reloads — a second Run's poll, any other caller —
+// apply their reads in the order they made them: an older read never
+// replaces a newer one. The read itself stays outside h.mu.
 func (h *Host) reload() {
 	if h.hc.File == "" {
 		return
 	}
-	c, err := Load(h.hc.File)
+	h.reloadMu.Lock()
+	defer h.reloadMu.Unlock()
+	c, err := h.hc.load(h.hc.File)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if err != nil {

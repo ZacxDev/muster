@@ -49,6 +49,8 @@ type hostOfficerMirror struct {
 	spawns []spawnCall
 	closes []mirror.AgentCloseReq
 	pastes []spawnPaste
+	// shown is the conversation each paste named, "" for none.
+	shown []string
 	// state is AgentState's answer per window id; missing = unknown.
 	state map[string]mirror.AgentState
 	// spawnErr, when set, is SpawnAgent's answer instead of a window.
@@ -148,7 +150,7 @@ func (m *hostOfficerMirror) PasteWindow(_ context.Context, host, session, window
 	o := mirror.PasteOptionsOf(opts...)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.pastes = append(m.pastes, spawnPaste{host, session, window, text, o.Dispatch})
+	m.pastes, m.shown = append(m.pastes, spawnPaste{host, session, window, text, o.Dispatch}), append(m.shown, o.Shown)
 	return nil
 }
 
@@ -159,6 +161,16 @@ func (m *hostOfficerMirror) AgentState(_ context.Context, host, session, window 
 		return st
 	}
 	return mirror.AgentState{Unknown: errors.New("unknown")}
+}
+
+// WatchWindow is a window with no transcript to send: the watch ends at once
+// (ctx's error if the read is already over). Without it the embedded nil
+// Mirror PANICKED here — an attention_ask's fallback why reads the window's
+// last words (lastAssistantWords → mirrorRead) — and the read waited on a
+// watch that would never answer: a host officer's attention_ask hung CI's
+// whole package timeout.
+func (m *hostOfficerMirror) WatchWindow(ctx context.Context, _, _, _, _ string, _ int64, _ func(mirror.Msg) error) error {
+	return ctx.Err()
 }
 
 // list makes host list exactly windows.
@@ -363,7 +375,7 @@ func TestAnInFlightHostSpawnCountsUpThenDown(t *testing.T) {
 	r := newHostOfficerRig(t, false)
 	ctx := context.Background()
 	r.hq.AddItem(offB, "triage.look", "svc:host-2")
-	row, err := r.spawns.InsertHostSpawn(ctx, offB, officers.InstanceName(offB, 1), hostOffHost)
+	row, err := r.spawns.InsertHostSpawn(ctx, offB, officers.InstanceName(offB, 1), hostOffHost, "claude")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -418,7 +430,7 @@ func TestAHostThatCannotBeSeenChangesNothing(t *testing.T) {
 func TestAHostInstanceIsRepromptedOnlyWhenIdle(t *testing.T) {
 	r := newHostOfficerRig(t, false)
 	ctx := context.Background()
-	h, _ := r.spawns.InsertHostSpawn(ctx, offB, officers.InstanceName(offB, 1), hostOffHost)
+	h, _ := r.spawns.InsertHostSpawn(ctx, offB, officers.InstanceName(offB, 1), hostOffHost, "claude")
 	if _, err := r.spawns.RecordHostSpawnWindow(ctx, h.ID, hostOffHost, "@91", hostOffSess); err != nil {
 		t.Fatal(err)
 	}
@@ -458,7 +470,7 @@ func TestTheHostOfficerToolsAreBoundToTheRecordedWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, _ := r.spawns.InsertHostSpawn(ctx, offB, officers.InstanceName(offB, 1), hostOffHost)
+	h, _ := r.spawns.InsertHostSpawn(ctx, offB, officers.InstanceName(offB, 1), hostOffHost, "claude")
 	_, _ = r.spawns.RecordHostSpawnWindow(ctx, h.ID, hostOffHost, "@91", hostOffSess)
 	r.hq.Charters[offB] = "# Triage\nLook at each one."
 	caller := func(sid, window string) toolCaller {
@@ -494,13 +506,13 @@ func TestTheHostOfficerToolsAreBoundToTheRecordedWindow(t *testing.T) {
 	// A row on ANOTHER host, called from that host in its own recorded window:
 	// the officer is declared on hostOffHost, so the row binds nothing (an
 	// officer moved between hosts leaves such rows).
-	other, _ := r.spawns.InsertHostSpawn(ctx, offB, officers.InstanceName(offB, 1), hostOffOther)
+	other, _ := r.spawns.InsertHostSpawn(ctx, offB, officers.InstanceName(offB, 1), hostOffOther, "claude")
 	_, _ = r.spawns.RecordHostSpawnWindow(ctx, other.ID, hostOffOther, "@93", "33333333-4444-4555-8666-777777777777")
 	if out := call(hostOffOther, caller("33333333-4444-4555-8666-777777777777", "@93"), officers.ToolBrief, ``); !isToolErr(out) {
 		t.Errorf("a row on a host the officer is not declared on: %s, want refused", out)
 	}
 	oc := caller("opencode:ses_x", "@91")
-	if out := call(hostOffHost, oc, officers.ToolBrief, ``); !isToolErr(out) || !strings.Contains(out, "opencode") {
+	if out := call(hostOffHost, oc, officers.ToolBrief, ``); !isToolErr(out) || !strings.Contains(out, "is an officer tool") {
 		t.Errorf("opencode caller: %s, want refused", out)
 	}
 	// A tool a host officer is not offered, from the instance itself.
@@ -539,13 +551,25 @@ func TestAHostInstanceIsNotItsOwnersSession(t *testing.T) {
 	if _, err := r.s.ensureHostInstanceRow(ctx, r.host, 1); err != nil {
 		t.Fatal(err)
 	}
-	h, _ := r.spawns.InsertHostSpawn(ctx, offB, officers.InstanceName(offB, 1), hostOffHost)
+	h, _ := r.spawns.InsertHostSpawn(ctx, offB, officers.InstanceName(offB, 1), hostOffHost, "claude")
 	_, _ = r.spawns.RecordHostSpawnWindow(ctx, h.ID, hostOffHost, "@91", hostOffSess)
 	inst := toolCaller{asker: attention.Asker{MirrorHost: hostOffHost, MirrorSession: hostOffSess}, mirrorWindow: "@91"}
 	for _, tool := range []string{"plugin_draft_decide", "connector_request_decide", attentionAnswerTool, agentDestroyTool, "dispatch_approve", chiefAskTool} {
 		out, ok := r.s.hostOfficerMirrorTool(ctx, hostOffHost, inst, tool, `{}`)
 		if !ok || !isToolErr(out) || !strings.Contains(out, "not one of your owner's sessions") {
 			t.Errorf("%s from the instance: %v %s, want refused", tool, ok, out)
+		}
+	}
+	// A caller that names the instance and is not its Claude Code runs nothing as it.
+	r.hq.Charters[offB] = "# Triage\nLook at each one."
+	if out, ok := r.s.hostOfficerMirrorTool(ctx, hostOffHost, inst, officers.ToolBrief, ``); !ok || isToolErr(out) {
+		t.Fatalf("CONTROL: the instance's own brief: %v %s", ok, out)
+	}
+	inst.unproven = true
+	for _, tool := range []string{officers.ToolBrief, "connector_request", attentionAskTool, tasksListTool, "plugin_draft_decide", chiefAskTool} {
+		out, ok := r.s.hostOfficerMirrorTool(ctx, hostOffHost, inst, tool, `{}`)
+		if !ok || !isToolErr(out) || !strings.Contains(out, "could not confirm that its Claude Code made it") {
+			t.Errorf("%s from a program naming the instance: %v %s, want refused", tool, ok, out)
 		}
 	}
 	user := toolCaller{asker: attention.Asker{MirrorHost: hostOffHost, MirrorSession: "44444444-5555-4666-8777-888888888888"}, mirrorWindow: "@7"}
@@ -620,7 +644,7 @@ func TestAHostInstancesAgentRowIsMadeOnceAndKept(t *testing.T) {
 func TestALateSpawnReplyIsRecordedOnItsOwnHostOnly(t *testing.T) {
 	r := newHostOfficerRig(t, false)
 	ctx := context.Background()
-	h, _ := r.spawns.InsertHostSpawn(ctx, offB, officers.InstanceName(offB, 1), hostOffHost)
+	h, _ := r.spawns.InsertHostSpawn(ctx, offB, officers.InstanceName(offB, 1), hostOffHost, "claude")
 	reply := mirror.Msg{Type: mirror.TypeAgentSpawned, Dispatch: h.ID,
 		Spawned: &mirror.AgentSpawned{Session: mirror.AgentSpawnSession, Window: "@57", AgentSession: hostOffSess}}
 	r.s.HostDispatchSpawnReply(hostOffOwner, hostOffOther, reply)
@@ -773,7 +797,9 @@ func TestTheHostOfficerSeamsAreALedger(t *testing.T) {
 	assertCallers(t, ".", "RecordHostSpawnRefusal", []string{"officer_host.go:applyOfficerSpawnReply"})
 	assertCallers(t, ".", "applyOfficerSpawnReply", []string{"host_dispatch_reconcile.go:HostDispatchSpawnReply", "officer_host.go:hostStart"})
 	assertCallers(t, ".", "NewReconciler", []string{"officers.go:EnableOfficers"})
-	assertCallers(t, ".", "hostSpawnUp", []string{"officer_host.go:hostInstances"})
+	assertCallers(t, ".", "hostSpawnUp", []string{"officer_host.go:hostInstances", "chief_host.go:hostChiefRunning",
+		// PR 5b: the host chief's reconciler and its restart's re-check.
+		"chief_host_turns.go:reconcileHostChief", "chief_host_turns.go:restartHostChief"})
 	// Round 2: the fifth writer, from the hub's listing hook alone.
 	assertCallers(t, ".", "ObserveHostListing", []string{"host_stepup.go:officerSpawnsListing"})
 	assertCallers(t, ".", "officerSpawnsListing", []string{"host_dispatch_reconcile.go:HostDispatchListing"})

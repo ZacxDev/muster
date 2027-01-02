@@ -32,11 +32,12 @@ func connectorToolDefs() []agents.ToolDef {
 	}
 	return []agents.ToolDef{
 		fn("connectors_list", "List the platform connectors muster holds (e.g. github) and this agent's access to each "+
-			"(none, pending, approved, denied, revoked). Credentials are never shown: an approved connector is used "+
-			"through muster's proxy, as each entry's `usage` explains.", objSchema(map[string]any{})),
+			"(none, pending, approved, denied, revoked, expired). Credentials are never shown: an approved connector is used "+
+			"through muster's proxy, as each entry's `usage` explains. An approval may expire (`expiresAt`).", objSchema(map[string]any{})),
 		fn("connector_request", "Ask the operator for access to a connector by name (lowercase letters, digits, '-'). "+
 			"If it does not exist yet, the operator is prompted to enter the credential. Returns the request's status; "+
-			"poll connector_status until it is approved or denied. A denial is final for that request.",
+			"poll connector_status until it is approved or denied. A denial is final for that request. An EXPIRED grant "+
+			"is renewed by asking again.",
 			objSchema(map[string]any{
 				"name":   strProp("The connector name, e.g. github."),
 				"reason": strProp("Why access is needed — shown to the operator."),
@@ -87,7 +88,7 @@ func connectorToolDefs() []agents.ToolDef {
 // agent-facing text does.
 func internalHTTPManagedNote(ih *connectors.InternalHTTP) string {
 	return "Provided by this server's configuration (MUSTER_INTERNAL_HTTP_CONNECTORS) for " + internalHTTPToolName + ": " +
-		"GET, POST and DELETE to " + ih.BaseURL() + " under " + ih.PathPrefix() + ", with a bearer token muster-server adds " +
+		ih.MethodsText() + " to " + ih.BaseURL() + " under " + ih.PathPrefix() + ", with a bearer token muster-server adds " +
 		"and the agent never sees; responses over " + strconv.Itoa(ih.MaxResponseBytes()) + " bytes are refused, and each " +
 		"call times out after " + ih.Timeout().String() + ". Each agent is approved on its own: an approval is never shared. " +
 		"There is no stored secret to rotate or delete."
@@ -100,7 +101,7 @@ func internalHTTPManagedNote(ih *connectors.InternalHTTP) string {
 // and the prefix, never the base URL. The owner's human view, the Connectors
 // tab (internalHTTPManagedNote), names the service.
 func internalHTTPGrantsDescription(ih *connectors.InternalHTTP) string {
-	return internalHTTPToolName + " for this agent only: GET, POST and DELETE requests to " + ih.Name() +
+	return internalHTTPToolName + " for this agent only: " + ih.MethodsText() + " requests to " + ih.Name() +
 		"'s configured service (its address is on the Connectors tab) under " + ih.PathPrefix() +
 		", carrying the connector's bearer token (added by muster-server, never shown to the agent); " +
 		"the agent chooses only the method and the path"

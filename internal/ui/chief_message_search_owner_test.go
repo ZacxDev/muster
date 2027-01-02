@@ -5,17 +5,17 @@ import (
 	"testing"
 )
 
-// TestTheMessageSearchIsOnlyOnTheViewersOwnChief: the Sessions tab's box asks
+// TestTheMessageSearchIsOnlyOnTheViewersOwnChief: the sessions dropdown's box asks
 // the message search (its route searches the VIEWER's own chief) only when the
 // chief on screen is the viewer's own (ChiefChatBar.MessageSearch). On a team's
 // chief (a member's shared room) or another owner's (an admin viewing it) the
 // box filters the rows by title only: no hx-get, no "Matches in messages"
-// container, and it does not offer to search messages. The owner's tab has all
-// of it. On both surfaces. RED before the round-1 fix: every chief's tab asked
+// container, and it does not offer to search messages. The owner's list has all
+// of it. On both surfaces. RED before the round-1 fix: every chief's list asked
 // the route, which answered the viewer's chief's chats.
 func TestTheMessageSearchIsOnlyOnTheViewersOwnChief(t *testing.T) {
 	for _, surface := range []ChatSurface{ChatSurfacePage, ChatSurfaceChiefPanel} {
-		id := chiefIndexID(surface)
+		id := chiefSessionsPickerID(surface)
 		for _, c := range []struct {
 			name string
 			bar  ChiefChatBar

@@ -54,6 +54,8 @@ var shareClasses = map[string]shareClass{
 	// an owner's approved content sets (0199): a team's are read where its
 	// plugin's drafts are, and written (created, decided) by its managers
 	"plugin_content_sets": {2, 3}, "plugin_content_entries": {2, 3},
+	// their approved message templates (0214), in the same class
+	"plugin_content_templates": {2, 3}, "plugin_content_template_uses": {2, 3},
 	// usage: the budgets a team's spending is checked against. Read at
 	// viewer; written by NO member (4: no role reaches it) — only by the
 	// owner's own recording path or the system scope, so an operator cannot
@@ -152,8 +154,6 @@ var personalOwned = []string{
 	// 0157: an owner's raise of an officer's daily budget for one UTC day;
 	// only the officer's owner raises it.
 	"officer_cap_raises",
-	// 0158: the fleet's action log; same reason.
-	"fleet_actions",
 	// 0160: the confirm cards in a person's chat with an officer; one
 	// manager's cards are never another's.
 	"officer_chat_cards",
@@ -163,12 +163,53 @@ var personalOwned = []string{
 	// 0166: scheduled host jobs and their runs; a job writes one of its
 	// owner's personal pages, so a team host's jobs are refused.
 	"host_jobs", "host_job_runs",
+	// 0273: the Lander's queue, reviews and events; a team has no Lander.
+	"lander_batches", "lander_changes", "lander_events", "lander_reviews", "lander_records", "lander_matches", "lander_state",
 	// 0170: an officer's auto-restart record; only its owner's loop writes it.
 	"officer_auto_restarts",
 	// 0177: the lines owed to a mirrored session for its owner's decisions;
 	// a team's sessions get none in this phase.
 	"session_wakes",
-}
+	// 0272: the sessions an owner asked their chief to keep going, and each
+	// check; only the session's owner saves a prompt (a team's session is never
+	// managed).
+	"managed_sessions", "managed_rounds",
+	// 0274: what waits for a sleeping agent or a slot; only the principal of the
+	// agent's owner (a team's agent: the team acting principal) writes it.
+	"agent_wake_queue",
+	// 0208: an officer's tasks handed to its owner's chief; only the
+	// officer's owner's principal (the officer's tool, the sweep) writes it.
+	"officer_task_handoffs",
+	// 0210: an officer's read-back requests to its bound plugin; only the
+	// owner's principal (the officer's tool, the owner's plugin) writes it.
+	"plugin_readbacks",
+	// 0246: an owner's auto-approval policies for content sets; only the
+	// owner's principal proposes, enables or disables one (a team has none).
+	"plugin_content_policies",
+	// 0248: engagement snapshots of sent posts; only the owner's principal
+	// (the scheduler acting as the owner, the owner's plugin, the owner's
+	// officer reading them) writes or reads it.
+	"plugin_post_metrics",
+	// 0252: an officer's frozen KPI baselines; only the owner's principal
+	// (the scoreboard read, as the owner or the owner's officer) writes or
+	// reads it.
+	"officer_kpi_baselines",
+	// 0255: the record of each push sent to a person; only that person's
+	// principal marks it opened (the send and the retention prune are System).
+	"push_log",
+	// 0269: what the Codex in the owner's containers spends on muster's OpenAI
+	// key; only the owner's principal (the LLM proxy, as the agent's owner) writes it.
+	"codex_llm_requests",
+	// 0211: a mirrored session's share links; only the session's owner makes,
+	// lists and revokes them (a team's session is not shared this way).
+	"session_shares",
+	// 0228: chat inside a preview; only the preview owner's principal (the
+	// gateway's plugin token, a chat token acting as the owner) writes them.
+	"preview_chat_tokens", "preview_chat_closed", "preview_chats", "preview_chat_messages",
+	"preview_chat_llm_usage",
+	// 0243: a waiting window's Done on the Asks page; a team's windows draw
+	// no Done.
+	"asks_wait_done"}
 
 // lentOwned is EVERY owned table that is PERSONAL — owner_isolation, only its
 // owner writes a row — but whose owner may LEND one row to ONE team
@@ -203,6 +244,8 @@ func ownerReadArm(r int) string {
 var neverShared = []string{
 	"user_credentials", "agent_secrets", "connectors", "connector_grants", "connector_standing_grants", "connector_audit",
 	"devices", "device_pairing_codes", "device_challenges", "push_subscriptions", "push_preferences",
+	// 0255: the record of each push sent to a person; push stays personal.
+	"push_log",
 }
 
 // notSharedUntil is an owned table that stays personal FOR NOW, with the
@@ -378,6 +421,11 @@ func TestEveryOwnedTableHasAShareClass(t *testing.T) {
 		if err := rows.Scan(&tbl, &p.name, &p.cmd, &p.permissive, &p.qual, &p.check); err != nil {
 			t.Fatal(err)
 		}
+		// The guest policies (0212) are pinned whole, apart, by
+		// TestTheGuestPoliciesAreExactlyThese.
+		if isGuestPolicy(tbl, p.name) {
+			continue
+		}
 		got[tbl] = append(got[tbl], p)
 	}
 	rows.Close()
@@ -497,7 +545,7 @@ func TestTheShareLedgerHoldsForEveryRole(t *testing.T) {
 	var machineDoors []context.Context
 	for _, via := range []authz.Via{authz.ViaToken, authz.ViaAgent, authz.ViaMirrorHost, authz.ViaConnect, authz.ViaRelay, authz.ViaKickoff,
 		authz.ViaAgentMessage, authz.ViaReap, authz.ViaAttention, authz.ViaAsk, authz.ViaJobQueue, authz.ViaFocus, authz.ViaRoute,
-		authz.ViaOfficer, authz.ViaHostDispatch, authz.ViaQueue, authz.ViaRunner, authz.ViaPlugin, authz.ViaPageLink,
+		authz.ViaOfficer, authz.ViaHostDispatch, authz.ViaQueue, authz.ViaRunner, authz.ViaPlugin, authz.ViaPageLink, authz.ViaSessionLink, authz.ViaPreviewChat,
 		authz.ViaHook, authz.ViaService} {
 		machineDoors = append(machineDoors, member(t, f, people["manager"], via))
 	}

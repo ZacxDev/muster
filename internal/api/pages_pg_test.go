@@ -260,7 +260,7 @@ func assertContentHeaders(t *testing.T, w *httptest.ResponseRecorder, where stri
 	if w.Code != http.StatusOK {
 		t.Fatalf("%s: %d %s", where, w.Code, w.Body.String())
 	}
-	for k, v := range pages.ContentHeaders() {
+	for k, v := range pages.ContentHeadersFor(pages.NoCaps()) {
 		if got := w.Header().Values(k); len(got) != 1 || got[0] != v {
 			t.Errorf("%s: %s = %q, want exactly %q", where, k, got, v)
 		}
@@ -335,7 +335,7 @@ func TestAPageFromCreationToAStrangersResponse(t *testing.T) {
 
 	// The owner taps Approve link on the Attention view's real form.
 	body, hdr := form(url.Values{"option": {pageShareApproveLabel}})
-	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(askID, 10)+"/answer", body, merge(f.ownerHdr(), hdr)); w.Code != http.StatusSeeOther {
+	if w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(askID, 10)+"/answer", body, merge(f.ownerHdr(), hdr)); w.Code != http.StatusSeeOther {
 		t.Fatalf("approve: %d %s", w.Code, w.Body.String())
 	}
 	// page_get never shows it again, approved or not.
@@ -899,7 +899,7 @@ func TestThePageToolsAreOnBothDoorsOnlyWithTheStore(t *testing.T) {
 // prefix and [redacted], decoded or not.
 func TestAShareLinkIsNeverLogged(t *testing.T) {
 	tok := strings.Repeat("T", 43)
-	for _, p := range []string{"/s/" + tok, "/s/" + tok + "/content", "/s/" + tok + "/submit", "/%73/" + tok} {
+	for _, p := range []string{"/s/" + tok, "/s/" + tok + "/content", "/s/" + tok + "/submit", "/s/" + tok + "/card.png", "/s/" + tok + "/card.jpg", "/s/" + tok + "/preview.mp4", "/%73/" + tok} {
 		u, _ := url.Parse(p)
 		if got := accessLogPath(u); got != "/s/[redacted]" {
 			t.Errorf("accessLogPath(%s) = %s", p, got)

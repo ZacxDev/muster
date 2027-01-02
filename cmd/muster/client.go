@@ -232,6 +232,10 @@ const (
 	// NEVER the ordinary token: POST /api/agents admits only a token of scope
 	// agent-create, and this keeps the CLI's full token off that route.
 	credAgentCreate
+	// credContentAuthor sends MUSTER_AGENT_TOKEN when set — the launch token
+	// of a host hand-off session — else what credHook sends (a pod agent's
+	// own row token): the agent door of content sets (`agent content-set`).
+	credContentAuthor
 )
 
 // do performs the call and returns the raw JSON body. The body is returned
@@ -282,6 +286,14 @@ func (c *client) do(ctx context.Context, req request) ([]byte, error) {
 	// that token's job.
 	if req.cred == credHook && c.cfg.token != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+c.cfg.token)
+	}
+	if req.cred == credContentAuthor {
+		switch {
+		case c.cfg.contentTok != "":
+			httpReq.Header.Set("Authorization", "Bearer "+c.cfg.contentTok)
+		case c.cfg.token != "":
+			httpReq.Header.Set("Authorization", "Bearer "+c.cfg.token)
+		}
 	}
 	if req.cred == credAgentCreate && c.cfg.createTok != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+c.cfg.createTok)

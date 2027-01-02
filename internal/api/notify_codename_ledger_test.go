@@ -23,19 +23,19 @@ import (
 // codenameFirstSurfaces are the functions whose push title names a mirrored
 // session, and so declare its codename-first title.
 var codenameFirstSurfaces = map[string]string{
-	"attention.go attentionNotification":                "every attention item's push: a mirrored session's agent question, a held question, a chief notice, a waiting window's fixed title",
-	"session_push.go Server.episodeNotification":        "a stalled / waiting session's push: \"… needs you\", \"… is stalled\" (and its ask's, through attentionNotification)",
-	"host_dispatch_done.go Server.announceHostOutcome":  "a host dispatch's agent window, when a host lists it (no front for an unlisted one): \"agents:3@atlas · Claude Code is waiting for you: …\"",
-	"succession.go Server.armSuccessionPush":            "the successor's window, when a host lists it: \"plum:4@atlas · Your new session started\"",
-	"session_route_notify.go Server.notifyChiefRouted":  "the target window: \"mango:1@laptop · Chief routed it here\"",
-	"dispatch_hold_tools.go Server.pushSessionDispatch": "the dispatching session's window: \"mango:1@laptop · Agent dispatched from your session\"",
+	"attention.go attentionNotification":                   "every attention item's push: a mirrored session's agent question, a held question, a chief notice, a waiting window's fixed title",
+	"session_push.go Server.episodeNotification":           "a stalled / waiting session's push: \"… needs you\", \"… is stalled\" (and its ask's, through attentionNotification)",
+	"host_dispatch_done.go Server.announceHostOutcome":     "a host dispatch's agent window, when a host lists it (no front for an unlisted one): \"agents:3@atlas · Claude Code is waiting for you: …\"",
+	"succession.go Server.armSuccessionPush":               "the successor's window, when a host lists it: \"plum:4@atlas · Your new session started\"",
+	"dispatch_hold_tools.go Server.pushSessionDispatch":    "the dispatching session's window: \"mango:1@laptop · Agent dispatched from your session\"",
+	"dispatch_hold_host.go Server.pushSessionHostDispatch": "the dispatching session's window, as for a pod start: \"mango:1@laptop · Agent dispatched from your session\"",
 }
 
 // noCodenameFirst is every OTHER function with a push title, with why the
 // switch does not apply to it.
 var noCodenameFirst = map[string]string{
-	"fleet_actions.go fleetPushNotification":                 "the fleet's batched push: its title \"N proposals waiting\" names no session (its body names the newest proposal's, by its card's name)",
 	"server.go Server.goNotify":                              "the sink: it sends a declared CodenameTitle in place of Title (and plains the title), never declares one",
+	"ask_headline.go pushTitleFor":                           "the sink's rule (goNotify calls it, and an ask's sender line draws it): it picks a declared CodenameTitle in place of Title, never declares one",
 	"agent_outcome.go Server.pushOutcome":                    "an agent's outcome: an agent has no tmux window",
 	"chief_owner_release.go Server.applyGateRelease":         "a task's gate: names a task, not a session",
 	"chief_reply_push.go Server.chiefReplied":                "the chief's reply: the chief's chat has no tmux window",
@@ -46,10 +46,11 @@ var noCodenameFirst = map[string]string{
 	"officer_cap_hold.go Server.officerBudgetNotice":         "an officer's daily budget: names an officer",
 	"pages.go Server.pageResponded":                          "a shared page's response: names a page",
 	"page_tools.go Server.pagePublished":                     "an agent published a page: names the page",
+	"dropped_messages.go droppedPush":                        "several dropped messages: a count only, names no session",
 	"morning_report.go Server.morningReportFor":              "the morning report: counts only, names no session",
 	"notify_owner.go Server.pageUpdated":                     "an agent published a page's new version: names the page",
 	"notify_owner.go Server.toolNotifyOwner":                 "an agent's own notification: its title is the agent's, its body names the sender",
-	"page_tools.go Server.pageShareAuto":                     "an agent shared a page without asking: names the page",
+	"page_tools.go Server.pageLinkHanded":                    "an agent shared a page without asking: names the page",
 	"plugin_drafts.go Server.notifyDraftRefused":             "a plugin draft: fixed title, names no session",
 	"plugin_draft_retry.go Server.draftRetryScheduled":       "a retrying outbound draft: fixed title, names no session",
 	"plugin_draft_retry.go Server.notifyRetryChainEnded":     "a retry chain that ended unsent: fixed title, names no session",
@@ -222,8 +223,8 @@ func TestEveryPushTitleIsClassifiedForCodenameFirst(t *testing.T) {
 			}
 			return true
 		})
-		if name == "server.go Server.goNotify" {
-			continue // the sink: it assigns Title FROM CodenameTitle
+		if name == "server.go Server.goNotify" || name == "ask_headline.go pushTitleFor" {
+			continue // the sink and its rule: it assigns Title FROM CodenameTitle
 		}
 		for v, p := range lastTitle {
 			if lastCodename[v] < p {

@@ -100,9 +100,6 @@ var (
 // bands is every value Band returns, in order.
 var bands = []string{"0", "1", "2-5", "6+"}
 
-// Bands is every band, in order: what the collector's stats count by.
-func Bands() []string { return append([]string(nil), bands...) }
-
 // Band is n as one of four bands: "0", "1", "2-5" or "6+". A negative n (no
 // count) reads as "0".
 func Band(n int) string {

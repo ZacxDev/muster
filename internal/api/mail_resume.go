@@ -27,8 +27,8 @@ import (
 //	   message; MailResumePerSessionPerHour)
 //	──▶ in the background (runMailResume): per host, its limit
 //	   (MailResumePerHostPerHour), then mirror's spawn-resume — the HOST finds
-//	   the transcript, reads its cwd and starts `claude --resume <id>` in a new
-//	   tmux window
+//	   the transcript, reads its cwd and starts `claude --resume <id>`, or what
+//	   resumes a Codex or opencode session, in a new tmux window
 //	──▶ route it there (routeByMusterWhy: the ordinary route, through the send
 //	   queue, fenced), TRYING AGAIN until the window takes it or MailResumeWait
 //	   has passed — a refusal is the answer only when no wait can change it
@@ -91,11 +91,11 @@ func (s *Server) mailResumeOn() bool {
 
 // sessionLiveAnywhere reports whether any of the principal's hosts — online,
 // or offline but remembered (its last list: the session may still run there)
-// — lists a window running Claude session sid, in its active pane or another.
+// — lists a window running the session keyed sid, in its active pane or another.
 func (s *Server) sessionLiveAnywhere(ctx context.Context, sid string) bool {
 	for _, h := range s.ext.Mirror.Hosts(ctx) {
 		for _, w := range h.Windows {
-			if w.ClaudeSession == sid {
+			if w.ClaudeSession == sid || w.SessionKey() == sid {
 				return true
 			}
 			for _, o := range w.OtherClaude {
@@ -114,7 +114,7 @@ func (s *Server) sessionLiveAnywhere(ctx context.Context, sid string) bool {
 func (s *Server) resumeHosts(ctx context.Context, mr musterRoute) []string {
 	var out []string
 	for _, h := range s.ext.Mirror.Hosts(ctx) {
-		if !h.Online || !h.ResumeSpawn {
+		if !h.Online || !h.ResumesSession(mr.origin.Session) {
 			continue
 		}
 		if mr.host != "" && h.Host != mr.host {
@@ -153,7 +153,7 @@ func (s *Server) startMailResume(ctx context.Context, p plugins.Plugin, m plugin
 		s.logger.Printf("mail resume: %s: the sender may not resume a session; to the chief", who)
 		return false
 	}
-	if !mirror.ValidClaudeSession(sid) {
+	if !mirror.ValidMCPCaller(sid) {
 		return false
 	}
 	if s.sessionLiveAnywhere(ctx, sid) {
@@ -162,7 +162,7 @@ func (s *Server) startMailResume(ctx context.Context, p plugins.Plugin, m plugin
 	}
 	hosts := s.resumeHosts(ctx, mr)
 	if len(hosts) == 0 {
-		where := "no online host offers resumes (-resume-spawn)"
+		where := "no online host offers resumes of its kind (-resume-spawn)"
 		if mr.host != "" {
 			where = "its host " + mr.host + " is offline or does not offer resumes (-resume-spawn)"
 		}

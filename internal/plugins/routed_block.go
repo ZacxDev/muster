@@ -32,18 +32,26 @@ const (
 	RoutedByRule    = "muster, because it matches a routing rule your owner approved for this session"
 	RoutedByRedraft = "muster, because the plugin refused the reply you wrote to it"
 	RoutedByPR      = "muster, because this session created or pushed the pull request the message is about"
+	// RoutedByConversation: RouteViaConversation's.
+	RoutedByConversation = "muster, because it continues a conversation this session is in"
+	// RoutedBySession is who routed a request one of the owner's own mirrored
+	// sessions sent (internal/api session_route_tools.go): that session.
+	RoutedBySession = "another of your owner's own sessions"
 )
 
 // RoutedVia is who a routed block names as its router, in a person's terms.
 type RoutedVia string
 
 const (
-	RoutedViaChief   RoutedVia = "chief"
-	RoutedViaOwner   RoutedVia = "owner"
-	RoutedViaThread  RoutedVia = "thread"
-	RoutedViaRule    RoutedVia = "rule"
-	RoutedViaRedraft RoutedVia = "redraft"
-	RoutedViaPR      RoutedVia = "pr"
+	RoutedViaChief        RoutedVia = "chief"
+	RoutedViaOwner        RoutedVia = "owner"
+	RoutedViaThread       RoutedVia = "thread"
+	RoutedViaRule         RoutedVia = "rule"
+	RoutedViaRedraft      RoutedVia = "redraft"
+	RoutedViaPR           RoutedVia = "pr"
+	RoutedViaConversation RoutedVia = "conversation"
+	// RoutedViaSession: a request another of the owner's sessions sent.
+	RoutedViaSession RoutedVia = "session"
 )
 
 // The kinds of item a routed block carries.
@@ -77,6 +85,18 @@ var (
 	routedSourceRE = regexp.MustCompile(`^, plugin message_id [0-9]+ from (.*?)\. `)
 	routedTaskRE   = regexp.MustCompile(`^, task #([0-9]+)\. `)
 	routedRequest  = RoutedPrefacePrefix + RoutedByChief + ", relaying a request your owner typed in its chat: route_id "
+	// RoutedApprovedRequest opens the block of a route a chief's card proposed
+	// and the owner approved, which muster sent (internal/api
+	// ask_answer_authority.go): a request too.
+	RoutedApprovedRequest = RoutedPrefacePrefix + RoutedByChief + ", sending a request your owner approved on its card: route_id "
+	// RoutedCallInvite opens the block of a call-invite route (internal/api
+	// call_invite.go): muster's fixed prompt inviting the session into an HQ
+	// call, with the chief's reason as its body. A request too.
+	RoutedCallInvite = RoutedPrefacePrefix + RoutedByChief + ", inviting this session into a call: route_id "
+	// RoutedSessionRequest opens the block of a request one of the owner's
+	// own mirrored sessions sent (internal/api session_route_tools.go): a
+	// request too, by another session rather than the chief.
+	RoutedSessionRequest = RoutedPrefacePrefix + RoutedBySession + ", relaying a request: route_id "
 )
 
 // ParseRoutedBlock reads text back as a routed block muster pasted: ok only
@@ -93,14 +113,17 @@ func ParseRoutedBlock(text string) (RoutedBlock, bool) {
 	var out RoutedBlock
 	rest := strings.TrimPrefix(b.Preface, RoutedPrefacePrefix)
 	switch {
-	case strings.HasPrefix(b.Preface, routedRequest):
+	case strings.HasPrefix(b.Preface, routedRequest), strings.HasPrefix(b.Preface, RoutedApprovedRequest),
+		strings.HasPrefix(b.Preface, RoutedCallInvite):
 		out.Via, out.Kind = RoutedViaChief, RoutedKindRequest
+	case strings.HasPrefix(b.Preface, RoutedSessionRequest):
+		out.Via, out.Kind = RoutedViaSession, RoutedKindRequest
 	default:
 		for _, v := range []struct {
 			by  string
 			via RoutedVia
 		}{{RoutedByChief, RoutedViaChief}, {RoutedByOwner, RoutedViaOwner}, {RoutedByThread, RoutedViaThread},
-			{RoutedByRule, RoutedViaRule}, {RoutedByRedraft, RoutedViaRedraft}, {RoutedByPR, RoutedViaPR}} {
+			{RoutedByRule, RoutedViaRule}, {RoutedByRedraft, RoutedViaRedraft}, {RoutedByPR, RoutedViaPR}, {RoutedByConversation, RoutedViaConversation}} {
 			if strings.HasPrefix(rest, v.by+": route_id ") {
 				out.Via = v.via
 				rest = strings.TrimPrefix(rest, v.by+": ")

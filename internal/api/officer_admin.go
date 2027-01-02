@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
+	"github.com/ZacxDev/muster/internal/officers/metrics"
 )
 
 // ---------------------------------------------------------------------------
@@ -21,18 +23,23 @@ import (
 //
 //	GET    /api/officers/types                       the caller's types (no charters)
 //	GET    /api/officers/types/{key}                 one type, charter included
-//	PUT    /api/officers/types/{key}                 {name, charter, policy?} create or replace
+//	PUT    /api/officers/types/{key}                 {name, charter, policy} create or replace (policy.starter_prompts required)
 //	DELETE /api/officers/types/{key}                 409 while an officer names it
 //	GET    /api/officers/defs                        the caller's officers
 //	PUT    /api/officers/defs/{officer}              {enabled?, mode?, escalate_to?} create or replace
 //	DELETE /api/officers/defs/{officer}              409 while it has items or schedules
+//	                                                 ?with_history=true: 403, naming the officer's page (a
+//	                                                 token is never a fresh sign-in; officer_delete_history.go)
+//	PUT    /api/officers/defs/{officer}/ask-contract {mode?: warn|refuse, no_answer_default?: auto|on|off} (officer_ask_contract.go)
 //	GET    /api/officers/defs/{officer}/items        ?status=&limit=
 //	POST   /api/officers/defs/{officer}/items        {kind, subject_key, payload?, tier?, priority?, not_before?}
 //	POST   /api/officers/defs/{officer}/items/{id}/resolve   {outcome, summary}
+//	GET    /api/officers/defs/{officer}/scoreboard   ?weeks=N: its progress scoreboard (officer_scoreboard.go)
+//	POST   /api/officers/defs/{officer}/scoreboard/baseline   re-baseline: a new baseline row per KPI
 //	GET    /api/officers/defs/{officer}/schedules    the officer's cron schedules
 //	PUT    /api/officers/defs/{officer}/schedules/{name}   {cron, kind, subject_key, payload?, tier?, priority?, skip_if_live?, enabled?}
 //	DELETE /api/officers/defs/{officer}/schedules/{name}
-//	GET    /api/officers/defs/{officer}/contacts     ?venue=&label=&flag=&handle_prefix=&limit=
+//	GET    /api/officers/defs/{officer}/contacts     ?venue=&label=&flag=&handle_prefix=&engaged_since=&engaged_before=&limit=
 //	GET    /api/officers/defs/{officer}/contacts/{venue}/{handle}
 //	PUT    /api/officers/defs/{officer}/contacts/{venue}/{handle}/flags   {dnc?, bot?, hostile?}
 //
@@ -67,10 +74,14 @@ func (s *Server) registerOfficerAdminRoutes(mux Mux) {
 	mux.HandleFunc("GET "+officerAdminPrefix+"/defs", h(s.handleOfficerDefs))
 	mux.HandleFunc("PUT "+officerAdminPrefix+"/defs/{officer}", h(s.handleOfficerDefPut))
 	mux.HandleFunc("DELETE "+officerAdminPrefix+"/defs/{officer}", h(s.handleOfficerDefDelete))
+	mux.HandleFunc("PUT "+officerAdminPrefix+"/defs/{officer}/ask-contract", h(s.handleOfficerAskContractPut))
 	mux.HandleFunc("GET "+officerAdminPrefix+"/defs/{officer}/items", h(s.handleOfficerItems))
 	mux.HandleFunc("POST "+officerAdminPrefix+"/defs/{officer}/items", h(s.handleOfficerItemEnqueue))
 	mux.HandleFunc("POST "+officerAdminPrefix+"/defs/{officer}/items/{id}/resolve", h(s.handleOfficerItemResolve))
 	mux.HandleFunc("GET "+officerAdminPrefix+"/defs/{officer}/usage", h(s.handleOfficerUsage))
+	mux.HandleFunc("GET "+officerAdminPrefix+"/defs/{officer}/scoreboard", h(s.handleOfficerScoreboard))           // officer_scoreboard.go
+	mux.HandleFunc("POST "+officerAdminPrefix+"/defs/{officer}/scoreboard/baseline", h(s.handleOfficerRebaseline)) // officer_scoreboard.go
+	s.registerOfficerProgressRoutes(mux)                                                                           // the page's Reset, officer_progress.go
 	mux.HandleFunc("GET "+officerAdminPrefix+"/defs/{officer}/schedules", h(s.handleOfficerSchedules))
 	mux.HandleFunc("PUT "+officerAdminPrefix+"/defs/{officer}/schedules/{name}", h(s.handleOfficerSchedulePut))
 	mux.HandleFunc("DELETE "+officerAdminPrefix+"/defs/{officer}/schedules/{name}", h(s.handleOfficerScheduleDelete))
@@ -157,16 +168,74 @@ func (s *Server) handleOfficerTypePut(w http.ResponseWriter, r *http.Request) {
 	if !s.decodeAdmin(w, r, &in) {
 		return
 	}
-	t, err := s.officerStore.PutTypeReturning(r.Context(), adminOwner(r), builtin.Type{Key: r.PathValue("key"), Name: in.Name, Charter: in.Charter, Policy: in.Policy})
+	// 🔴 A PUT IS THE TYPE'S SOURCE PUSHING IT (builtin.CharterSourcePut):
+	// its charter is recorded as the one last pushed, so a change made in
+	// muster since (an approved proposal, a revert) shows as differing from
+	// it on the officer's page.
+	t, field, err := s.putOfficerType(r.Context(), adminOwner(r), builtin.Type{Key: r.PathValue("key"), Name: in.Name, Charter: in.Charter, Policy: in.Policy,
+		Source: builtin.CharterSourcePut})
+	if field != "" {
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "field": field})
+		return
+	}
 	if err != nil {
 		s.adminStoreErr(w, "type", err)
 		return
 	}
-	s.logger.Printf("officers: user %d put officer type %s (charter version %d)", adminOwner(r), t.Key, t.CharterVersion)
-	// A new charter version is summarised in the background.
-	s.kickCharterSummaries()
 	t.Charter = "" // the caller has it; the answer is the version
 	s.writeJSON(w, http.StatusOK, t)
+}
+
+// putOfficerType is THE write of an officer type's charter, name and policy
+// that PUT /api/officers/types/{key} makes — and the one an approved
+// proposal and a revert make too (officer_instructions.go): the policy's
+// validation, the store's version bump and history (builtin.Store.PutType,
+// migration 0254), the log line and the summary kick. field names the policy
+// field a refusal is about ("" for none: err is then the store's).
+//
+// A compare-and-set write (t.IfVersion > 0: an Apply or a Revert) writes the
+// type's CURRENT name and policy back unchanged — the store refuses it
+// otherwise — so it replaces no policy, and the policy's rules (asked of a
+// type created or its policy replaced, never of one only read: starters.go)
+// are not asked again; its charter is checked instead (builtin.CheckCharter,
+// the page Save's rule).
+func (s *Server) putOfficerType(ctx context.Context, owner int64, t builtin.Type) (builtin.TypeInfo, string, error) {
+	if t.IfVersion > 0 {
+		if err := builtin.CheckCharter(t.Charter); err != nil {
+			return builtin.TypeInfo{}, "", err
+		}
+		// An officer's proposed text is held to the propose path's rule too
+		// (builtin.CheckProposedText): nothing its owner could not see.
+		if t.Source == builtin.CharterSourceProposal {
+			if builtin.CheckProposedText("the suggested instructions", t.Charter) != nil {
+				return builtin.TypeInfo{}, "", fmt.Errorf("%w: the suggested instructions contain a hidden character, so they cannot be applied. Nothing changed", builtin.ErrInvalid)
+			}
+		}
+	} else {
+		// A type is never created or replaced without its starter prompts
+		// (builtin.CheckStarterPrompts): a type stored before them still runs.
+		if err := builtin.CheckStarterPrompts(t.Policy); err != nil {
+			return builtin.TypeInfo{}, builtin.PolicyStarterPrompts, err
+		}
+		// …nor with kpis that are not registry metrics (metrics.CheckKPIs).
+		if err := metrics.CheckKPIs(t.Policy); err != nil {
+			return builtin.TypeInfo{}, metrics.PolicyKPIs, err
+		}
+	}
+	out, err := s.officerStore.PutTypeReturning(ctx, owner, t)
+	if err != nil {
+		return builtin.TypeInfo{}, "", err
+	}
+	// owner is the type's owner (a team's id in team scope), not the person:
+	// that is t.By, when one is named.
+	by := ""
+	if t.By > 0 {
+		by = fmt.Sprintf(", by user %d", t.By)
+	}
+	s.logger.Printf("officers: owner %d's officer type %s written (charter version %d, source %q%s)", owner, out.Key, out.CharterVersion, t.Source, by)
+	// A new charter version is summarised in the background.
+	s.kickCharterSummaries()
+	return out, "", nil
 }
 
 func (s *Server) handleOfficerTypeDelete(w http.ResponseWriter, r *http.Request) {
@@ -256,6 +325,10 @@ func (s *Server) handleOfficerDefPut(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleOfficerDefDelete(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("officer")
+	if withHistory, _ := strconv.ParseBool(r.URL.Query().Get(officerDeleteHistoryField)); withHistory {
+		s.refuseHistoryDeleteOffPage(w, id) // officer_delete_history.go
+		return
+	}
 	if err := s.officerStore.DeleteDef(r.Context(), adminOwner(r), id); err != nil {
 		s.adminStoreErr(w, "officer", err)
 		return
@@ -265,13 +338,32 @@ func (s *Server) handleOfficerDefDelete(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleOfficerItems(w http.ResponseWriter, r *http.Request) {
+	s.writeOfficerItems(w, r, adminOwner(r), r.PathValue("officer"), 0, 0)
+}
+
+// writeOfficerItems answers owner's officer's items as ?status=&limit= ask:
+// GET …/defs/{officer}/items, and an officer-relay key's GET
+// /api/token-relay/items and /queue (token_relay.go) — ONE reader, so the
+// key's JSON is the admin route's. relayKey > 0 narrows it to the items that
+// key queued (its /queue read); 0 lists every item. maxLimit > 0 clamps
+// ?limit= (absent or larger) to it; 0 leaves the store's own bound (500).
+func (s *Server) writeOfficerItems(w http.ResponseWriter, r *http.Request, owner int64, officer string, relayKey int64, maxLimit int) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if maxLimit > 0 && (limit <= 0 || limit > maxLimit) {
+		limit = maxLimit
+	}
 	status := r.URL.Query().Get("status")
 	if status != "" && !validItemStatus(status) {
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "status must be one of " + strings.Join(officers.ItemStatuses, ", ")})
 		return
 	}
-	list, err := s.officerStore.ListItems(r.Context(), adminOwner(r), r.PathValue("officer"), status, limit)
+	var list []json.RawMessage
+	var err error
+	if relayKey > 0 {
+		list, err = s.officerStore.ListRelayItems(r.Context(), owner, officer, relayKey, status, limit)
+	} else {
+		list, err = s.officerStore.ListItems(r.Context(), owner, officer, status, limit)
+	}
 	if err != nil {
 		s.adminStoreErr(w, "officer", err)
 		return

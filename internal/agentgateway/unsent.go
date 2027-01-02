@@ -35,6 +35,15 @@ type unresolved struct{ err error }
 func (u unresolved) Error() string { return u.err.Error() }
 func (u unresolved) Unwrap() error { return u.err }
 
+// NotSent is a turn refused BEFORE anything was typed by a runtime that is not
+// the gateway: the chief on a host (internal/api chief_host_turns.go), whose
+// turn is a paste into its window and is refused while the host does not
+// report that window idle in the recorded conversation. Reason is one of the
+// Unsent* names ([UnsentBusy], [UnsentNotReady]); Why is the prose.
+type NotSent struct{ Reason, Why string }
+
+func (e *NotSent) Error() string { return "not sent (" + e.Reason + "): " + e.Why }
+
 // Unsent names a [Gateway.Send] failure that PROVES nothing was pasted into the
 // agent's session, or "" for success and for every failure that does not prove it.
 // Every deliverer of an UNSOLICITED turn reads this one rule: plugin messages
@@ -52,7 +61,8 @@ func (u unresolved) Unwrap() error { return u.err }
 //     (unless the menu is stale — parked since before a newer usable reading, internal/limitpark).
 //     A rate-limited turn that WAS pasted is a 429 and is not read here;
 //   - a dial error is a connection that was never opened, so no byte of the request left;
-//   - a [Gateway.Resolve] failure, from a turn that resolves its agent itself, contacted nothing.
+//   - a [Gateway.Resolve] failure, from a turn that resolves its agent itself, contacted nothing;
+//   - a [NotSent]: a host chief's paste refused before anything was typed (its Reason).
 //
 // None of those is read on a tool turn's SECOND or later request
 // ([agents.PastFirstRequest]): request 1 was answered and its tools dispatched, so
@@ -76,6 +86,11 @@ func Unsent(err error) string {
 	var ur unresolved
 	if errors.As(err, &ur) {
 		return UnsentUnresolved
+	}
+	// A host chief's paste refused before anything was typed (NotSent).
+	var ns *NotSent
+	if errors.As(err, &ns) {
+		return ns.Reason
 	}
 	var rt *agents.RuntimeError
 	if errors.As(err, &rt) {

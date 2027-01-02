@@ -6,6 +6,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/users"
 )
 
@@ -77,6 +78,17 @@ func (s *Server) agentByToken(ctx context.Context, token string) (agents.Agent, 
 	return s.ext.Agents.GetByHooksToken(authz.System(ctx), token)
 }
 
+// contentAuthorByToken resolves a host dispatch's content-author launch token
+// (content_policies.go requireContentAuthor) to its live row, for the agent
+// door of content sets. 🔴 UNDER authz.System FOR THIS ONE STORE CALL, as
+// agentByToken: the token is the credential and the row it names says who the
+// request acts as, so no principal exists yet to read it under. Nothing read
+// is handed on but the row's owner, dispatch, host and task. One entry in the
+// System ledger (internal/authz/ledger_test.go).
+func (s *Server) contentAuthorByToken(ctx context.Context, ps *plugins.PGStore, token string) (plugins.HostContentAuthor, error) {
+	return ps.ContentAuthorByToken(authz.System(ctx), token)
+}
+
 // agentPrincipal is the principal a request authenticated by agent a acts as,
 // or false when the row names no owner (see agentOwnerID).
 func (s *Server) agentPrincipal(ctx context.Context, a agents.Agent, via authz.Via) (authz.Principal, bool) {
@@ -142,7 +154,7 @@ func (s *Server) principalFor(ctx context.Context, uid int64, via authz.Via) aut
 	if a.Team {
 		return teamActingPrincipal(uid, via)
 	}
-	return authz.Principal{UserID: uid, Role: a.Role, Via: via, Teams: a.Teams}
+	return authz.Principal{UserID: uid, Role: a.Role, Via: via, Teams: a.Teams, Guest: a.Guest}
 }
 
 // teamActingPrincipal is THE TEAM ACTING PRINCIPAL (team sharing phase 4,
@@ -214,6 +226,11 @@ func (s *Server) admit(w http.ResponseWriter, r *http.Request, next http.Handler
 	if s.refusePluginTokenElsewhere(w, r, p.Via) {
 		return
 	}
+	// A preview chat token opens the chat's own routes and nothing else
+	// (preview_chat.go).
+	if s.refusePreviewChatTokenElsewhere(w, r, p.Via) {
+		return
+	}
 	// A device credential opens the device tier and nothing else (devices.go).
 	if s.refuseDeviceTokenElsewhere(w, r, p.Via) {
 		return
@@ -239,7 +256,16 @@ func (s *Server) admit(w http.ResponseWriter, r *http.Request, next http.Handler
 		s.writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": AccountUnreadableRefusal})
 		return
 	}
+	// 🔴 A GUEST ACCOUNT IS SERVED guestRoutes AND NOTHING ELSE
+	// (session_guest.go), at every door: 404 for any other route.
+	if s.refuseGuestElsewhere(w, r, p) {
+		return
+	}
 	r = r.WithContext(authz.WithPrincipal(r.Context(), p))
+	// A tap on a push: its record's first open (push_log.go). Here, where
+	// every door's principal passes, so no route can serve a push's url
+	// without it.
+	s.notePushOpen(r, p)
 	if s.principalProbe != nil {
 		s.principalProbe(r)
 	}

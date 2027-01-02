@@ -167,10 +167,10 @@ type ToolResult = { isError: boolean; body: Record<string, unknown> };
 // already be open, and returns once the answer is recorded. The card's form
 // posts through htmx (200 with the card settled in place, no navigation:
 // asks_feed.go asksCardRequest, asks_done.go), so
-// the page never leaves /attention and a waitForURL there settles at once;
+// the page never leaves /asks and a waitForURL there settles at once;
 // the answer's own response is the signal that the link is live.
 async function approveLink(p: Page, askID: number) {
-  const posted = p.waitForResponse((r) => new URL(r.url()).pathname === `/attention/asks/${askID}/answer` && r.request().method() === 'POST');
+  const posted = p.waitForResponse((r) => new URL(r.url()).pathname === `/asks/asks/${askID}/answer` && r.request().method() === 'POST');
   await p.locator(`#ask-${askID}`).getByRole('button', { name: 'Approve link', exact: true }).click();
   expect((await posted).status(), 'the approval is taken (200, the settled card)').toBe(200);
 }
@@ -267,13 +267,14 @@ const probe = (page: Page) =>
 test('an agent publishes a page, the owner approves its link, a stranger answers it, and the agent reads the answers', async ({ page, browser }) => {
   test.setTimeout(180_000);
 
-  // The instance's branding, set by the admin on Account (the stranger's shell
+  // The instance's branding, set by the admin on Server appearance (the stranger's shell
   // draws it).
   await signIn(page, origin);
-  await page.goto(origin + '/account#branding');
+  await page.goto(origin + '/account/appearance#branding');
   await page.fill('#branding-name', BRAND);
   await page.setInputFiles('#branding-logo', { name: 'logo.png', mimeType: 'image/png', buffer: PNG });
-  await Promise.all([page.waitForURL(origin + '/account?branding=saved#branding'), page.click('#branding-save')]);
+  await Promise.all([page.waitForURL(origin + '/account/appearance?branding=saved#branding'), page.click('#branding-save')]);
+  await page.goto(origin + '/account');
   // The ask flow is an owner who turned OFF "Let my agents share pages
   // without asking" (Account → Pages; on is every user's default): the owner
   // turns it off here, through the switch, and that is checked, not assumed.
@@ -300,7 +301,7 @@ test('an agent publishes a page, the owner approves its link, a stranger answers
   const url = req.body.url as string;
   expect(url, JSON.stringify(req.body)).toMatch(new RegExp(`^${origin}/s/[A-Za-z0-9_-]{43}$`));
   expect((await page.request.get(url, { maxRedirects: 0 })).status()).toBe(404);
-  await page.goto(origin + '/attention');
+  await page.goto(origin + '/asks');
   const card = page.locator(`#ask-${askID}`);
   // The page by its title, in words; the page one tap away on the card,
   // never an address in its text.
@@ -402,6 +403,9 @@ test('an agent publishes a page, the owner approves its link, a stranger answers
   // 8. Republish: the SAME link shows version 2.
   const up = await call('page_update', { page_id: pageID, blocks: [{ type: 'markdown', text: 'Thanks — this is version two.' }] });
   expect(up.body.version).toBe(2);
+  // The stranger typed into the page (step 3), so their open copy asks rather
+  // than reloads; the answer to a fresh visit is version 2.
+  await expect(sp.locator('[data-live-note]')).toContainText('This page was updated.', { timeout: 15_000 });
   await sp.goto(url);
   await expect(frame.locator('main')).toContainText('this is version two');
 
@@ -410,8 +414,9 @@ test('an agent publishes a page, the owner approves its link, a stranger answers
   // (An older version's ⋯ holds "Make current".)
   await page.getByRole('button', { name: 'More for version 1' }).click();
   await Promise.all([page.waitForURL(origin + `/pages/${pageID}`), page.locator('[data-version="1"] [data-version-current]').click()]);
-  await sp.goto(url);
-  await expect(frame.locator('h1')).toHaveText('Pick your launch date');
+  // The stranger's open page follows it by itself. (A goto here would race that
+  // reload, and be aborted by it.)
+  await expect(frame.locator('h1'), 'the open page followed the rollback').toHaveText('Pick your launch date', { timeout: 15_000 });
 
   // 10. Revoke: the link 404s at once.
   await Promise.all([page.waitForURL(origin + `/pages/${pageID}`), page.locator('[data-link-state="live"] [data-link-revoke]').click()]);
@@ -560,7 +565,7 @@ test('a mirrored session attaches a 2 MB image and a 2 MB video from its working
   const req = await call('page_share_request', { page_id: pageID, reason: 'to pick a creative' });
   expect(req.isError, JSON.stringify(req.body)).toBe(false);
   const url = req.body.url as string;
-  await page.goto(origin + '/attention');
+  await page.goto(origin + '/asks');
   await approveLink(page, req.body.ask_id as number);
   const stranger = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const sp = await stranger.newPage();
@@ -613,6 +618,57 @@ test('a page renders at once and fills in an asset when it arrives', async ({ pa
   expect(await still.getAttribute('src')).toMatch(/^blob:/);
   await expect(still).not.toHaveAttribute('data-muster-asset', /.*/);
   await page.unroute('**/assets/**');
+});
+
+// A PAGE'S CODE ASSETS (asset.go, docs/pages.md "Assets"): a JavaScript asset
+// named by <script src="asset:…"> runs in its place, IN ORDER with the page's
+// own inline scripts (one before it sees nothing of it, one after sees what it
+// defined), and a CSS asset named by <link rel="stylesheet"> applies; the
+// page's script reads a data asset's bytes with muster.assetBytes and its
+// {url, type, size} with muster.asset. The frame's policy is unchanged: no
+// blob: script or style source is needed. And the asset's own address, opened
+// as a page, is refused.
+test('a page runs its script and stylesheet assets in order, and reads a data asset', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page, origin);
+  fs.writeFileSync(path.join(workDir, 'lib.js'), 'window.LIB = { answer: 42 };\ndocument.body.dataset.order = (document.body.dataset.order || "") + "lib,";\n');
+  fs.writeFileSync(path.join(workDir, 'look.css'), '#painted { color: rgb(1, 2, 3); }\n');
+  fs.writeFileSync(path.join(workDir, 'points.json'), '{"points":[1,2,3]}');
+  const created = await call('page_create', { title: 'Code assets ' + stamp, blocks: [{ type: 'markdown', text: 'Loading code.' }] });
+  expect(created.isError, JSON.stringify(created.body)).toBe(false);
+  const pageID = created.body.page_id as number;
+  const refs: Record<string, string> = {};
+  for (const file of ['lib.js', 'look.css', 'points.json']) {
+    const up = await call('page_asset_upload', { page_id: pageID, path: file });
+    expect(up.isError, JSON.stringify(up.body)).toBe(false);
+    refs[file] = up.body.ref as string;
+  }
+  expect(refs['lib.js']).toMatch(/^asset:[A-Za-z0-9_-]{22}$/);
+  // The data asset is named by its whole ref, asset:<id>, in the page's
+  // script: that is what makes it one of the version's assets.
+  const dataRef = refs['points.json'];
+  const html =
+    '<link rel="stylesheet" href="' + refs['look.css'] + '"><p id="painted">painted</p>' +
+    '<script>document.body.dataset.order = (document.body.dataset.order || "") + "before:" + (typeof window.LIB) + ",";</script>' +
+    '<script src="' + refs['lib.js'] + '"></script>' +
+    '<script>document.body.dataset.order += "after:" + window.LIB.answer + ",";' +
+    'muster.assetBytes("' + dataRef + '").then(function (b) { document.body.dataset.points = JSON.parse(new TextDecoder().decode(b)).points.join("+"); });' +
+    'muster.asset("' + dataRef + '").then(function (a) { document.body.dataset.meta = a.type + "|" + a.size + "|" + a.url.slice(0, 5); });</script>';
+  const upd = await call('page_update', { page_id: pageID, blocks: [{ type: 'html', html }] });
+  expect(upd.isError, JSON.stringify(upd.body)).toBe(false);
+
+  await page.goto(origin + `/pages/${pageID}/view`);
+  const frame = page.frameLocator('iframe#page');
+  const body = frame.locator('body');
+  await expect(body).toHaveAttribute('data-order', 'before:undefined,lib,after:42,');
+  await expect(frame.locator('#painted')).toHaveCSS('color', 'rgb(1, 2, 3)');
+  await expect(body).toHaveAttribute('data-points', '1+2+3');
+  await expect(body).toHaveAttribute('data-meta', 'application/json|18|blob:');
+
+  // The script asset's own address, opened as a page: refused, never run.
+  const js = refs['lib.js'].slice('asset:'.length);
+  const opened = await page.goto(origin + `/pages/${pageID}/versions/2/assets/${js}`);
+  expect(opened?.status()).toBe(403);
 });
 
 // The owner's two Pages screens settle without layout shift (cls.spec.ts
@@ -850,7 +906,9 @@ for (const vp of [
       // 2. The chip opens the popover; Escape closes it.
       const chip = page.locator('[data-version-chip]');
       const pop = page.locator('#page-versions');
-      await expect(chip).toHaveText('v2 ▾');
+      await expect(chip).toHaveText('v2');
+      // Text and a small chevron: no pill, no border, no fill.
+      expect(await chip.evaluate((e) => { const c = getComputedStyle(e); return [c.borderTopWidth, c.backgroundColor, e.querySelectorAll('svg').length]; })).toEqual(['0px', 'rgba(0, 0, 0, 0)', 1]);
       await expect(chip).toHaveAttribute('aria-expanded', 'false');
       await chip.click();
       await expect(chip).toHaveAttribute('aria-expanded', 'true');
@@ -879,7 +937,7 @@ for (const vp of [
       await chip.click();
       await Promise.all([page.waitForURL(origin + `/pages/${pageID}/view?v=1`), pop.locator('[data-version-link="1"]').click()]);
       await expect(frame.locator('h1')).toHaveText('version one');
-      await expect(chip).toHaveText('v1 ▾');
+      await expect(chip).toHaveText('v1');
 
       // 4. The owner submits from it, confirms in muster's bar: "Sent",
       // recorded as theirs, at version 1. (The page's send on load asks
@@ -1480,7 +1538,7 @@ for (const vp of ROUND_VIEWPORTS) {
       await page.goto(origin + `/pages/${id}/view`);
       const a0 = frame.locator('[data-muster-component="a0"]');
       await a0.getByRole('button', { name: 'Approve' }).click();
-      await expect(a0.locator('[data-muster-status]')).toHaveText('Sent. Thank you.');
+      await expect(a0.locator('[data-muster-status]')).toHaveText('Sent: Approve.');
       await expect(confirmBar(page), 'a script-free page drew the bar').toHaveCount(0);
       expect(await rowsOf(id)).toBe(1);
       const read = await call('page_responses', { page_id: id });
@@ -1490,7 +1548,7 @@ for (const vp of ROUND_VIEWPORTS) {
       // Sending the LAST ask moves nowhere (nothing after it), and an ask
       // already sent is skipped: send a1, then q1 — focus does not go back to a1.
       await frame.locator('[data-muster-component="a1"]').getByRole('button', { name: 'Approve' }).click();
-      await expect(frame.locator('[data-muster-component="a1"] [data-muster-status]')).toHaveText('Sent. Thank you.');
+      await expect(frame.locator('[data-muster-component="a1"] [data-muster-status]')).toHaveText('Sent: Approve.');
       await frame.locator('[data-muster-component="q1"] textarea').fill('late note');
       await frame.locator('[data-muster-component="q1"]').getByRole('button', { name: 'Send note' }).click();
       await expect(frame.locator('[data-muster-component="q1"] [data-muster-status]')).toHaveText('Sent. Thank you.');
@@ -1553,7 +1611,7 @@ for (const vp of ROUND_VIEWPORTS) {
       // does nothing: "a second press" below.)
       await page.waitForTimeout(700);
       await page.keyboard.press('Space');
-      await expect(frame.locator('[data-muster-component="a1"] [data-muster-status]')).toHaveText('Sent. Thank you.');
+      await expect(frame.locator('[data-muster-component="a1"] [data-muster-status]')).toHaveText('Sent: Approve.');
       await expect(confirmBar(page)).toHaveCount(0);
       const fenced = (await call('page_responses', { page_id: id })).body.responses as string;
       expect(fenced).toContain('"component":"c1","data":{"choices":["Tuesday"]}');
@@ -1583,7 +1641,7 @@ for (const vp of ROUND_VIEWPORTS) {
       await expect(frame.locator('#b-out')).toHaveText('refused:Not sent');
       expect(await rowsOf(id)).toBe(0);
       // Where it sits: bottom-centre on a desktop, a full-width sheet on a
-      // phone — either way just above the Feedback pill's row (feedback.go).
+      // phone — either way at the bottom.
       await q1.locator('input[name="answer"]').fill('first');
       await q1.getByRole('button', { name: 'Send answer' }).click();
       await expect(bar).toBeVisible();
@@ -1647,7 +1705,7 @@ const AUDIT_TWO = [
   { type: 'approval', id: 'a2', label: 'Second?' },
 ];
 for (const vp of ROUND_VIEWPORTS) {
-  test(`at ${vp.name}, only a plain Enter in the bar confirms: Enter in Feedback, on the chip, modified or after typing records nothing (audit 🔴-1)`, async ({ browser }) => {
+  test(`at ${vp.name}, only a plain Enter in the bar confirms: Enter on the chip, modified or after typing records nothing (audit 🔴-1)`, async ({ browser }) => {
     await asOwner(browser, vp, async (page) => {
       const frame = pageButton(page);
       const pg = await call('page_create', { title: 'Bar focus ' + vp.name + ' ' + stamp, blocks: BAR_BLOCKS });
@@ -1672,19 +1730,6 @@ for (const vp of ROUND_VIEWPORTS) {
           await page.locator('[data-version-chip]').focus();
           await page.keyboard.press('Enter');
         }],
-        ['Shift+Enter in Feedback', async () => {
-          await page.locator('[data-feedback-text]').focus();
-          await page.keyboard.press('Shift+Enter');
-        }],
-        ['Ctrl+Enter in Feedback', async () => {
-          await page.locator('[data-feedback-text]').focus();
-          await page.keyboard.press('Control+Enter');
-        }],
-        ['letters then Enter in Feedback', async () => {
-          await page.locator('[data-feedback-text]').focus();
-          await page.keyboard.type('abc');
-          await page.keyboard.press('Enter');
-        }],
         ['Shift+Enter in the bar', async () => { await bar.focus(); await page.keyboard.press('Shift+Enter'); }],
         ['Ctrl+Enter in the bar', async () => { await bar.focus(); await page.keyboard.press('Control+Enter'); }],
         ['letters then Enter in the bar', async () => { await bar.focus(); await page.keyboard.type('abc'); await page.keyboard.press('Enter'); }],
@@ -1699,10 +1744,6 @@ for (const vp of ROUND_VIEWPORTS) {
         }]),
       ];
       for (const [what, act] of cases) {
-        if (what.includes('Feedback') && !(await page.locator('[data-feedback-text]').isVisible())) {
-          if (await page.locator('#page-versions').isVisible()) await page.locator('[data-versions-scrim]').click({ position: { x: 5, y: 300 } });
-          await page.locator('[data-feedback-pill]').click();
-        }
         await open();
         const before = posts.length;
         await act();
@@ -1746,7 +1787,7 @@ for (const vp of ROUND_VIEWPORTS) {
         return ms < 400;
       };
       await page.keyboard.press('Enter');
-      await expect(a1.locator('[data-muster-status]')).toHaveText('Sent. Thank you.');
+      await expect(a1.locator('[data-muster-status]')).toHaveText('Sent: Approve.');
       // A second, separate Enter right after focus moved to a2's Approve.
       const t0 = Date.now();
       await expect(a2.getByRole('button', { name: 'Approve' })).toBeFocused();
@@ -1767,7 +1808,7 @@ for (const vp of ROUND_VIEWPORTS) {
       // The control: a press after the window answers it.
       await page.waitForTimeout(700);
       await page.keyboard.press('Enter');
-      await expect(a2.locator('[data-muster-status]')).toHaveText('Sent. Thank you.');
+      await expect(a2.locator('[data-muster-status]')).toHaveText('Sent: Approve.');
       expect(await rowsOf(id)).toBe(2);
     });
   });
@@ -1776,8 +1817,8 @@ for (const vp of ROUND_VIEWPORTS) {
 // Audit round 2. 🟡-A: a bare modifier keydown on a landed text box does
 // not end the landing window, so a double Ctrl+Enter does not also send the
 // next (optional) question empty. 🟡-B: a script opening the bar while the
-// owner types in Feedback leaves the keyboard there; a pause and Enter is a
-// new line in Feedback, never a confirm.
+// owner types in a text field of the shell's own (the page switcher's
+// search) leaves the keyboard there, and what they type stays there.
 const TWO_QUESTIONS = [
   { type: 'question', id: 'q1', label: 'First note' },
   { type: 'question', id: 'q2', label: 'Second note' },
@@ -1819,7 +1860,7 @@ for (const vp of ROUND_VIEWPORTS) {
   });
 
   // A keyboard flow: desktop only (the verdict allows no skipped test).
-  if (!vp.touch) test(`at ${vp.name}, a bar opened while the owner types in Feedback leaves the keyboard there; Enter records nothing (audit 🟡-B)`, async ({ browser }) => {
+  if (!vp.touch) test(`at ${vp.name}, a bar opened while the owner types in the switcher's search leaves the keyboard there; typing records nothing (audit 🟡-B)`, async ({ browser }) => {
     await asOwner(browser, vp, async (page) => {
       const frame = pageButton(page);
       const pg = await call('page_create', { title: 'Typing ' + vp.name + ' ' + stamp, blocks: BAR_BLOCKS });
@@ -1828,23 +1869,23 @@ for (const vp of ROUND_VIEWPORTS) {
       page.on('request', (r) => { if (r.method() === 'POST' && /\/versions\/\d+\/submit$/.test(new URL(r.url()).pathname)) posts.push(r.url()); });
       await page.goto(origin + `/pages/${id}/view`);
       await expect(frame.locator('#b-out')).toHaveText('-');
-      await page.locator('[data-feedback-pill]').click();
-      const fb = page.locator('[data-feedback-text]');
-      await fb.focus();
+      // The switcher's search is the shell's own text field. (Its Enter
+      // opens a card, so this case types letters only.)
+      await page.locator('[data-page-switcher-open]').click();
+      const q = page.locator('[data-page-switcher-search]');
+      await expect(q).toBeFocused();
       await page.keyboard.type('hello');
       // The page's script opens the bar mid-typing.
       await frame.locator('body').evaluate(() => (window as unknown as { sendIt: () => void }).sendIt());
       const bar = confirmBar(page);
       await expect(bar).toBeVisible();
-      await expect.soft(fb, 'the bar took the keyboard from Feedback').toBeFocused();
+      await expect.soft(q, "the bar took the keyboard from the switcher's search").toBeFocused();
       await page.waitForTimeout(700);
       await page.keyboard.type(' more');
       await page.waitForTimeout(700);
-      await page.keyboard.press('Enter');
-      await page.waitForTimeout(400);
-      expect(posts.length, 'Enter in Feedback confirmed the bar').toBe(0);
+      expect(posts.length, "typing in the switcher's search confirmed the bar").toBe(0);
       await expect(bar).toBeVisible();
-      await expect(fb).toHaveValue('hello more\n');
+      await expect(q).toHaveValue('hello more');
       // The control: Tab is not needed — click Send after the window: ONE post.
       await answerConfirm(page, '"by": "script"', true);
       await expect(frame.locator('#b-out')).toHaveText(/^saved:\d+$/);
@@ -1872,10 +1913,10 @@ for (const vp of ROUND_VIEWPORTS) {
       expect(href, 'the button links the mirrored window of the session').toMatch(new RegExp(`^/mirror/view\\?host=${host}&session=[^&]+&window=%40\\d+$`));
       const box = (await sess.boundingBox())!;
       expect(box.height, 'the button fits the slim header').toBeLessThanOrEqual(32);
-      // The tap targets of the header's two buttons (their ::after) are 44px
+      // The tap targets of the header's 30px buttons (their ::after) are 44px
       // tall, and stay INSIDE the 40px header: the whole header's height at
       // their middle is the button, and the page just below it is the page.
-      for (const sel of ['[data-page-session]', '[data-version-chip]']) {
+      for (const sel of ['[data-page-menu]', '[data-page-session]', '[data-version-chip]', '[data-page-share]']) {
         const b = (await page.locator('header ' + sel).boundingBox())!;
         const at = (y: number) => page.evaluate(([px, py, s]) => !!document.elementFromPoint(px as number, py as number)?.closest(s as string), [b.x + b.width / 2, y, sel]);
         for (const y of [1, 20, 39]) expect(await at(y), `${sel}'s target at y=${y}`).toBe(true);
@@ -1983,6 +2024,9 @@ for (const vp of ROUND_VIEWPORTS) {
 }
 
 // --- LINKS IN A PAGE (docs/pages.md#links-in-a-markdown-block) ---
+// (A link to another page is drawn as that page's title:
+// tests/pages-embeds.spec.ts. One to a page that is not there stays the words
+// its author wrote. Both are links, and open as any other.)
 // A markdown block's links are drawn inside the sandboxed frame, which may
 // open no window of its own. A plain click on each — a path naming a muster
 // route and an https address — is sent to the shell, which checks it and opens
@@ -1994,10 +2038,11 @@ test('a plain click on a link in a page opens it in a new tab through the shell,
   const target = await call('page_create', { title: 'Link target ' + stamp, blocks: [{ type: 'markdown', text: 'the target' }] });
   expect(target.isError, JSON.stringify(target.body)).toBe(false);
   const tid = target.body.page_id as number;
+  const none = 1099511627776; // no page has this number
   const ext = 'https://example.com/e2e-page-link-' + stamp;
   const made = await call('page_create', {
     title: 'Links ' + stamp,
-    blocks: [{ type: 'markdown', text: `[to the target](/pages/${tid}/view) · [outside](${ext})` }],
+    blocks: [{ type: 'markdown', text: `[to the target](/pages/${tid}/view) · [to nothing](/pages/${none}/view) · [outside](${ext})` }],
   });
   expect(made.isError, JSON.stringify(made.body)).toBe(false);
   const id = made.body.page_id as number;
@@ -2007,9 +2052,11 @@ test('a plain click on a link in a page opens it in a new tab through the shell,
     const view = origin + `/pages/${id}/view`;
     await page.goto(view);
     const frame = page.frameLocator('iframe#page');
-    const internal = frame.locator('a', { hasText: 'to the target' });
+    const internal = frame.getByRole('link', { name: 'Link target ' + stamp, exact: true });
     await expect(internal).toHaveAttribute('href', `/pages/${tid}/view`);
-    for (const [link, want] of [[internal, origin + `/pages/${tid}/view`], [frame.locator('a', { hasText: 'outside' }), ext]] as const) {
+    const missing = frame.getByRole('link', { name: 'to nothing', exact: true });
+    await expect(missing).toHaveAttribute('href', `/pages/${none}/view`);
+    for (const [link, want] of [[internal, origin + `/pages/${tid}/view`], [missing, origin + `/pages/${none}/view`], [frame.locator('a', { hasText: 'outside' }), ext]] as const) {
       const opened = ctx.waitForEvent('page');
       await link.click();
       const tab = await opened;

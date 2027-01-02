@@ -194,7 +194,7 @@ func TestRouteReplyIsRefusedOnARouteThatIsNotWaiting(t *testing.T) {
 	}
 
 	timedOut := f.route(t, f.deliveredMessage(t, f.owner, f.chief.ID, "route-reply-late"))
-	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET timeout_at = now() - interval '1 minute' WHERE route_id = '`+timedOut+`'`)
+	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET created_at = now() - interval '25 hours', timeout_at = now() - interval '1 minute' WHERE route_id = '`+timedOut+`'`)
 	if n, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || n < 1 {
 		t.Fatalf("the sweep timed out %d (%v)", n, err)
 	}

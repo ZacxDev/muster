@@ -154,7 +154,18 @@ func TestCoverage(t *testing.T) {
 		want  LifecycleCoverage
 	}{
 		"none":         {nil, LifecycleCoverage{}},
-		"whole bucket": {[]lifecycle.Rule{{ID: "a", Status: "Enabled", Expiration: exp}}, LifecycleCoverage{Expire: 1, PagesExpire: 1}},
+		"whole bucket": {[]lifecycle.Rule{{ID: "a", Status: "Enabled", Expiration: exp}}, LifecycleCoverage{Expire: 1, PagesExpire: 1, ContentExpire: 1}},
+		// A rule that would expire an approved content set's media: the
+		// plugin-content/ prefix, one under it, or one its keys start with.
+		// The legacy uploads/plugin-content/ keys are uploads/'s (Expire).
+		"content prefix":           {[]lifecycle.Rule{{ID: "a", Status: "Enabled", Expiration: exp, RuleFilter: lifecycle.Filter{Prefix: "plugin-content/"}}}, LifecycleCoverage{ContentExpire: 1}},
+		"one entry's prefix":       {[]lifecycle.Rule{{ID: "a", Status: "Enabled", Expiration: exp, RuleFilter: lifecycle.Filter{Prefix: "plugin-content/42/"}}}, LifecycleCoverage{ContentExpire: 1}},
+		"a prefix of content":      {[]lifecycle.Rule{{ID: "a", Status: "Enabled", Expiration: exp, RuleFilter: lifecycle.Filter{And: lifecycle.And{Prefix: "plug"}}}}, LifecycleCoverage{ContentExpire: 1}},
+		"p: pages and content":     {[]lifecycle.Rule{{ID: "a", Status: "Enabled", Expiration: exp, Prefix: "p"}}, LifecycleCoverage{PagesExpire: 1, ContentExpire: 1}},
+		"content, abort only":      {[]lifecycle.Rule{{ID: "a", Status: "Enabled", AbortIncompleteMultipartUpload: abort, RuleFilter: lifecycle.Filter{Prefix: "plugin-content/"}}}, LifecycleCoverage{}},
+		"content, disabled":        {[]lifecycle.Rule{{ID: "a", Status: "Disabled", Expiration: exp, RuleFilter: lifecycle.Filter{Prefix: "plugin-content/"}}}, LifecycleCoverage{}},
+		"a sibling of content":     {[]lifecycle.Rule{{ID: "a", Status: "Enabled", Expiration: exp, RuleFilter: lifecycle.Filter{Prefix: "plugin-contents/"}}}, LifecycleCoverage{}},
+		"legacy content (uploads)": {[]lifecycle.Rule{{ID: "a", Status: "Enabled", Expiration: exp, RuleFilter: lifecycle.Filter{Prefix: "uploads/plugin-content/"}}}, LifecycleCoverage{}},
 		// A rule that would expire a shareable page's files: the pages/ prefix,
 		// one under it, or one pages/ keys start with.
 		"pages prefix":        {[]lifecycle.Rule{{ID: "a", Status: "Enabled", Expiration: exp, RuleFilter: lifecycle.Filter{Prefix: "pages/"}}}, LifecycleCoverage{PagesExpire: 1}},

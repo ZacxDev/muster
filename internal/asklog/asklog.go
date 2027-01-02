@@ -17,6 +17,8 @@
 //   - KindAttention: an attention_ask (an ask, never a notice).
 //   - KindOpenCodeQuestion, KindOpenCodePermission: an opencode form or
 //     permission request a mirrored opencode window waits on.
+//   - KindCodexQuestion, KindCodexPermission: a question a mirrored Codex session
+//     posted, or a command its hook holds for the owner.
 //
 // 🔴 TEXT IS REDACTED ON THE WAY IN, BY THE STORE. Every text column passes
 // through redact.Secrets inside PG.Open and PG.Resolve — the one redactor, and
@@ -41,19 +43,22 @@ const (
 	KindAttention          = "attention_ask"
 	KindOpenCodeQuestion   = "opencode_question"
 	KindOpenCodePermission = "opencode_permission"
+	KindCodexQuestion      = "codex_question"
+	KindCodexPermission    = "codex_permission"
 )
 
 // Kinds is every kind, in the order the design lists them.
-var Kinds = []string{KindPlainText, KindAskUserQuestion, KindAttention, KindOpenCodeQuestion, KindOpenCodePermission}
+var Kinds = []string{KindPlainText, KindAskUserQuestion, KindAttention, KindOpenCodeQuestion, KindOpenCodePermission, KindCodexQuestion, KindCodexPermission}
 
-// OpenCodeKinds is the two opencode kinds: an opencode ask is resolved by its
-// prompt id whichever it is.
-var OpenCodeKinds = []string{KindOpenCodeQuestion, KindOpenCodePermission}
+// NamedAskKinds is the kinds a mirrored window names with a prompt id, by which
+// such an ask is resolved whichever kind it is.
+var NamedAskKinds = []string{KindOpenCodeQuestion, KindOpenCodePermission, KindCodexQuestion, KindCodexPermission}
 
 // The runtimes (asks.runtime).
 const (
 	RuntimeClaudeCode = "claude-code"
 	RuntimeOpenCode   = "opencode"
+	RuntimeCodex      = "codex"
 	RuntimeAgent      = "agent"
 )
 
@@ -153,7 +158,7 @@ type Ask struct {
 	ID    int64
 	Owner int64
 	Kind  string
-	// Runtime is RuntimeClaudeCode, RuntimeOpenCode or RuntimeAgent.
+	// Runtime is RuntimeClaudeCode, RuntimeOpenCode, RuntimeCodex or RuntimeAgent.
 	Runtime string
 	// Where it was asked: a mirrored window (Host, TmuxSession, Window), its
 	// Claude Code or opencode session (ClaudeSession), or a dispatched agent's
@@ -207,21 +212,12 @@ func Answered(outcome string) bool {
 	return outcome == OutcomeAnswered || outcome == OutcomeAnsweredInSession || outcome == OutcomeDeclined
 }
 
-// soft reports whether outcome may still be replaced by an answer: an ask that
-// looked expired, superseded, moved on or gone can have its answer recorded
-// later (a question store entry resolved after it expired; the host's next list
-// arriving before the answer route finished).
-func soft(outcome string) bool {
-	return outcome == OutcomeMovedOn || outcome == OutcomeExpired || outcome == OutcomeGone || outcome == OutcomeSuperseded ||
-		outcome == OutcomeUnknown
-}
-
 // StaleKinds are the kinds whose resolution lives only in the process that
 // opened them (a plain-text question's reply link; an opencode ask's leaving
 // the window): after a restart nothing can resolve them, so CloseStale closes
 // them unknown. An AskUserQuestion and an attention ask resolve by their source
 // id from any process, and are left open.
-var StaleKinds = []string{KindPlainText, KindOpenCodeQuestion, KindOpenCodePermission}
+var StaleKinds = []string{KindPlainText, KindOpenCodeQuestion, KindOpenCodePermission, KindCodexQuestion, KindCodexPermission}
 
 // validOutcome reports whether o is an outcome.
 func validOutcome(o string) bool {

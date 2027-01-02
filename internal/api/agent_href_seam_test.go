@@ -280,7 +280,9 @@ var agentPageBuilders = map[string]bool{
 
 // agentJSLedger: every "'/agents/' +" in inline JavaScript — sockets, not links.
 var agentJSLedger = map[string]int{
-	"internal/ui/agents_detail.go:agentChatScript:/ws":          1,
+	// The agent chat's socket, in the chat client (agentChatScript's body;
+	// its preview mode, previewChatClientScript, opens no socket).
+	"internal/ui/agents_detail.go:chatClientJS:/ws":             1,
 	"internal/ui/terminal.go:agentTerminalScript:/terminal/ws?": 1,
 }
 
@@ -288,9 +290,31 @@ var agentJSLedger = map[string]int{
 // an agent's page (and the redirects that must agree with them).
 var agentHrefCallLedger = map[string]int{
 	"AgentPath ← internal/ui/agent_href.go:AgentSessionHref": 2,
+	// Not a link: the sidebar's in-place router (nav_inplace.go) reads
+	// AgentPath("") as the prefix of the pages it opens in place, so the two
+	// cannot disagree on where an agent's page is.
+	"AgentPath ← internal/ui/nav_inplace.go:navInPlaceHref": 1,
+	// Not a link either: the same prefix in the router's own copy of that
+	// rule (inPlaceHref, in navInPlaceJS), which decides whether a Back or
+	// Forward that misses htmx's cache may be fetched in place. Both copies
+	// are held to one table (e2e/testdata/nav-inplace-hrefs.json).
+	"AgentPath ← internal/ui/nav_inplace.go:navInPlaceJS": 1,
 	// The fleet digest's Open session for an agent (fleet_read.go): its stop's
 	// conversation, or the bare page when it has none.
 	"AgentSessionHref ← internal/api/fleet_read.go:fleetSessionHref": 1,
+	// A chief chat's ask's tap target (attention_push_target.go): the chat that
+	// asked it, at its card (ui.AskInChatHref adds the fragment).
+	"AgentSessionHref ← internal/api/attention_push_target.go:Server.chiefChatAskPath": 1,
+	// The chief's slots card's rows (chief_slots_card.go): the agent's bare
+	// page, as a list draws it (its latest session when tapped).
+	"AgentSessionHref ← internal/api/chief_slots_card.go:Server.chiefSlotRowOf": 1,
+	// The chief's chat's own page (chat_log_live.go): where a Stop on the slots
+	// card pinned in it lands (chief_chat_asks.go).
+	"AgentSessionHref ← internal/api/chat_log_live.go:Server.withChatLogLive": 1,
+	// The same page for the chief's running-turn slot's own read
+	// (chat_turn_asks.go): the back its cards (chiefAskCard) carry, as the
+	// log's.
+	"AgentSessionHref ← internal/api/chat_turn_asks.go:Server.serveChatTurnAsks": 1,
 	// The morning report's Stuck lines (morning_report.go): a failed agent's
 	// bare page, and a stalled conversation's own.
 	"AgentSessionHref ← internal/api/morning_report.go:Server.morningStuck": 1,
@@ -300,6 +324,8 @@ var agentHrefCallLedger = map[string]int{
 	// askingAgentHref passes session 0 for an agent's own ask (bare, as
 	// before) and the conversation a chief nudge's ask is about for that one.
 	"AgentSessionHref ← internal/api/attention_push_target.go:Server.askingAgentHref": 1,
+	// Not a link: where Cancel on a waiting start lands, the chief's own page.
+	"AgentPath ← internal/ui/agent_actions.go:agentNoticesBody":                      1,
 	"AgentPath ← internal/api/push_task.go:Server.notifyAgentRunning":                 1,
 	"AgentPath ← internal/api/agent_outcome.go:Server.pushOutcome":                    1,
 	// notify_owner's default tap target for a dispatched agent: its BARE page,
@@ -315,6 +341,9 @@ var agentHrefCallLedger = map[string]int{
 	// the agent's BARE page, which opens its latest session — as the push
 	// targets above.
 	"AgentPath ← internal/api/agents.go:Server.handleAgentName": 1,
+	// The chief's failed-turn × (agent_outcome_dismiss.go), a plain form post,
+	// is sent back to the chief's BARE page, as the rename above.
+	"AgentPath ← internal/api/agent_outcome_dismiss.go:Server.handleAgentOutcomeDismiss": 1,
 	// A mention of an agent in a chat reply (ui/mentions.go) links the BARE
 	// page, which opens the session that is right at CLICK time (the chief's
 	// primary chat, else the latest): the index is built on every #chat-log
@@ -353,7 +382,7 @@ var agentHrefCallLedger = map[string]int{
 	"AgentSessionHref ← internal/ui/agent_href.go:AgentMomentHref":               1,
 	"AgentSessionHref ← internal/api/officer_origin.go:Server.officerOriginHref": 1,
 	"AgentSessionHref ← internal/ui/chief_chats.go:chiefChip":                    1,
-	// The Sessions tab's message search, on the chief page: a match's link.
+	// The sessions dropdown's message search, on the chief page: a match's link.
 	"AgentSessionHref ← internal/ui/chief_chats.go:chiefMessageMatches": 1,
 	"AgentSessionHref ← internal/ui/notifications.go:activeRow":         1,
 	"AgentSessionHref ← internal/ui/notifications.go:notifRow":          1,

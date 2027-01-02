@@ -58,6 +58,8 @@ func TestEveryChiefSessionPickerIsLedgered(t *testing.T) {
 		// --- deliveries to the chief: the primary
 		"internal/api/agent_outcome.go (*Server).writeChiefNote → primarySession":              "PRIMARY (outcome, host dispatch and proposal notes)",
 		"internal/api/chief_ask_tool.go (*Server).putQuestionToChief → primarySession":         "PRIMARY (a session's question)",
+		"internal/api/officer_task_handoff.go (*Server).putHandoffToChief → primarySession":    "PRIMARY (an officer's task hand-off)",
+		"internal/api/updates.go (*Server).updateByChief → primarySession":                     "PRIMARY (an admin's update request)",
 		"internal/api/chief_proposal.go (*Server).ownerViewLine → primarySession":              "PRIMARY (a read of the primary)",
 		"internal/api/machine_agents.go (*Server).handleAPIAgentSendMessage → deliverySession": "PRIMARY (`muster chief ask`)",
 		"internal/api/task_routing.go (*Server).forwardToTaskAgent → deliverySession":          "PRIMARY (a task mention of the chief)",
@@ -67,6 +69,7 @@ func TestEveryChiefSessionPickerIsLedgered(t *testing.T) {
 		"internal/api/pr_closed.go (*Server).settleClosedPRMessage → chiefPrimaryID":           "PRIMARY (a closed PR)",
 		"internal/api/view_chief.go (*Server).handleViewChief → primarySession":                "PRIMARY (a line typed on a session's view goes to the primary)",
 		"internal/api/view_chief.go (*Server).handleViewChiefLog → primarySession":             "PRIMARY (a read of it)",
+		"internal/api/device_chief_message.go (*Server).sendChiefMessage → primarySession":     "PRIMARY (a paired phone's signed message)",
 		"internal/api/chief_panel_ui.go (*Server).writeChiefPanelBodyWith → primarySession":    "PRIMARY (the panel elects it)",
 		// The fleet digest's Fleet side chat (fleet_digest.go): the owner's tap opens it,
 		// a side chat of its own, never the primary (operator decision, the plan's A5).
@@ -75,16 +78,18 @@ func TestEveryChiefSessionPickerIsLedgered(t *testing.T) {
 		"internal/api/fleet_digest.go (*Server).fleetChat → CreateSession":   "OWNER (the Fleet side chat, a legacy chief)",
 
 		// --- the owner chose the chat
-		"internal/api/agents.go (*Server).pickViewedSession → primarySession":               "OWNER (a ?session= naming no chat of the chief's: its primary)",
-		"internal/api/agents.go (*Server).pickViewedSession → chiefOpenSession":             "OWNER (no ?session=: the chat the owner was on last)",
-		"internal/api/agents.go (*Server).pickViewedSession → chiefLastViewed":              "OWNER (a READ-ONLY view, the Terminal, no ?session=: the chat the owner was on last, electing nothing)",
-		"internal/api/agents.go (*Server).handleAgentDetail → chiefOpenSession":             "OWNER (a list link to the chief: the chat the owner was on last)",
-		"internal/api/nav_agents.go (*Server).homeResolve → chiefLastViewed":                "OWNER (home: the chat the owner was on last, a read)",
-		"internal/api/chief_open_session.go (*Server).chiefOpenSession → chiefLastViewed":   "OWNER (the chat the owner was on last)",
-		"internal/api/chief_open_session.go (*Server).chiefLastViewed → LastViewedSession":  "OWNER (a read: the chat the owner was on last)",
-		"internal/api/chief_open_session.go (*Server).chiefOpenSession → primarySession":    "OWNER (none viewed yet, or it is archived: the primary)",
-		"internal/api/agents.go (*Server).pickViewedSession → LatestOrCreateSession":        "OWNER (any other agent's page)",
-		"internal/api/agents.go (*Server).resolveSession → LatestOrCreateSession":           "OWNER (no ?session on the socket or the composer)",
+		"internal/api/agents.go (*Server).pickViewedSession → primarySession":              "OWNER (a ?session= naming no chat of the chief's: its primary)",
+		"internal/api/agents.go (*Server).pickViewedSession → chiefOpenSession":            "OWNER (no ?session=: the chat the owner was on last)",
+		"internal/api/agents.go (*Server).pickViewedSession → chiefLastViewed":             "OWNER (a READ-ONLY view, the Terminal, no ?session=: the chat the owner was on last, electing nothing)",
+		"internal/api/agents.go (*Server).handleAgentDetail → chiefOpenSession":            "OWNER (a list link to the chief: the chat the owner was on last)",
+		"internal/api/nav_agents.go (*Server).homeResolve → chiefLastViewed":               "OWNER (home: the chat the owner was on last, a read)",
+		"internal/api/chief_open_session.go (*Server).chiefOpenSession → chiefLastViewed":  "OWNER (the chat the owner was on last)",
+		"internal/api/chief_open_session.go (*Server).chiefLastViewed → LastViewedSession": "OWNER (a read: the chat the owner was on last)",
+		"internal/api/chief_open_session.go (*Server).chiefOpenSession → primarySession":   "OWNER (none viewed yet, or it is archived: the primary)",
+		// pickViewedSession (any other agent's page) and resolveSession (no
+		// ?session on the socket or the composer) pick through latestSessionFor:
+		// the agent's latest, never a person's chat with an officer.
+		"internal/api/agents.go (*Server).latestSessionFor → LatestOrCreateSession":         "OWNER (any other agent's page; no ?session on the socket or the composer — never a person's officer chat)",
 		"internal/api/team_agents.go (*Server).resolveTurnSession → deliverySession":        "PRIMARY (a member's message to a team agent: its one shared room)",
 		"internal/api/agents.go (*Server).handleAgentSessionCreate → LatestOrCreateSession": "OWNER (New chat on a page)",
 		"internal/api/agents.go (*Server).handleAgentSessionCreate → CreateSession":         "OWNER (New chat on a page)",
@@ -94,9 +99,17 @@ func TestEveryChiefSessionPickerIsLedgered(t *testing.T) {
 		"internal/api/chief_chats.go (*Server).openSideChatOn → CreateSessionOn":            "OWNER (a side chat, its own lane or opencode server)",
 		"internal/api/chief_chats.go (*Server).handleChiefSideChat → primarySession":        "OWNER (elects the primary first)",
 		"internal/api/chief_chats.go (*Server).setChatArchived → primarySession":            "OWNER (archive leaves you on the primary)",
-		"internal/api/chief_chats.go (*Server).handleChiefFreshPrimary → primarySession":    "OWNER (elects the primary first)",
-		"internal/api/chief_chats.go (*Server).handleChiefFreshPrimary → FreshPrimary":      "OWNER (a fresh primary)",
-		"internal/api/chief_continue.go (*Server).handleChiefContinue → primarySession":     "OWNER (elects the primary first, so it is refused as a source)",
+		// The fresh primary's one switch (switchPrimary): the owner's
+		// Fresh primary, and the automatic rollover, which reads the primary
+		// it judges first.
+		"internal/api/chief_chats.go (*Server).switchPrimary → primarySession": "OWNER (elects the primary first)",
+		"internal/api/chief_chats.go (*Server).switchPrimary → FreshPrimary":   "OWNER (a fresh primary: the owner's, the automatic rollover's, or an OpenRouter primary moved to Claude)",
+		// The owner's Primary model pick (chief_primary_model.go): reads the
+		// primary to tell whether it is already on the pick.
+		"internal/api/chief_primary_model.go (*Server).handleChiefPrimaryModel → primarySession": "OWNER (a read: is the primary already on the model picked)",
+		"internal/api/chief_primary_rollover.go (*Server).rollChiefPrimary → primarySession":     "PRIMARY (a read of the primary whose context is judged)",
+		"internal/api/chief_continue.go (*Server).handleChiefContinue → primarySession":          "OWNER (elects the primary first, so it is refused as a source)",
+		"internal/api/chief_limit.go (*Server).handleChiefFallback → primarySession":             "OWNER (elects the primary first, so the OpenRouter chat cannot be taken for it)",
 
 		// --- not a delivery into a chief's chat
 		"internal/agentkickoff/agentkickoff.go (*Deliverer).deliver → LatestOrCreateSession": "NOT-A-DELIVERY (a new agent's first turn: its first session)",
@@ -104,6 +117,10 @@ func TestEveryChiefSessionPickerIsLedgered(t *testing.T) {
 		"internal/api/jobs.go (*Server).jobSession → CreateSession":                          "NOT-A-DELIVERY (a job's own session)",
 		"internal/api/officers.go Reprompt → LatestOrCreateSession":                          "NOT-A-DELIVERY (an officer instance)",
 		"internal/api/ask_media.go (*Server).lastAssistantWords → deliverySession":           "NOT-A-DELIVERY (a read: the asking agent's last words, an ask's fallback why)",
+		// The public demo's seed: the invented transcript of a seeded agent
+		// that never runs (named docs-sweeper-<id> and the like, never a
+		// chief), written into its first session.
+		"internal/demoseed/demoseed.go (*Seeder).seedUser → LatestOrCreateSession": "NOT-A-DELIVERY (a demo agent's seeded transcript: its first session)",
 		// opencode's own sessions (an opencode server's API), not chat_sessions rows.
 		"internal/cmd/host/opencode_launch.go runOpenCodeLaunch → CreateSession":                    "NOT-A-DELIVERY (an opencode session)",
 		"internal/mirrorhost/agentspawn_opencode.go (*openCodeSpawn).createSession → CreateSession": "NOT-A-DELIVERY (an opencode session)",
@@ -153,6 +170,8 @@ func TestEveryTurnDoorCountsTheSession(t *testing.T) {
 	want := []string{
 		"internal/api/agent.go (*Server).gatewayTurn → countSessionTurn",
 		"internal/api/agent_send.go (*Server).startAgentTurn → countSessionTurn",
+		// A message that waited for its agent to wake.
+		"internal/api/agent_wake.go (*Server).deliverOne → countSessionTurn",
 		"internal/api/agents.go (*Server).chatTurn → countSessionTurn",
 		"internal/api/agents.go (*Server).handleAgentWS → countSessionTurn",
 		"internal/api/chat_busy.go (*Server).chatTurnWhenFree → countSessionTurn",
@@ -160,6 +179,10 @@ func TestEveryTurnDoorCountsTheSession(t *testing.T) {
 		// chat writes its handover, so a page on it shows "working…" from the
 		// first moment (chief_continue.go).
 		"internal/api/chief_continue.go (*Server).continueSession → countSessionTurn",
+		// Not a turn door either: the chat a conversation is carried into
+		// (Continue on OpenRouter, Switch back) is working from the tap
+		// (chief_limit.go carryConversation).
+		"internal/api/chief_limit.go (*Server).carryConversation → countSessionTurn",
 	}
 	got := callSites(t, map[string]bool{"countSessionTurn": true, "beginEdge": true, "begin": false})
 	var calls []string
@@ -175,7 +198,12 @@ func TestEveryTurnDoorCountsTheSession(t *testing.T) {
 	// And nothing else touches the count's edges directly.
 	for _, s := range got {
 		if strings.HasSuffix(s, "→ beginEdge") && s != "internal/api/session_turns.go (*Server).countSessionTurn → beginEdge" &&
-			s != "internal/api/session_turns.go (*sessionTurnCount).begin → beginEdge" {
+			s != "internal/api/session_turns.go (*sessionTurnCount).begin → beginEdge" &&
+			// A person's chat with an officer (their own, or their follow-up
+			// on one of its runs): counted under its session key with NO
+			// broadcast (startOperatorChatIn: the officer's instance is a
+			// team's, and its chat is one person's).
+			s != "internal/api/officer_operator_chat.go (*Server).startOperatorChatIn → beginEdge" {
 			t.Errorf("a direct count outside countSessionTurn: %s", s)
 		}
 	}

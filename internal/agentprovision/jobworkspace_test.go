@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/agentprovision/worktreetest"
 	"github.com/ZacxDev/muster/internal/agents"
@@ -82,6 +83,8 @@ func (d *localExecDriver) exec(ctx context.Context, container string, cmd []stri
 			a = strings.Replace(a, gitRunsNoRepoCommands, "", 1)
 		}
 		a = strings.Replace(a, agentspec.ClaudeCodeWorkspacePath, d.root, 1)
+		// The CLI's config directory: beside the workspace here.
+		a = strings.Replace(a, agentspec.ClaudeCodeConfigPath, filepath.Join(d.root, ".claude-config"), 1)
 		// The deploy-key holder's shared directory: beside the workspace here.
 		args[i] = strings.Replace(a, agentspec.MirrorDir, filepath.Join(d.root, ".mirror"), 1)
 	}
@@ -94,6 +97,9 @@ func (d *localExecDriver) exec(ctx context.Context, container string, cmd []stri
 		}
 	}
 	c := exec.CommandContext(ctx, args[0], args[1:]...)
+	// A cancelled exec ends with its shell, as a real exec stream does, even
+	// when a child the shell started still holds its output.
+	c.WaitDelay = time.Second
 	c.Env = append(os.Environ(), d.env...)
 	c.Stdin, c.Stdout, c.Stderr = stdin, stdout, stderr
 	return c.Run()
@@ -422,7 +428,11 @@ func TestTheFetchNamesThePublicURLAndThePullRequest(t *testing.T) {
 	want := []string{"muster-job-worktree", "/data/workspace/widgets", "/data/workspace/.muster-jobs/41", sha,
 		"https://github.com/acme/widgets", "7", "", "", "1", "",
 		// No deadline on the context: the unshallow's whole budget (UnshallowMaxBudget).
-		"600", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".mcp.json"}
+		"600",
+		// No branch ref and no API head: the first run never names the branch
+		// (THE LAGGING PULL REF).
+		"", "",
+		"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".mcp.json"}
 	if got := d.cmds[0][3:]; strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("worktree command args = %q\nwant                    %q", got, want)
 	}

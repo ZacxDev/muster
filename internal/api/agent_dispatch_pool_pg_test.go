@@ -50,10 +50,9 @@ func (b *syncBuffer) String() string {
 // inside one statement timeout.
 func TestConcurrentAgentDispatchesOnASmallPoolDoNotStarve(t *testing.T) {
 	const poolConns = 2
-	const calls = 3 * poolConns
-	if calls <= plugins.MaxChiefLiveAgents {
-		t.Fatalf("fixture: %d calls cannot reach the live cap %d", calls, plugins.MaxChiefLiveAgents)
-	}
+	// Past the live cap by several times the pool's connections, whatever the
+	// cap is.
+	const calls = plugins.MaxChiefLiveAgents + 3*poolConns
 	withPoolMaxConns(t, poolConns)
 	f := newReleaseFixture(t)
 	if got := f.pool.Config().MaxConns; got != poolConns {
@@ -82,14 +81,14 @@ func TestConcurrentAgentDispatchesOnASmallPoolDoNotStarve(t *testing.T) {
 		switch {
 		case strings.Contains(a, `"agent_id"`) && !strings.Contains(a, `"error"`):
 			started++
-		case strings.Contains(a, `"error"`) && errorText(t, a) == chiefDispatchLiveCap:
+		case startWaitsText(a):
 			capped++
 		default:
-			t.Errorf("call %d answered neither a start nor the live-cap refusal: %s", i, a)
+			t.Errorf("call %d answered neither a start nor a wait for a slot: %s", i, a)
 		}
 	}
 	if started != plugins.MaxChiefLiveAgents || capped != calls-plugins.MaxChiefLiveAgents {
-		t.Errorf("%d starts and %d live-cap refusals from %d concurrent calls; want %d and %d",
+		t.Errorf("%d starts and %d waiting starts from %d concurrent calls; want %d and %d",
 			started, capped, calls, plugins.MaxChiefLiveAgents, calls-plugins.MaxChiefLiveAgents)
 	}
 	if l := logs.String(); strings.Contains(l, "reserve a start") {

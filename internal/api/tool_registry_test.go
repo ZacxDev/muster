@@ -37,7 +37,11 @@ var (
 		// The chief's routing-rule proposal (routing_rules.go): a card the
 		// owner taps; chief-only.
 		"routing_rule_propose",
-		"fleet_list", "focus_search", "sessions_overview", "session_context", "user_messages", "fleet_report",
+		"fleet_list", "focus_search", "fleet_find", "sessions_overview", "session_context",
+		// The chief's rename of one of its owner's sessions (session_rename.go):
+		// applied at once, through the routes' own writer; chief-only.
+		"session_rename",
+		"user_messages", "fleet_report",
 		// The attention queue (attention_tools.go): every agent asks and works the
 		// owner's tasks; the chief alone lists the queue.
 		"attention_ask", "attention_wait", "attention_cancel",
@@ -58,14 +62,14 @@ var (
 		"internal_http_request",
 		"browser_flow_request", "browser_flow_status",
 		"attention_ask", "attention_wait", "attention_cancel",
-		"tasks_list", "task_get", "task_comment", "task_set_status"}
+		"tasks_list", "task_get", "task_comment", "task_set_status", "task_attach"}
 	gatewayOnlyLedger = []string{"agent_get_task", "agent_comment_task", "agent_set_task_status",
 		"agent_list_pull_requests"}
 	// 🔴 chiefOnlyLedger IS PINNED THE SAME WAY: a tool joining it is offered to
 	// one agent per owner and refused to every other, and a tool LEAVING it is
 	// offered to every worker in the fleet. Either is a decision to review here.
-	chiefOnlyLedger = []string{"ask_owner", "task_create_gated", "reply_draft", "plugin_message_settle", "routing_rule_propose", "fleet_list", "focus_search",
-		"sessions_overview", "session_context", "user_messages", "fleet_report", "attention_list", "answer_session_question"}
+	chiefOnlyLedger = []string{"ask_owner", "task_create_gated", "reply_draft", "plugin_message_settle", "routing_rule_propose", "fleet_list", "focus_search", "fleet_find",
+		"sessions_overview", "session_context", "session_rename", "user_messages", "fleet_report", "attention_list", "answer_session_question"}
 )
 
 // without returns list minus the names in drop, in order.

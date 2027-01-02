@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"github.com/jackc/pgx/v5"
 	"net/http"
 	"net/url"
 	"sort"
@@ -41,6 +42,10 @@ func (m *memAccounts) OpenInvite(context.Context, []byte) (users.Invite, error) 
 }
 func (m *memAccounts) RedeemInvite(context.Context, []byte, string, string, func(context.Context) (string, error), func(string)) (users.User, error) {
 	return users.User{}, users.ErrInvalidInvite
+}
+func (m *memAccounts) CreateGuest(context.Context, string, string, func(context.Context) (string, error), func(string),
+	func(context.Context, pgx.Tx, int64) error) (users.User, error) {
+	return users.User{}, users.ErrEmailTaken
 }
 func (m *memAccounts) ListUsers(context.Context) ([]users.User, error) { return nil, nil }
 func (m *memAccounts) CreateTeam(context.Context, users.Actor, string, int64) (users.Team, error) {
@@ -212,9 +217,17 @@ func TestAMemberCannotReachAnyAdminRoute(t *testing.T) {
 	// server theme's save (theme.go, whose admin controls are
 	// TestOnlyAnAdminSavesATheme: this world has no branding store) + single
 	// sign-on's Remove link (oidc_signin.go, off in this world: its admin
-	// control is TestAnAdminRemovesALinkWithAFreshSignIn).
-	if len(routes) != 23 {
-		t.Fatalf("the admin-only class has %d routes, want 23: %v", len(routes), routes)
+	// control is TestAnAdminRemovesALinkWithAFreshSignIn) + Account → Hosts'
+	// 4 (host_join.go, whose owner controls are host_join_test.go's) +
+	// Server appearance's page (appearance.go, whose admin controls are
+	// TestServerAppearanceLinkIsAnAdminsOnly: this world has no branding
+	// store) + the Errors page (errors.go, whose admin control is
+	// TestTheErrorLogIsAnAdminsToRead) + the error-report intake's page
+	// (error_reports.go, requireAdminRole, as /errors) + the Update page, its
+	// start and its Cancel (updates.go, whose admin controls are
+	// updates_test.go's: no update is known here).
+	if len(routes) != 33 {
+		t.Fatalf("the admin-only class has %d routes, want 33: %v", len(routes), routes)
 	}
 	cs, ts := strconv.FormatInt(cID, 10), strconv.FormatInt(team.ID, 10)
 	concrete := func(route string) (string, string, string) {

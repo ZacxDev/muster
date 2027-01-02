@@ -288,7 +288,7 @@ func ocTurnReq(s *server, key, model, text string) *http.Request {
 // muster's (internal/agents turnroute.go).
 func TestTheOpencodeHeadersAreMusters(t *testing.T) {
 	for _, c := range [][2]string{{headerOCSession, agents.HeaderOCSession}, {headerOCModel, agents.HeaderOCModel},
-		{opencodeResponsesPath, agents.OpencodeResponsesPath}} {
+		{headerOCPinned, agents.HeaderOCPinned}, {opencodeResponsesPath, agents.OpencodeResponsesPath}} {
 		if c[0] != c[1] {
 			t.Errorf("ccd spells %q, muster %q", c[0], c[1])
 		}
@@ -666,7 +666,7 @@ func TestTheOpencodeConfigIsTheSpikes(t *testing.T) {
 	if err := writeJSONAtomic(filepath.Join(cfg, ".claude.json"), st); err != nil {
 		t.Fatal(err)
 	}
-	b, err := opencodeConfig(cfg, "http://muster.invalid:8106/", ocTestKey, ocTestModel, "/run/i.md")
+	b, err := opencodeConfig(cfg, "http://muster.invalid:8106/", ocTestKey, ocTestModel, "/run/i.md", map[string]any{"package": "/run/p"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -704,6 +704,9 @@ func TestTheOpencodeConfigIsTheSpikes(t *testing.T) {
 	if _, ok := get("providers", "muster", "models").(map[string]any)["deepseek/deepseek-v4.1-flash"]; !ok {
 		t.Errorf("the model is not declared under its catalogue id: %v", get("providers", "muster", "models"))
 	}
+	if p, _ := json.Marshal(get("plugins")); string(p) != `[{"package":"/run/p"}]` {
+		t.Errorf("plugins %s", p)
+	}
 	perms, _ := json.Marshal(get("permissions"))
 	if string(perms) != `[{"action":"*","effect":"allow","resource":"*"},{"action":"question","effect":"deny","resource":"*"}]` {
 		t.Errorf("permissions %s", perms)
@@ -738,7 +741,7 @@ func TestTheOpencodeInstructionsUseOpencodesSpelling(t *testing.T) {
 	if len(before) < 5 {
 		t.Fatalf("instrument check: the Claude Code instructions name %d tools", len(before))
 	}
-	out := opencodeInstructions(src, ocTestModel)
+	out := opencodeInstructions(src, ocTestModel, false)
 	if strings.Contains(out, "mcp__") {
 		i := strings.Index(out, "mcp__")
 		t.Fatalf("the opencode instructions still say %q", out[i:min(len(out), i+40)])
@@ -769,5 +772,65 @@ func TestNoMCPToolClashesWithAnOpencodeBuiltin(t *testing.T) {
 				t.Errorf("built-in %q clashes with the %s_ prefix", b, srv)
 			}
 		}
+	}
+}
+
+// The check's fake muster says when a SLOW model call is held on its gate, and
+// how each one ended: opencode-check's interrupt step waits on the first and
+// reports the second.
+func TestTheCheckFakeReportsItsHeldSlowCalls(t *testing.T) {
+	f := newOCFakeMuster("tok")
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	post := func(ctx context.Context, text string) error {
+		b, _ := json.Marshal(map[string]any{"messages": []any{map[string]any{"role": "user", "content": text}}})
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/llm/v1/messages", bytes.NewReader(b))
+		resp, err := http.DefaultClient.Do(req)
+		if err == nil {
+			resp.Body.Close()
+		}
+		return err
+	}
+	if _, err := f.waitSlowCall("held-one", 100*time.Millisecond); err == nil || !strings.Contains(err.Error(), "SLOW calls: none") {
+		t.Fatalf("with no call: %v", err)
+	}
+	ref := time.Now()
+	done := make(chan error, 1)
+	go func() { done <- post(context.Background(), "SLOW ECHO held-one") }()
+	at, err := f.waitSlowCall("held-one", 5*time.Second)
+	if err != nil || at.Before(ref) {
+		t.Fatalf("a held call: at %v, %v", at, err)
+	}
+	if r := f.slowCallReport("held-one", ref); !strings.Contains(r, `"SLOW ECHO held-one" received +`) || !strings.Contains(r, "still held on the gate") {
+		t.Fatalf("while held: %s", r)
+	}
+	f.release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if r := f.slowCallReport("held-one", ref); !strings.Contains(r, ", released +") {
+		t.Fatalf("after the release: %s", r)
+	}
+	// A released call no longer counts as held.
+	if _, err := f.waitSlowCall("held-one", 100*time.Millisecond); err == nil {
+		t.Fatal("a released call still reads as held")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { done <- post(ctx, "SLOW ECHO cancelled-one") }()
+	if _, err := f.waitSlowCall("cancelled-one", 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	<-done
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(f.slowCallReport("cancelled-one", ref), "cancelled by its client") {
+		if time.Now().After(deadline) {
+			t.Fatalf("a cancelled call: %s", f.slowCallReport("cancelled-one", ref))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if r := f.slowCallReport("held-one", ref.Add(time.Hour)); !strings.Contains(r, "received -") {
+		t.Fatalf("an arrival before ref: %s", r)
 	}
 }

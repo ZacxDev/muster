@@ -20,6 +20,8 @@ import (
 //   - A dispatched agent's Terminal view: posts to AgentSendPath, which hands
 //     the text to the agent as a chat turn (the agent's own chat page keeps its
 //     streaming form, in the same clothes: composerInputClass / composerSendIconClass).
+//   - An officer's chat on its page (OfficerChatComposer): posts to the
+//     officer's chat route, which runs the turn on the officer's own chat lane.
 //
 // 🔴 ONE FORM AND ONE SCRIPT (mirrorComposer, mirrorComposerScript). The views
 // differ in a route, the hidden fields that address what is sent to, and a
@@ -131,6 +133,12 @@ type ComposerView struct {
 	// control does not vanish without a word. False draws nothing — the zero
 	// value is the composer as it was.
 	DictateOff, UploadOff bool
+	// UploadOffWhy, set beside UploadOff, is why THIS composer's paperclip is
+	// muted when the feature itself is on (an egress-locked officer cannot
+	// fetch a file's link): the muted paperclip then says it, and links
+	// nowhere — the Features page could not change it. "" is the feature-off
+	// paperclip (AttachOffLabel, linking to Features).
+	UploadOffWhy string
 	// Pinned draws the composer position:fixed to the bottom of the VISIBLE
 	// viewport instead of as the last in-flow child of the page's column, and
 	// adds composerPinScript. The page must reserve the room it takes
@@ -142,6 +150,13 @@ type ComposerView struct {
 	// Rendered view sets it; nil — no database, or any other composer — draws
 	// neither. A disabled composer draws neither either.
 	Queue *ComposerQueue
+	// Log is the id of the conversation a Send is drawn in at once, as a
+	// pending bubble (composer_pending.go), when that is not the Rendered
+	// view's #mv-log: an officer's chat (OfficerChatComposer), whose page
+	// re-reads the log whole and says so (officerLogRedrawnScript). "" is
+	// #mv-log where the page has one, else no bubble (the status line says
+	// "Sending…", as a Terminal view's does).
+	Log string
 	// DraftKey is the localStorage key its text is kept under as it is typed
 	// (composer_draft.go: MirrorDraftKey, AgentTerminalDraftKey); "" keeps no
 	// draft. A disabled composer keeps none either way.
@@ -176,6 +191,24 @@ type ComposerView struct {
 	// it is drawn whether or not the agent composer is Disabled — the chief is
 	// a write to the chief's chat, not to the pane.
 	Chief *ComposerChief
+}
+
+// OfficerChatComposer is an officer's chat box on its page: THE composer
+// (mirrorComposer: the box that grows, Enter to send and Shift+Enter for a
+// new line, the draft kept per officer, the microphone and the paperclip
+// where the server has them, the nonce, the same look) and its script
+// (mirrorComposerScript), which posts the message to v.SendPath without
+// leaving the page and settles it by the answer — or, without script, the
+// browser's own submit of the same form.
+//
+// A Send is drawn at once at the end of the officer's conversation (v.Log,
+// the standard chat log the page draws), as a pending bubble, exactly as on
+// a mirrored session's Rendered view: "Sending…", then "Sent", or failed
+// with Retry and Dismiss. The page re-reads its log whole (htmx) on the
+// turn's event and says so (officerLogRedrawnScript), and the bubble is
+// settled by the row the server draws for that message in the same task.
+func OfficerChatComposer(v ComposerView) g.Node {
+	return g.Group{mirrorComposer(v), mirrorComposerScript()}
 }
 
 // MirrorComposerView is ComposerView under the name it had while only mirrored
@@ -267,7 +300,7 @@ const composerMoreClass = "press group inline-flex h-10 w-10 shrink-0 items-cent
 // script's "Send again". It is not Send's class: an icon button's padless
 // square would crush a word.
 const (
-	composerInputClass    = "composer-fit min-h-[44px] min-w-0 flex-1 resize-none rounded-xl border-0 bg-s2 px-3 py-2.5 text-base text-fg ring-1 ring-inset ring-line placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-focus disabled:opacity-50"
+	composerInputClass    = "composer-fit min-h-[44px] min-w-0 flex-1 resize-none rounded-xl border-0 bg-s2 px-3 py-2.5 text-base text-fg ring-1 ring-inset ring-line placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-focus disabled:cursor-not-allowed disabled:bg-bg"
 	composerSendIconClass = "press inline-flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-xl bg-accent text-on-accent transition disabled:opacity-40"
 	composerSendClass     = "press min-h-[44px] shrink-0 rounded-xl bg-accent px-2.5 text-sm font-semibold text-on-accent transition disabled:opacity-40"
 )
@@ -296,6 +329,19 @@ const sendKeepsFocusJS = `function (b) {
     if (b) b.addEventListener('mousedown', function (e) { if (e.button === 0) e.preventDefault(); });
   }`
 
+// composerCannotSend is whether NOTHING on v can be sent: it is Disabled and
+// offers no chief mode (a chief's Send writes to the chief's chat, which a
+// view-only pane does not stop). ONE predicate for both things such a composer
+// leaves out (mirrorComposer):
+//   - Send itself. A disabled accent Send under a "View only" box read as a
+//     control that was broken, not one that does not apply;
+//   - the outcome of an earlier send (Notice). "Send it again" over a box that
+//     cannot send asks for what the page cannot do.
+//
+// The box stays, disabled, with its "View only" placeholder, and so does the
+// note under it that says why.
+func composerCannotSend(v ComposerView) bool { return v.Disabled != "" && v.Chief == nil }
+
 // disabledNote is a disabled composer's note: why it cannot send, and — with
 // a DisabledSetting or DisabledDetail — the ⓘ beside it (a sibling of the
 // note, never inside a control).
@@ -303,7 +349,7 @@ func disabledNote(v ComposerView) g.Node {
 	var info g.Node
 	switch {
 	case v.DisabledSetting != "":
-		info = HostSettingSheet("mv-readonly-info", v.DisabledSetting, v.DisabledSettingReply, v.Admin).Node()
+		info = HostSettingSheet("mv-readonly-info", v.Host, v.DisabledSetting, v.DisabledSettingReply, v.Admin).Node()
 	case v.DisabledDetail != "":
 		info = HostDetailSheet("mv-readonly-info", "Why sending is off", v.DisabledDetail, v.Admin).Node()
 	default:
@@ -320,6 +366,13 @@ func disabledNote(v ComposerView) g.Node {
 // Terminal view).
 func mirrorComposer(v ComposerView) g.Node {
 	off := v.Disabled != ""
+	// noSend: nothing on this composer can be sent (composerCannotSend) — it
+	// draws no Send and no send's outcome.
+	noSend := composerCannotSend(v)
+	notice := v.Notice
+	if noSend {
+		notice = ""
+	}
 	dictate, upload := v.Dictate, v.Upload
 	if off {
 		dictate, upload = "", ""
@@ -427,9 +480,9 @@ func mirrorComposer(v ComposerView) g.Node {
 		// reached by the redirect that answers a send the browser submitted,
 		// when the server draws the outcome here itself.
 		P(ID("mv-note"), g.Attr("role", "status"), g.Attr("aria-live", "polite"),
-			g.If(v.Notice == "", g.Attr("hidden", "")),
-			g.If(v.Notice != "" && v.NoticeOK, g.Attr("data-ok", "")),
-			Class(noteClass), g.Text(v.Notice)),
+			g.If(notice == "", g.Attr("hidden", "")),
+			g.If(notice != "" && v.NoticeOK, g.Attr("data-ok", "")),
+			Class(noteClass), g.Text(notice)),
 		// The microphone's own status line (dictate.go): kept apart from the
 		// send's, so a recording's timer and a send's outcome never overwrite
 		// each other.
@@ -438,7 +491,7 @@ func mirrorComposer(v ComposerView) g.Node {
 		// The `/` and `:` menu: over the composer, never over its input.
 		composerMenuBox(menu),
 		// The attachments' chips (attach.go): above the input, hidden while empty.
-		attachBox(upload),
+		attachBox(composerAttach, upload),
 		Form(
 			ID("mv-form"),
 			// 🔴 method + action: without the script this is still a form the
@@ -451,6 +504,9 @@ func mirrorComposer(v ComposerView) g.Node {
 			// The chief's route, which the composer's script reads to tell a
 			// line to the chief from one to the pane (composer_pending.go).
 			g.If(v.Chief != nil, g.Attr("data-chief-path", MirrorChiefPath)),
+			// The conversation its pending bubbles are drawn in, when it is
+			// not #mv-log (ComposerView.Log).
+			g.If(v.Log != "", g.Attr("data-compose-log", v.Log)),
 			// The page may be hx-boost'ed (an agent's): a boosted form would be
 			// submitted by htmx as well as by the script.
 			hx("hx-boost", "false"),
@@ -487,7 +543,7 @@ func mirrorComposer(v ComposerView) g.Node {
 				g.If(v.Chief != nil, viewChiefToggle(v.Chief)),
 				// The paperclip: a button of the row, never inside the box
 				// (attach.go), shown collapsed and open alike.
-				attachControlOrOff(upload, uploadOff),
+				attachControlOrOff(composerAttach, upload, uploadOff, v.UploadOffWhy),
 				// One row: the box, between the paperclip and the mic — and,
 				// while recording, the waveform in its place (dictate.go).
 				g.If(!twoRows, box),
@@ -504,7 +560,9 @@ func mirrorComposer(v ComposerView) g.Node {
 				// else the agent's (dictate.go).
 				dictateSend(dictate, "mv-dictate", DictateSendIcon,
 					[]string{"mv-send-chief", "mv-send"}, []string{"mv-send-group", "mv-send", "mv-send-chief"}),
-				sendSplit(v.Queue, off),
+				// No Send where nothing can be sent (composerCannotSend): a
+				// disabled accent button reads as an action that is broken.
+				g.If(!noSend, sendSplit(v.Queue, off)),
 				// The chief's Send, shown only in chief mode (view_chief.go).
 				g.If(v.Chief != nil, viewChiefSend(v)),
 				// The session switcher's ⋯, in the row with Send (the Rendered
@@ -531,7 +589,7 @@ func mirrorComposer(v ComposerView) g.Node {
 		g.If(v.Queue != nil && !off, sendQueueScript()),
 		g.If(v.Queue != nil && !off, sendMenuScript()),
 		dictateScript(dictate),
-		attachScript(upload),
+		attachScript(composerAttach, upload),
 		composerMenuScript(menu),
 		g.If(suggest != "", suggestRowScript()),
 		g.If(v.Chief != nil, viewChiefScript()),
@@ -588,6 +646,7 @@ const pinnedShellSwitcherClass = "flex h-[var(--mv-vh,100dvh)] flex-col overflow
 func composerPinScript() g.Node {
 	return Script(g.Raw(`
 (function () {
+` + pageLeaveJS + `
   var box = document.getElementById('mv-compose');
   if (!box) return;
   // The last child of the composer: it is whole now (mirrorComposer).
@@ -621,14 +680,18 @@ func composerPinScript() g.Node {
   measure();
   // The suggested replies' row says when it took or gave back its room.
   window.musterPinMeasure = measure;
-  if (typeof ResizeObserver !== 'undefined') { new ResizeObserver(schedule).observe(box); }
-  window.addEventListener('resize', schedule);
-  window.addEventListener('pageshow', schedule);
+  // The BORDER box: the switcher's bar is in the composer's padding, so when it
+  // steps aside for the keyboard or comes back only the padding changes, which
+  // the default (content) box never reports. Missed, the conversation's end
+  // stayed behind the composer by the bar's height.
+  if (typeof ResizeObserver !== 'undefined') { new ResizeObserver(schedule).observe(box, { box: 'border-box' }); }
+  pageOn(window, 'resize', schedule);
+  pageOn(window, 'pageshow', schedule);
   if (vw.visualViewport) {
-    vw.visualViewport.addEventListener('resize', schedule);
-    vw.visualViewport.addEventListener('scroll', schedule);
+    pageOn(vw.visualViewport, 'resize', schedule);
+    pageOn(vw.visualViewport, 'scroll', schedule);
     // A frame that goes away leaves nothing listening on the top window.
-    if (vw !== window) window.addEventListener('pagehide', function () {
+    if (vw !== window) pageOn(window, 'pagehide', function () {
       vw.visualViewport.removeEventListener('resize', schedule);
       vw.visualViewport.removeEventListener('scroll', schedule);
     });

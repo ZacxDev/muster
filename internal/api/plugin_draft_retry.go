@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -65,9 +66,16 @@ func (s *Server) draftRetryScheduled(p plugins.Plugin, d plugins.Draft) {
 	if !s.officerPushSends(officerPushDraftRetrying, messagesOwner(p), draftTag(next.ChainRoot())) {
 		return
 	}
+	body := draftRetryPushBody(p.Label, "could not send it "+timesText(d.Attempt)+"; it keeps trying on its own, up to "+strconv.Itoa(plugins.MaxAutoAttempts)+" times.", d.Detail)
+	// Its button on the phone (phone_decisions.go): the chain's live attempt.
+	live := d
+	live.ID, live.Status, live.ExpiresAt = next.ID, plugins.DraftApproved, d.ExpiresAt
+	if s.fileRetryingCard(messagesOwner(p), DraftRetryingPushTitle, body, live) {
+		return
+	}
 	s.goNotify(messagesOwner(p), push.EventPlugin, RouterNotification{
 		Type: "plugin", ID: strconv.FormatInt(next.ID, 10), Title: DraftRetryingPushTitle,
-		Body: draftRetryPushBody(p.Label, "could not send it "+timesText(d.Attempt)+"; it keeps trying on its own, up to "+strconv.Itoa(plugins.MaxAutoAttempts)+" times.", d.Detail),
+		Body: body,
 		Tag:  draftTag(next.ChainRoot()), Data: map[string]string{"url": draftLink(next.ID)},
 	}, nil)
 }
@@ -89,9 +97,14 @@ func (s *Server) notifyRetryChainEnded(owner int64, label string, d plugins.Draf
 	if last == "" {
 		last = d.RetryLastDetail
 	}
+	body := draftRetryPushBody(label, "tried it "+timesText(d.Attempt)+" "+why, last)
+	// Its button on the phone (phone_decisions.go), while it can be retried.
+	if s.fileRetryEndedCard(owner, DraftRetryEndedPushTitle, body, d) {
+		return
+	}
 	s.goNotify(owner, push.EventPlugin, RouterNotification{
 		Type: "plugin", ID: strconv.FormatInt(d.ID, 10), Title: DraftRetryEndedPushTitle,
-		Body: draftRetryPushBody(label, "tried it "+timesText(d.Attempt)+" "+why, last),
+		Body: body,
 		Tag:  draftTag(d.ChainRoot()), Data: map[string]string{"url": draftLink(d.ID)},
 	}, nil)
 }
@@ -170,7 +183,42 @@ func (s *Server) retryAs(ctx context.Context, id int64, via plugins.DraftDecisio
 		owner = requestOwner(ctx)
 	}
 	s.draftStatusMoved(owner, d.ID)
+	// Retried on any door: the phone's "Retry now" on the ended attempt goes.
+	s.settlePhoneDecisions(ctx, owner, strconv.FormatInt(id, 10), phoneDecideRetryEnded)
 	return d, nil
+}
+
+// draftRetryRefused is why a plugin_draft_retry call with args files no confirmation
+// card: the retry would be refused as things stand, or that could not be read. "" when
+// the owner approved the draft and its last try failed having sent nothing.
+func (s *Server) draftRetryRefused(ctx context.Context, args string) string {
+	if !s.pluginDraftToolsOn() {
+		return "plugins are not configured on this server"
+	}
+	var in struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(orEmptyJSON(args)), &in); err != nil || in.ID <= 0 {
+		return "arguments are {id}: an outbound draft's id (a positive number)"
+	}
+	d, err := s.ext.Plugins.RetryCheck(ctx, in.ID)
+	taken := false
+	if err == nil {
+		taken, err = s.officerTookDraftBack(ctx, d)
+	}
+	var rr plugins.RetryRefusal
+	switch {
+	case errors.As(err, &rr):
+		return fmt.Sprintf("draft %d is not retried: %s. Your owner was not asked", in.ID, rr.Why)
+	case errors.Is(err, plugins.ErrNotFound):
+		return fmt.Sprintf("draft %d: no such draft", in.ID)
+	case err != nil:
+		s.logger.Printf("plugins: draft %d: whether it can be retried: %v", in.ID, err)
+		return fmt.Sprintf("draft %d could not be read, so your owner was not asked; try again", in.ID)
+	case taken:
+		return fmt.Sprintf("draft %d is not retried: it went back to its officer, which has taken it up. Your owner was not asked", in.ID)
+	}
+	return ""
 }
 
 // handleDraftRetry is POST /plugins/drafts/{id}/retry: the Asks card's Retry
@@ -231,7 +279,7 @@ func (s *Server) toolPluginDraftRetry(ctx context.Context, c toolCaller, argumen
 		return toolErr("arguments are {id}: an outbound draft's id (a positive number)")
 	}
 	via := plugins.DraftDecisionSource{Via: plugins.DraftViaMCP, Host: c.asker.MirrorHost, Session: c.asker.MirrorSession}
-	if mirror.ValidHost(via.Host) != nil || !mirror.ValidClaudeSession(via.Session) {
+	if mirror.ValidHost(via.Host) != nil || !mirror.ValidMCPCaller(via.Session) {
 		return toolErr("this session's host or session id is not one the mirror wire accepts")
 	}
 	d, refused := s.retryAs(ctx, in.ID, via)

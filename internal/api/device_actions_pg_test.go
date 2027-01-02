@@ -36,12 +36,15 @@ type actionRig struct {
 	dev  int64
 }
 
-func newActionRig(t *testing.T) *actionRig {
+func newActionRig(t *testing.T, more ...func(*Extensions, *pgxpool.Pool)) *actionRig {
 	t.Helper()
 	a := &actionRig{}
 	a.deviceRig = newDeviceRig(t, func(ext *Extensions, pool *pgxpool.Pool) {
 		a.attn = attention.NewPG(pool)
 		ext.Attention = a.attn
+		for _, m := range more {
+			m(ext, pool)
+		}
 	})
 	t.Cleanup(func() {
 		_, _ = a.pool.Exec(authz.System(context.Background()), `DELETE FROM attention_asks WHERE owner_id = $1`, a.uid)
@@ -174,6 +177,10 @@ func TestAPhoneAnswersAnAskWithASignedAction(t *testing.T) {
 	}
 	if got := a.status(t, a.uid, id); got.Status != attention.Answered || got.Answer != answer || got.AnsweredBy != attention.ByOperator {
 		t.Fatalf("the ask after the signed answer: %+v", got)
+	}
+	// Its channel (0255): the phone notification's signed button.
+	if ch, _ := askSettledBy(t, a.pool, id); ch != attention.ChannelShadeButton {
+		t.Fatalf("the signed answer's channel %q, want %q", ch, attention.ChannelShadeButton)
 	}
 	var n int
 	if err := a.pool.QueryRow(authz.System(context.Background()), `SELECT count(*) FROM audit_log WHERE user_id = $1 AND action = 'device.action'
@@ -318,6 +325,10 @@ func TestAPhoneDismissesAnAskSigned(t *testing.T) {
 	}
 	if got := a.status(t, a.uid, id); got.Status != attention.Cancelled {
 		t.Fatalf("the ask after the signed dismissal: %+v", got)
+	}
+	// Who withdrew it (0255): its owner, from the phone.
+	if _, by := askSettledBy(t, a.pool, id); by != attention.CancelledByOwner {
+		t.Fatalf("the signed dismissal: cancelled_by %q, want owner", by)
 	}
 }
 

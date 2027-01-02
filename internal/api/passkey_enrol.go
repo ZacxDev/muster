@@ -639,7 +639,7 @@ func (s *Server) notifyPasskeyAdded(ctx context.Context, owner int64) {
 func (s *Server) notifySecurity(ctx context.Context, owner int64, title, body, url string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	rep := s.sendPush(ctx, owner, push.Payload{Type: "notify", Title: title, Body: body,
+	rep := s.sendPush(ctx, owner, pushLogEventSecurity, push.Payload{Type: "notify", Title: title, Body: body,
 		Tag: "muster-security", Data: map[string]string{"url": url}})
 	s.logger.Printf("account: told user %d %q (%d of %d device(s))", owner, title, rep.Delivered, rep.Devices)
 }

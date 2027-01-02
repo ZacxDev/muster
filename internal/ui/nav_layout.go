@@ -56,6 +56,8 @@ const (
 	NavAdmin     = "admin"
 	// NavFeatures is More's link to the Features page.
 	NavFeatures = "features"
+	// NavFleetReport is the Work report page (/fleet-report).
+	NavFleetReport = "fleet-report"
 )
 
 // NavChrome is what a page outside the shell needs to draw the navigation:
@@ -83,7 +85,7 @@ func overlayNav(n NavChrome, entry string) g.Node {
 // nothing else that refreshes the badge (navWaitingSlot).
 func overlayNavButton(s *Switcher, poll bool) g.Node { return overlayOpenButton(s, poll) }
 
-func overlayNavScript(n NavChrome) g.Node { return appScript(n.Feat) }
+func overlayNavScript(n NavChrome) g.Node { return appScripts(n.Feat) }
 
 // NavDocumentView is a server-authored page drawn inside the navigation.
 type NavDocumentView struct {
@@ -106,18 +108,81 @@ type NavDocumentView struct {
 	// App, when set, lays the page out as a phone app screen (NavApp) instead
 	// of the column under the shell's header.
 	App *NavApp
-	// Wide gives the column room on a desktop (NavDocumentWideClass): a page
-	// of cards (the Asks page), not a form. A phone's column is the same.
-	Wide bool
+	// Narrow keeps the column at a phone's width on every screen
+	// (NavDocumentNarrowClass): ONLY for a page that is one small form or one
+	// message by design (approving a sign-in, adding a machine by its code, a
+	// notice). Every other page gets the default, wide column. The pages that
+	// pass it are an enumerated ledger (internal/api's
+	// TestTheKeptNarrowPagesAreEnumerated): one cannot join or leave it
+	// unnoticed.
+	Narrow bool
+	// Full drops the column's cap (NavDocumentFullClass): the content takes
+	// the whole width beside the side nav, on every screen. ONLY for a page
+	// whose cards or rows flow into more columns as it widens (the Asks page:
+	// its feed is an auto-fill grid, ui.AsksFeedGridClass; the Pages list: its
+	// rows are one to four columns, ui.PagesRowsClass), never for a page of
+	// sentences. Its ledger is internal/api's TestTheFullWidthPagesAreEnumerated.
+	Full bool
+	// AgentColumn lays the page out in THE AGENT PAGE'S COLUMN
+	// (NavDocumentAgentClass, built from chatColumnWidth, the very function
+	// AgentDetailPage's column is): the window's width below lg, the shared
+	// ladder from lg up. For a page that stands beside an agent's page and
+	// must not be narrower than it (an officer's page). Its ledger is
+	// internal/api's TestTheAgentColumnPagesAreEnumerated.
+	AgentColumn bool
+	// Crumbs are the page's breadcrumbs (Breadcrumbs), drawn by the layout at
+	// the top of the column, above the page's own content; none for none.
+	Crumbs []Breadcrumb
 }
 
-// NavDocumentColumnClass is the bare pages' column; NavDocumentWideClass a
-// Wide page's — the same on a phone, two-thirds of a laptop's content area
-// from md up (the design review: the Asks page was a 384px strip in 1440px).
-const (
-	NavDocumentColumnClass = "mx-auto w-full max-w-sm px-4 pb-[calc(4rem+env(safe-area-inset-bottom))] pt-6"
-	NavDocumentWideClass   = "mx-auto w-full max-w-sm md:max-w-2xl px-4 pb-[calc(4rem+env(safe-area-inset-bottom))] pt-4"
-)
+// 🔴 EVERY NAV PAGE IS WIDE BY DEFAULT (operator decision: widen by default).
+// NavDocumentColumnClass is the column of every server-authored page: the
+// agent page's ladder, built from the SAME function (contentMaxW), so the two
+// cannot drift — about 576px on a phone or tablet, 1024px on a laptop, 1760px
+// on a big desktop, 2400px on an ultrawide. A page added later gets it with
+// nothing to opt into. What keeps a wide column readable is in the page, not
+// the column: its cards flow into columns (NavCardGridClass), and sentences
+// and form fields are capped at their own element (proseWidth, the cards'
+// width). min-w-0 keeps a wide child (a code line, a table) from widening the
+// page past the screen: it scrolls inside its own box instead.
+//
+// NavDocumentNarrowClass is a kept-narrow page's (NavDocumentView.Narrow): the
+// 384px column every page had before.
+var NavDocumentColumnClass = contentMaxW() + " min-w-0 px-4 pb-[calc(4rem+env(safe-area-inset-bottom))] pt-4"
+
+const NavDocumentNarrowClass = "mx-auto w-full max-w-sm px-4 pb-[calc(4rem+env(safe-area-inset-bottom))] pt-6"
+
+// NavDocumentFullClass is a full-width page's column (NavDocumentView.Full):
+// the default column's gutter and padding without its width ladder
+// (contentMaxW), so the page fills the window beside the side nav. On a phone
+// it is the same box as the default column there (the window's width).
+const NavDocumentFullClass = "w-full min-w-0 px-4 pb-[calc(4rem+env(safe-area-inset-bottom))] pt-4"
+
+// NavDocumentAgentClass is an agent-column page's column
+// (NavDocumentView.AgentColumn): chatColumnWidth() — THE AGENT PAGE'S OWN
+// box and gutter, not a copy of its classes — with the nav column's padding.
+// Below lg it is the window's width (no max-w-xl base step), where the
+// default column stops at 576px.
+var NavDocumentAgentClass = chatColumnWidth() + " min-w-0 pb-[calc(4rem+env(safe-area-inset-bottom))] pt-4"
+
+// NavCrumbsClass is the row the layout draws a page's breadcrumbs in, above
+// its content.
+const NavCrumbsClass = "-mt-2 mb-2 min-w-0"
+
+// NavCardGridClass lays a page's cards out in columns as its column widens:
+// one on a phone or tablet, two on a laptop, three on a big desktop, four on
+// an ultrawide — the ladder's own steps (contentMaxW), so a card is never
+// narrower than about 340px nor wider than about 600px. items-start: a short
+// card keeps its height beside a tall one. A child that must span the whole
+// row (a page heading, a notice, a filter) carries NavSpanAllClass.
+//
+// [&>*]:min-w-0: a grid item's default minimum is its content's, so a long
+// unbreakable child (a select of email addresses) would widen its card past
+// a phone's screen; with it the card holds to its column.
+const NavCardGridClass = "grid min-w-0 items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3 min-[2560px]:grid-cols-4 [&>*]:min-w-0"
+
+// NavSpanAllClass makes a NavCardGridClass child take the whole row.
+const NavSpanAllClass = "col-span-full"
 
 // NavApp is a NavDocument laid out as a PHONE APP SCREEN — the page a
 // notification opens (the ask page, internal/api attention_ask_page.go): a top
@@ -166,25 +231,27 @@ func navAppBody(v NavDocumentView) g.Node {
 					H1(Class("min-w-0 flex-1 truncate text-base font-semibold text-fg"), g.Text(a.Heading)),
 				),
 			),
+			// The skip link's target (#app-main keeps its id: app_page.go's script).
+			mainTargetBefore(),
 			Main(
 				g.Attr("data-nav-document", ""),
 				ID("app-main"),
 				Class("min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain"),
 				Div(Class("mx-auto w-full max-w-2xl px-4 pt-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))]"),
-					g.If(len(a.Crumbs) > 0, Div(Class("-mt-2 mb-2"), Breadcrumbs(a.Crumbs))),
+					g.If(len(a.Crumbs) > 0, Div(Class(NavCrumbsClass), Breadcrumbs(a.Crumbs))),
 					g.Raw(v.Main)),
 			),
 		),
 		// The global session switcher bar (switcher_global.go).
 		globalSwitcherBar(v.Feat, false),
-		appScript(v.Feat),
+		appScripts(v.Feat),
 		pwaChrome(),
 	)
 }
 
 // NavDocument is the document every server-authored signed-in page is: the
-// navigation, the shell's header, and the page's own content in the column the
-// bare pages use (max-w-sm), so the content reads as it did before.
+// navigation, the shell's header, and the page's own content in the wide
+// column (NavDocumentColumnClass), or a kept-narrow page's (Narrow).
 //
 // 🔴 <body> CARRIES NO hx-boost, unlike the shell's. These pages are made of
 // plain forms — sign out, mint a token, revoke a device — whose POST answers
@@ -223,7 +290,7 @@ func NavDocument(v NavDocumentView) g.Node {
 }
 
 // navColumnBody is NavDocument's body for every page but an app screen: the
-// shell's header, then the content in the bare pages' column.
+// shell's header, then the content in the page's column (navColumnClass).
 func navColumnBody(v NavDocumentView) g.Node {
 	return Body(
 		Class("min-h-dvh bg-bg text-fg antialiased selection:bg-accent/30"),
@@ -233,10 +300,13 @@ func navColumnBody(v NavDocumentView) g.Node {
 			roomed("lg:pl-72", v.Feat),
 			// The shell's own header (hamburger + wordmark), without the push
 			// affordances: their script is the shell's, not this page's.
-			header(false, v.Feat.Brand),
+			header(false, v.Feat.Brand, navHeaderWidth(v)),
+			// The skip link's target (skip_link.go).
+			mainTargetBefore(),
 			Main(
 				g.Attr("data-nav-document", ""),
-				Class(navColumnClass(v.Wide)),
+				Class(navColumnClass(v)),
+				g.If(len(v.Crumbs) > 0, Div(Class(NavCrumbsClass), Breadcrumbs(v.Crumbs))),
 				g.Raw(v.Main),
 			),
 		),
@@ -244,18 +314,37 @@ func navColumnBody(v NavDocumentView) g.Node {
 		globalSwitcherBar(v.Feat, false),
 		// Sidebar open/close (and the router, which off the shell only
 		// navigates).
-		appScript(v.Feat),
+		appScripts(v.Feat),
 		// The worker, update toast and app badge — on every document.
 		pwaChrome(),
 	)
 }
 
-// navColumnClass is the column's class: Wide or not.
-func navColumnClass(wide bool) string {
-	if wide {
-		return NavDocumentWideClass
+// navColumnClass is the column's class: the wide default, a kept-narrow
+// page's, or a full-width page's.
+func navColumnClass(v NavDocumentView) string {
+	switch {
+	case v.Narrow:
+		return NavDocumentNarrowClass
+	case v.Full:
+		return NavDocumentFullClass
+	case v.AgentColumn:
+		return NavDocumentAgentClass
 	}
 	return NavDocumentColumnClass
+}
+
+// navHeaderFullClass is the header row's box on a full-width page: its
+// column's (NavDocumentFullClass), without the padding above and below.
+const navHeaderFullClass = "w-full min-w-0 px-4"
+
+// navHeaderWidth is the header row's box: the page's own column's on a
+// full-width page, and the shell's on every other.
+func navHeaderWidth(v NavDocumentView) string {
+	if v.Full && !v.Narrow {
+		return navHeaderFullClass
+	}
+	return contentWidth()
 }
 
 // RenderNavDocument writes NavDocument.

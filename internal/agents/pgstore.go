@@ -57,7 +57,8 @@ const agentCols = `id, name, namespace, display_name, repo, repo_branch, note_id
 	kickoff_pod, kickoff_restarts, kickoff_attempts, kickoff_error, kind, cc_account, owner_id, worker_pool,
 	cc_account_pinned, cc_failover,
 	outcome, outcome_reason, outcome_at, activity_at, first_reply_at, dispatched_by, outcome_told_at, display_name_source,
-	display_name_at, runs_on_host`
+	display_name_at, runs_on_host, outcome_dismissed_at, outcome_failure_type, COALESCE(outcome_failure_code, '') AS outcome_failure_code,
+	asleep_at, message_at, terminal_at, wake_wanted_at, wake_tried_at, wake_tries, wake_failed_at, awake_told_at, kept_at, unkept_told_at, keep_fails, keep_tried_at`
 
 func scanAgent(row interface {
 	Scan(dest ...any) error
@@ -69,7 +70,9 @@ func scanAgent(row interface {
 		&a.KickoffPod, &a.KickoffRestarts, &a.KickoffAttempts, &a.KickoffError, &a.Kind, &a.CCAccount, &a.OwnerID, &a.WorkerPool,
 		&a.CCAccountPinned, &a.CCFailover,
 		&a.Outcome, &a.OutcomeReason, &a.OutcomeAt, &a.ActivityAt, &a.FirstReplyAt, &a.DispatchedBy, &a.OutcomeToldAt,
-		&a.DisplayNameSource, &a.DisplayNameAt, &a.RunsOnHost)
+		&a.DisplayNameSource, &a.DisplayNameAt, &a.RunsOnHost, &a.OutcomeDismissedAt,
+		&a.OutcomeFailureType, &a.OutcomeFailureCode,
+		&a.AsleepAt, &a.MessageAt, &a.TerminalAt, &a.WakeWantedAt, &a.WakeTriedAt, &a.WakeTries, &a.WakeFailedAt, &a.AwakeToldAt, &a.KeptAt, &a.UnkeptToldAt, &a.KeepFails, &a.KeepTriedAt)
 	return a, err
 }
 
@@ -276,6 +279,68 @@ func (s *PGStore) UpdateStatus(ctx context.Context, id int64, status, lastOutput
 func (s *PGStore) SetModel(ctx context.Context, id int64, model string) (Agent, error) {
 	return scanAgent(s.pool.QueryRow(ctx,
 		`UPDATE agents SET model=$2, updated_at=now() WHERE id=$1 RETURNING `+agentCols, id, model))
+}
+
+// MoveHostRow moves HOST ROW id from host from to host to (the chief on a host
+// chosen again on another machine: internal/api chief_host.go), reporting
+// whether it moved. Only a row that runs on from now, and only to another
+// host: a provisioned row (runs_on_host '') never becomes a host row here, and
+// a row already moved by a racing request is not moved again. The table's
+// CHECK keeps the shape; row-level security, the owner.
+func (s *PGStore) MoveHostRow(ctx context.Context, id int64, from, to string) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE agents SET runs_on_host=$3, updated_at=now()
+		WHERE id=$1 AND runs_on_host=$2 AND $2 <> '' AND $3 <> ''`, id, from, to)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// ErrSwapGone is SwapForHostRow's refusal of a row that is no longer the
+// provisioned row it named (gone, moved to a host already, or another
+// owner's or name's).
+var ErrSwapGone = errors.New("agents: the row to swap is no longer that provisioned agent")
+
+// SwapForHostRow replaces the PROVISIONED row id with host row a, in ONE
+// transaction: the delete of id (only while it is a's name and owner and runs
+// on no host) and the insert of a (which must run on a host) commit together
+// or not at all (three components PR 5c: the chief moved from its container to
+// a machine). So a reader sees the old row or the new one, never both and
+// never neither, and a failed insert keeps the old row. The old row's children
+// go with it (its chat history, its secrets), as with Delete.
+func (s *PGStore) SwapForHostRow(ctx context.Context, id int64, a Agent) (Agent, error) {
+	if a.RunsOnHost == "" {
+		return Agent{}, errors.New("agents: SwapForHostRow inserts a host row; this one runs on no host")
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Agent{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	tag, err := tx.Exec(ctx, `DELETE FROM agents WHERE id=$1 AND name=$2 AND owner_id=$3 AND runs_on_host=''`, id, a.Name, a.OwnerID)
+	if err != nil {
+		return Agent{}, err
+	}
+	if tag.RowsAffected() != 1 {
+		return Agent{}, ErrSwapGone
+	}
+	got, err := NewPGTx(tx).Create(ctx, a)
+	if err != nil {
+		return Agent{}, err
+	}
+	return got, tx.Commit(ctx)
+}
+
+// DeleteHostRow deletes row id ONLY while it runs on a host (a host officer
+// instance's, or a host chief's), reporting whether it did: the one delete of
+// a host chief's row, which no provisioner removes (three components PR 5c:
+// the chief back from a machine to a pod).
+func (s *PGStore) DeleteHostRow(ctx context.Context, id int64) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM agents WHERE id=$1 AND runs_on_host <> ''`, id)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 // SetDisplayName updates an agent's display name — the person's own name for it,
@@ -648,11 +713,13 @@ func (s *PGStore) ClaimKickoff(ctx context.Context, id int64, owner string, ttl 
 // is in flight (see the Store contract): one atomic UPDATE, the owner-turn
 // conjunct being ownerTurnLive — the predicate OwnerTurnInFlight reads — so
 // the claim and the marker are judged on one row, at one instant, by one clock.
+// It loses too while the agent sleeps or is being put to sleep (sleep.go).
 func (s *PGStore) ClaimKickoffForDelivery(ctx context.Context, id int64, owner string, ttl time.Duration) (bool, error) {
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE agents
 		   SET kickoff_claim_owner=$2, kickoff_claim_expires_at=now()+make_interval(secs => $3)
 		 WHERE id=$1
+		   AND asleep_at IS NULL
 		   AND (kickoff_claim_expires_at IS NULL OR kickoff_claim_expires_at <= now())
 		   AND NOT (`+ownerTurnLive+`)`,
 		id, owner, ttl.Seconds())
@@ -1032,7 +1099,7 @@ func (s *PGStore) LatestSessionIDs(ctx context.Context, ids []int64) (map[int64]
 		return out, nil
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT DISTINCT ON (agent_id) agent_id, id FROM chat_sessions WHERE agent_id = ANY($1) ORDER BY agent_id, `+latestSessionOrder, ids)
+		`SELECT DISTINCT ON (agent_id) agent_id, id FROM chat_sessions WHERE agent_id = ANY($1) AND `+notAnOfficerChatLane("session_key")+` ORDER BY agent_id, `+latestSessionOrder, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -1050,19 +1117,30 @@ func (s *PGStore) LatestSessionIDs(ctx context.Context, ids []int64) (map[int64]
 // LatestOrCreateSession returns the agent's most-recently-updated session, or
 // creates one. The created session uses the LEGACY key (so a pre-sessions agent
 // keeps its gateway context) — the legacy key is UNIQUE, so a second call after
-// one exists takes the latest branch and never collides.
+// one exists takes the latest branch and never collides. An officer chat lane
+// is never its answer (notAnOfficerChatLane).
 func (s *PGStore) LatestOrCreateSession(ctx context.Context, agentID int64, agentName string) (ChatSession, error) {
-	c, err := scanSession(s.pool.QueryRow(ctx,
-		`SELECT `+sessionCols+` FROM chat_sessions WHERE agent_id=$1 ORDER BY `+latestSessionOrder+` LIMIT 1`, agentID))
+	latest := func() (ChatSession, error) {
+		return scanSession(s.pool.QueryRow(ctx,
+			`SELECT `+sessionCols+` FROM chat_sessions WHERE agent_id=$1 AND `+notAnOfficerChatLane("session_key")+` ORDER BY `+latestSessionOrder+` LIMIT 1`, agentID))
+	}
+	c, err := latest()
 	if err == nil {
 		return c, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return ChatSession{}, err
 	}
-	return scanSession(s.pool.QueryRow(ctx, `
+	// Two first calls at once: the second's INSERT meets the first's row
+	// under the same (unique) legacy key, inserts nothing, and reads it.
+	c, err = scanSession(s.pool.QueryRow(ctx, `
 		INSERT INTO chat_sessions (agent_id, owner_id, session_key, title) VALUES ($1, `+ownerOfAgent+`, $2, '')
+		ON CONFLICT (session_key) DO NOTHING
 		RETURNING `+sessionCols, agentID, legacySessionKey(agentName)))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return latest()
+	}
+	return c, err
 }
 
 // CreateSessionOn implements SessionRuntimeStore. The pair is validated here as
@@ -1101,6 +1179,9 @@ func (s *PGStore) DefaultSession(ctx context.Context, agentID int64, agentName s
 	if _, err := s.LatestOrCreateSession(ctx, agentID, agentName); err != nil {
 		return ChatSession{}, err
 	}
+	// 🔴 NEVER AN OFFICER CHAT LANE (notAnOfficerChatLane): a person's chat
+	// with an officer, or an HQ chat's, is never an agent's primary — every
+	// delivery to the agent would land in it.
 	// 🔴 NEVER AN ARCHIVED SESSION (0115): the primary is never archived
 	// (chat_sessions_primary_not_archived), so electing one failed the CHECK —
 	// and every delivery to the agent with it, for as long as the agent had no
@@ -1110,7 +1191,7 @@ func (s *PGStore) DefaultSession(ctx context.Context, agentID int64, agentName s
 		UPDATE chat_sessions SET is_default = true
 		WHERE id = (
 			SELECT id FROM chat_sessions
-			WHERE agent_id = $1 AND archived_at IS NULL
+			WHERE agent_id = $1 AND archived_at IS NULL AND `+notAnOfficerChatLane("session_key")+`
 			ORDER BY (session_key = $2) DESC, created_at, id
 			LIMIT 1)
 		  AND NOT EXISTS (SELECT 1 FROM chat_sessions WHERE agent_id = $1 AND is_default)`,
@@ -1187,11 +1268,11 @@ func (s *PGStore) AddChatMessage(ctx context.Context, m ChatMessage) (ChatMessag
 	// the session is refused, not stored.
 	q := s.chatQuerier(ctx)
 	stored, err := scanChatMessage(q.QueryRow(ctx, `
-		INSERT INTO chat_messages (agent_id, owner_id, session_id, role, content, kind, tool_id, tool_name, tool_ok, typed_by, plugin_message_id, about, terminal_turn)
-		VALUES ($1, `+ownerOfAgent+`, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		INSERT INTO chat_messages (agent_id, owner_id, session_id, role, content, kind, tool_id, tool_name, tool_ok, typed_by, plugin_message_id, about, terminal_turn, tool_ms)
+		VALUES ($1, `+ownerOfAgent+`, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 		ON CONFLICT (session_id, terminal_turn) WHERE terminal_turn IS NOT NULL AND role = 'user' DO NOTHING
 		RETURNING `+chatMessageCols,
-		m.AgentID, m.SessionID, m.Role, m.Content, m.Kind, m.ToolID, m.ToolName, m.ToolOK, typedByArg(m), pluginMessageArg(m), aboutArg(m), terminalTurnArg(m)))
+		m.AgentID, m.SessionID, m.Role, m.Content, m.Kind, m.ToolID, m.ToolName, m.ToolOK, typedByArg(m), pluginMessageArg(m), aboutArg(m), terminalTurnArg(m), toolMSArg(m)))
 	if errors.Is(err, pgx.ErrNoRows) && m.TerminalTurn != "" {
 		return m, ErrTerminalTurnStored
 	}
@@ -1233,7 +1314,7 @@ func (s *PGStore) AddChatMessage(ctx context.Context, m ChatMessage) (ChatMessag
 // statement (an InitPlan), so a page of messages pays one key lookup. With no
 // 0096 row (never, after migrating) it is false: the text fallback is off.
 const chatMessageCols = `id, agent_id, coalesce(session_id, 0), role, content, kind, tool_id, tool_name, tool_ok, created_at, coalesce(typed_by, 0), coalesce(plugin_message_id, 0), ` +
-	`coalesce(created_at < (SELECT applied_at FROM schema_migrations WHERE version = ` + relayLinkMigrationVersion + `), false), coalesce(about, ''), coalesce(terminal_turn, '')`
+	`coalesce(created_at < (SELECT applied_at FROM schema_migrations WHERE version = ` + relayLinkMigrationVersion + `), false), coalesce(about, ''), coalesce(terminal_turn, ''), coalesce(tool_ms, 0)`
 
 // relayLinkMigrationVersion is the migration that added
 // chat_messages.plugin_message_id (0096_chat_plugin_message.sql). 🔴 RENUMBER IT
@@ -1244,9 +1325,24 @@ const relayLinkMigrationVersion = "96"
 // scanChatMessage scans one row of chatMessageCols.
 func scanChatMessage(row pgx.Row) (ChatMessage, error) {
 	var m ChatMessage
-	err := row.Scan(&m.ID, &m.AgentID, &m.SessionID, &m.Role, &m.Content, &m.Kind, &m.ToolID, &m.ToolName, &m.ToolOK, &m.CreatedAt, &m.TypedBy, &m.PluginMessageID, &m.WrittenBeforeRelayLink, &m.AboutKey, &m.TerminalTurn)
+	err := row.Scan(&m.ID, &m.AgentID, &m.SessionID, &m.Role, &m.Content, &m.Kind, &m.ToolID, &m.ToolName, &m.ToolOK, &m.CreatedAt, &m.TypedBy, &m.PluginMessageID, &m.WrittenBeforeRelayLink, &m.AboutKey, &m.TerminalTurn, &m.ToolMS)
 	return m, err
 }
+
+// toolMSArg is m's tool_ms (migration 0242): NULL unless m is a tool_result
+// row with a measured duration (ToolMS > 0), at most MaxToolMS — the column
+// is a 32-bit INTEGER, and a clock that stepped (a host's, a transcript's)
+// must never make the row's insert fail.
+func toolMSArg(m ChatMessage) any {
+	if m.ToolMS <= 0 || m.Kind != "tool_result" {
+		return nil
+	}
+	return min(m.ToolMS, MaxToolMS)
+}
+
+// MaxToolMS is the longest tool time stored: a day. Past it the clock, not
+// the tool, is what moved.
+const MaxToolMS = int64(24 * 60 * 60 * 1000)
 
 // aboutArg is m's about (migration 0098): NULL unless m is a USER row with a
 // subject's key (only runEnteredTurn sets one, from the view's chief door).
@@ -1341,14 +1437,21 @@ func typedByArg(m ChatMessage) any {
 // sweep reads it for the owner's Chief chat (docs/design/session-state.md,
 // step 3b-1); a caller that must vouch for the whole window asks for one more
 // than it shows and treats a full page as a partial read.
-func (s *PGStore) OwnerTypedChatMessages(ctx context.Context, agentID, by int64, since time.Time, limit int) ([]ChatMessage, error) {
+//
+// 🔴 SCOPED TO ONE SESSION: a row typed on a session's view (about, migration
+// 0098) is returned only when about is that session's key; a row with no
+// about (typed in the Chief chat itself) is returned for every session. The
+// filter is in the SQL, before the LIMIT, so lines typed about OTHER sessions
+// can never fill the page and push this session's lines out of it.
+func (s *PGStore) OwnerTypedChatMessages(ctx context.Context, agentID, by int64, about string, since time.Time, limit int) ([]ChatMessage, error) {
 	if limit <= 0 || by <= 0 {
 		return []ChatMessage{}, nil
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT `+chatMessageCols+` FROM chat_messages
 		WHERE agent_id = $1 AND typed_by = $2 AND role = 'user' AND kind = 'text' AND created_at >= $3
-		ORDER BY id DESC LIMIT $4`, agentID, by, since, limit)
+			AND coalesce(about, '') IN ('', $5)
+		ORDER BY id DESC LIMIT $4`, agentID, by, since, limit, about)
 	if err != nil {
 		return nil, err
 	}
@@ -1366,6 +1469,31 @@ func (s *PGStore) OwnerTypedChatMessages(ctx context.Context, agentID, by int64,
 	}
 	reverseChatChronological(out)
 	return out, nil
+}
+
+// TypedTurnReader reads when a person last TYPED a line into a chat session
+// (chat_messages.typed_by, migration 0081: the one record that a person typed
+// a line, which only the owner's chat doors write). PGStore implements it; a
+// separate interface so the many Store fakes need not.
+type TypedTurnReader interface {
+	// LastTypedAt is the newest typed USER line of session sessionID; ok
+	// false when it has none.
+	LastTypedAt(ctx context.Context, sessionID int64) (at time.Time, ok bool, err error)
+}
+
+var _ TypedTurnReader = (*PGStore)(nil)
+
+// LastTypedAt implements TypedTurnReader.
+func (s *PGStore) LastTypedAt(ctx context.Context, sessionID int64) (time.Time, bool, error) {
+	var at *time.Time
+	if err := s.pool.QueryRow(ctx, `SELECT max(created_at) FROM chat_messages
+		WHERE session_id = $1 AND role = 'user' AND typed_by IS NOT NULL`, sessionID).Scan(&at); err != nil {
+		return time.Time{}, false, err
+	}
+	if at == nil {
+		return time.Time{}, false, nil
+	}
+	return *at, true, nil
 }
 
 func (s *PGStore) ListChatMessages(ctx context.Context, sessionID int64) ([]ChatMessage, error) {
@@ -1511,6 +1639,17 @@ func (s *PGStore) DeleteChatMessagesOlderThan(ctx context.Context, cutoff time.T
 	return tag.RowsAffected(), nil
 }
 
+// MarkSessionReadThrough marks session sessionID read up to and including its
+// message throughID — read_at set to that message's time, never moved back —
+// so a reply stored after the one a reader was shown stays unread. A message
+// of another session marks nothing.
+func (s *PGStore) MarkSessionReadThrough(ctx context.Context, sessionID, throughID int64) error {
+	_, err := s.pool.Exec(ctx, `UPDATE chat_sessions cs SET read_at = cm.created_at
+		FROM chat_messages cm
+		WHERE cs.id = $1 AND cm.id = $2 AND cm.session_id = cs.id AND cm.created_at > cs.read_at`, sessionID, throughID)
+	return err
+}
+
 // MarkSessionRead stamps a session's read_at to now(), clearing its unread
 // assistant replies.
 func (s *PGStore) MarkSessionRead(ctx context.Context, sessionID int64) error {
@@ -1523,6 +1662,12 @@ func (s *PGStore) MarkSessionRead(ctx context.Context, sessionID int64) error {
 // id (the deep-link target). Unread = an assistant message created after its
 // session's read_at. Ordered by most-recent unread message first.
 //
+// 🔴 A MESSAGE IS A TEXT ROW (unreadReply, ListChats' rule too), and an
+// officer chat lane — a person's or an HQ chat's, original or moved — is
+// never counted or linked (notAnOfficerChatLane): a person's chat is read on
+// the officer's Chat tab, which keeps its own unread mark, and its link would
+// hand its session to every member who can open the officer's instance.
+//
 // The per-agent count sums unread assistant messages across all the agent's
 // sessions; the link target is the session with the newest updated_at (the one
 // "New chat" / the detail page lands on), resolved via DISTINCT ON.
@@ -1534,12 +1679,13 @@ func (s *PGStore) UnreadByAgent(ctx context.Context) ([]AgentUnread, error) {
 			       max(cm.created_at)      AS last_unread
 			FROM chat_messages cm
 			JOIN chat_sessions cs ON cs.id = cm.session_id
-			WHERE cm.role = 'assistant' AND cm.created_at > cs.read_at
+			WHERE `+unreadReply("cm", "cs")+` AND `+notAnOfficerChatLane("cs.session_key")+`
 			GROUP BY cs.agent_id
 		),
 		target AS (
 			SELECT DISTINCT ON (agent_id) agent_id, id AS session_id
 			FROM chat_sessions
+			WHERE `+notAnOfficerChatLane("session_key")+`
 			ORDER BY agent_id, updated_at DESC, id DESC
 		)
 		SELECT u.agent_id, a.name, a.display_name, a.display_name_source, t.session_id, u.cnt

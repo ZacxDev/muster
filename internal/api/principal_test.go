@@ -22,6 +22,8 @@ import (
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/pages"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/previewchat"
+	"github.com/ZacxDev/muster/internal/sessionshare"
 )
 
 // Accounts PR 2/6: every authenticated route reaches its handler carrying an
@@ -40,8 +42,21 @@ const (
 	pPassword     = "principal-test-operator-password"
 	// pAPIToken is shaped like a minted personal token (apitokens.ShapeOK) so
 	// it reaches the store; principalAPITokens resolves it to user 1.
-	pAPIToken   = "mst_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-	pAgentToken = "principal-test-agent-own-token-0123456789"
+	pAPIToken = "mst_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	// pOwnerAsksToken is the walk's owner-asks key: the token-tier routes
+	// only that scope reaches (ownerAsksRoutes) are walked with it, since a
+	// full key is refused them by design (explicitScopeRoutes).
+	pOwnerAsksToken = "mst_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+	// pOfficerRelayToken is the walk's officer-relay key, for the routes
+	// only that scope reaches (officerRelayRoutes).
+	pOfficerRelayToken = "mst_CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+	// pOfficerItemsToken is the walk's officer-items-read key, for the one
+	// route only that scope reaches (explicitScopeRoutes).
+	pOfficerItemsToken = "mst_DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"
+	// pErrorReportToken is the walk's error-report key, for the intake's one
+	// route (explicitScopeRoutes: no other key reaches it).
+	pErrorReportToken = "mst_EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE"
+	pAgentToken       = "principal-test-agent-own-token-0123456789"
 	// pRunnerToken is shaped like a minted flow runner token
 	// (flows.RunnerTokenShapeOK); principalFlows resolves it to user 1.
 	pRunnerToken = "mfr_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
@@ -61,6 +76,11 @@ const (
 	// A page's share-link token (pages.TokenShapeOK): 43 base64url;
 	// principalPages resolves it to a link of user 1's.
 	pPageToken = "PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP"
+	// A session share link's token (sessionshare.TokenShapeOK): 43 base64url;
+	// principalSessionShares resolves it to a live link of user 1's.
+	pSessionLinkToken = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"
+	// pPreviewChatToken is a preview chat token (previewchat.TokenShapeOK).
+	pPreviewChatToken = "mpc_PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP"
 )
 
 // serverNobodyRoutes are served ONLY to a server app's token and act as
@@ -86,6 +106,9 @@ var publicRoutes = []string{
 	// shape — a single-use link held by a visitor with no session yet.
 	"GET /invite",
 	"POST /invite",
+	// A guest account through a full-access session link (session_guest.go):
+	// the link in the body is the authority, as an invite's.
+	"POST /shared/join",
 	"GET /auth/reset",
 	"POST /auth/reset",
 	// Passkey sign-in: like POST /login, how a visitor with no session stops
@@ -136,6 +159,11 @@ var publicRoutes = []string{
 	"GET /ui-kit/v1/theme.css",
 	"GET /ui-kit/v1/icons.svg",
 	"GET /ui-kit/v1/kit.js",
+	"GET /ui-kit/v1/pdf.mjs",
+	"GET /ui-kit/v1/pdf.worker.mjs",
+	// The preview chat's frame: it reads no credential; the chat token
+	// reaches its API routes in a header (preview_chat.go).
+	"GET /embed/preview-chat",
 	// ⚠ NOT UNAUTHENTICATED: the mirror plugin's host connection. No muster door
 	// admits it and no request Principal is attached — internal/mirror
 	// authenticates its own per-host mirror token (mirror_tokens, looked up under
@@ -146,6 +174,13 @@ var publicRoutes = []string{
 	// (mirror_ask.go). Like /mirror/connect, the plugin authenticates its own
 	// mirror token (mirror.Service.AuthenticateHost); no request Principal.
 	"POST /mirror/ask",
+	// `muster host join` (host_join.go): a machine with no token yet starts
+	// an attempt, waits on it by its binding and cancels it. No door, no
+	// Principal: the token the wait hands over is minted by an owner's fresh
+	// browser session (POST /account/hosts/add/approve), under THAT principal.
+	"POST /mirror/join",
+	"POST /mirror/join/wait",
+	"POST /mirror/join/cancel",
 	"GET /readyz",
 	// ⚠ NOT UNAUTHENTICATED EITHER: a file attachment's signed link (uploads.go).
 	// No door admits it and no Principal is attached — the HMAC over the id and
@@ -153,6 +188,12 @@ var publicRoutes = []string{
 	// and the one row it names is read under the system principal after that.
 	// It 404s with uploads off.
 	"GET /f/{id}",
+	// ⚠ NOT UNAUTHENTICATED EITHER: a page's media stream (page_asset_stream.go).
+	// No door admits it: the HMAC over the cap's fields IS the credential, and
+	// only then does the route admit the cap's user through the share link's
+	// own door (ViaPageLink) for that one asset's read. It 404s with uploads
+	// off.
+	"GET /page-media/{cap}",
 	"GET /static/",
 	"GET /sw.js",
 	"POST /login",
@@ -163,7 +204,7 @@ var publicRoutes = []string{
 	// (devices.PGStore.Redeem, under System). Throttled per client address.
 	"POST /api/device/pair",
 	// The officer LLM proxy's catch-all (officer_llm.go): every path under
-	// /llm/ but POST /llm/v1/messages is refused 404 before any credential is
+	// /llm/ but POST /llm/v1/messages and /responses is refused 404 before any credential is
 	// read, so it attaches no Principal and serves nothing.
 	"/llm/",
 }
@@ -182,9 +223,11 @@ var routeVias = map[authz.Via][]string{
 		"GET /ui/apps/{id}/alive",
 		"POST /plugins/{id}/revoke",
 		"POST /plugins/{id}/draft-checks",
+		"POST /plugins/{id}/chief-judges",
 		"POST /plugins/{id}/tasks",
 		"POST /plugins/{id}/threads",
 		"POST /plugins/{id}/trusted-senders",
+		"POST /plugins/{id}/post-metrics",
 		"POST /plugins/{id}/deliver-to",
 		"POST /plugins/{id}/chief-extension",
 		"POST /plugins/{id}/autostart",
@@ -193,9 +236,15 @@ var routeVias = map[authz.Via][]string{
 		"POST /plugins/pair/{id}/deny",
 		"GET /plugins/drafts/{id}/media/{n}",
 		"GET /plugins/content-entries/{id}/media/{n}",
+		"GET /plugins/content-entries/{id}",
 		"POST /plugins/content-sets/{id}/decide",
 		"POST /plugins/content-sets/{id}/suspend",
 		"POST /plugins/content-entries/{id}/veto",
+		"GET /plugins/content-policies",
+		"POST /plugins/content-policies/{id}/enable",
+		"POST /plugins/content-policies/{id}/disable",
+		"POST /plugins/content-templates/{id}/suspend",
+		"POST /plugins/content-templates/{id}/resume",
 		"POST /plugins/drafts/{id}/approve",
 		"POST /plugins/drafts/{id}/reject",
 		"POST /plugins/drafts/{id}/retry",
@@ -207,6 +256,8 @@ var routeVias = map[authz.Via][]string{
 		"GET /pages",
 		"GET /pages/{id}",
 		"GET /pages/{id}/view",
+		"GET /pages/{id}/live",
+		"GET /pages/{id}/switcher",
 		"GET /pages/{id}/preview",
 		// notify_owner's tap target (notify_owner.go).
 		"GET /notify/open",
@@ -214,16 +265,39 @@ var routeVias = map[authz.Via][]string{
 		"GET /pages/{id}/responses/{rid}/raw",
 		"POST /pages/{id}/versions/{v}/submit",
 		"POST /pages/{id}/versions/{v}/upload",
-		"POST /pages/{id}/versions/{v}/feedback",
 		// An author's asset, as the owner's view of a version reads it
 		// (page_assets.go).
 		"GET /pages/{id}/versions/{v}/assets/{asset}",
+		// Its stream's cap, for a video or audio asset (page_asset_stream.go).
+		"GET /pages/{id}/versions/{v}/assets/{asset}/stream",
 		"POST /pages/{id}/links/{link}/revoke",
 		"POST /pages/{id}/share",
+		// A person's shared sessions: their full-access grants (session_guest.go).
+		"GET /shared",
+		"GET /shared/{id}",
+		"GET /shared/{id}/asks",
+		"POST /shared/{id}/asks/{ask}/answer",
+		"POST /shared/redeem",
+		"POST /shared/{id}/preview-handoff",
+		// A mirrored session's share links, the owner's side (session_share.go).
+		"GET /session-shares",
+		"POST /session-shares",
+		"POST /session-shares/{id}/revoke",
+		"POST /session-shares/{id}/repoint",
+		// Managed sessions (managed_sessions_ui.go).
+		"GET /managed-sessions",
+		"GET /managed-sessions/line",
+		"POST /managed-sessions",
+		"POST /managed-sessions/{id}/pause",
+		"POST /managed-sessions/{id}/resume",
+		"POST /managed-sessions/{id}/off",
 		"POST /pages/{id}/share/rotate",
 		"POST /pages/{id}/share/revoke",
 		"GET /pages/{id}/card",
+		"GET /pages/{id}/link-picture",
 		"POST /pages/{id}/rollback",
+		"POST /pages/{id}/capabilities",
+		"POST /pages/{id}/capabilities/request",
 		"POST /pages/{id}/delete",
 		// Routing rules (routing_rules.go) and the usage page (usage.go).
 		"GET /rules",
@@ -236,30 +310,60 @@ var routeVias = map[authz.Via][]string{
 		// The morning report's page (morning_report.go).
 		"GET /morning",
 		"GET /morning/{date}",
+		// The Work report's page (fleet_report_read.go): the fleet report
+		// with no chief turn.
+		"GET /fleet-report",
 		// The attention queue (0023): the page, its list, the badge and the forms.
-		"GET /attention",
-		"GET /attention/items",
-		"GET /attention/drafts",
+		"GET /asks",
+		"GET /asks/items",
+		"GET /asks/drafts",
+		// The Asks History page (asks_history.go): the caller's own Done,
+		// decided drafts, nudges and log.
+		"GET /asks/history",
 		// The Asks page's Log tab (ask_log_read.go): the caller's own asks.
-		"GET /attention/log",
+		"GET /asks/log",
 		// A session page's asks badge (attention_asker.go).
-		"GET /attention/asker",
+		"GET /asks/asker",
 		// A notification's tap: its item's target, resolved when tapped.
-		"GET /attention/open/{key}",
+		"GET /asks/open/{key}",
 		// An ask's own page, where its tap lands (attention_ask_page.go).
-		"GET /attention/asks/{id}",
+		"GET /asks/asks/{id}",
 		// An ask's attachment (ask_media.go), to who may read the ask.
-		"GET /attention/asks/{id}/attachments/{upload}",
-		"GET /attention/badge",
-		"POST /attention/asks/{id}/answer",
-		"POST /attention/asks/{id}/cancel",
+		"GET /asks/asks/{id}/attachments/{upload}",
+		"GET /asks/badge",
+		"POST /asks/asks/{id}/answer",
+		"POST /asks/asks/{id}/cancel",
 		// A step-up card decided in the browser behind a passkey ceremony made
 		// for it (stepup_web_confirm.go): the session's own user, re-proven.
+		"POST /asks/asks/{id}/stepup/passkey/options",
+		"POST /asks/asks/{id}/stepup/passkey/verify",
+		"POST /asks/asks/{id}/redeliver",
+		// A scheduled job's notice's buttons (hostjobs_notice.go): Run again,
+		// Pause, Resume, on the job the session's own item names.
+		"POST /asks/asks/{id}/job",
+		// A row's Stop on the chief's slots card (chief_slots_card.go): the
+		// session's own card and one of its own chief's slots.
+		"POST /asks/chief-slots/{ask}/agents/{id}/stop",
+		"POST /asks/wakes/{id}/retry",
+		"POST /asks/opencode/answer",
+		// The Asks page's OLD address (asks_legacy.go): its GETs redirect to
+		// /asks, and its form routes are still taken, each behind the door
+		// its /asks route has.
+		"GET /attention",
+		"GET /attention/{rest...}",
+		"POST /attention/asks/{id}/answer",
+		"POST /attention/asks/{id}/cancel",
 		"POST /attention/asks/{id}/stepup/passkey/options",
 		"POST /attention/asks/{id}/stepup/passkey/verify",
 		"POST /attention/asks/{id}/redeliver",
+		"POST /attention/asks/{id}/job",
 		"POST /attention/wakes/{id}/retry",
 		"POST /attention/opencode/answer",
+		"POST /attention/chief-slots/{ask}/agents/{id}/stop",
+		// A waiting window's Done and a stalled row's Dismiss on the Asks
+		// page (asks_inline.go): the session's own window and episode.
+		"POST /asks/sessions/done",
+		"POST /asks/episodes/{id}/dismiss",
 		"GET /account",
 		// The step-up confirm (stepup.go): the SESSION's user, re-proven.
 		"POST /auth/confirm",
@@ -275,10 +379,18 @@ var routeVias = map[authz.Via][]string{
 		"GET /account/tokens",
 		"POST /account/tokens",
 		"POST /account/tokens/{id}/revoke",
+		// Account → Hosts (host_join.go): an OWNER's browser session only
+		// (requireHostsOwner refuses any other principal), the approval with
+		// a fresh sign-in; the token is minted as the session's user.
+		"GET /account/hosts",
+		"POST /account/hosts/add",
+		"POST /account/hosts/add/approve",
+		"POST /account/hosts/add/deny",
 		// Paired devices: minting a pairing code and removing a device are the
 		// session's own (a device credential cannot reach either).
 		"POST /account/devices/pair",
 		"POST /account/devices/{id}/remove",
+		"POST /account/devices/{id}/summary",
 		// …and Account → Devices' live list, the session's own devices.
 		"GET /account/devices/live",
 		// Passkeys: the caller's own, acted on AS the caller at GoTrue.
@@ -305,6 +417,7 @@ var routeVias = map[authz.Via][]string{
 		"GET /api/push/vapid-public-key",
 		"POST /api/push/subscribe",
 		"POST /api/push/unsubscribe",
+		"POST /api/push/stale-tags",
 		"POST /account/push/test",
 		"POST /account/push/{id}/remove",
 		"POST /account/push/preferences",
@@ -381,17 +494,26 @@ var routeVias = map[authz.Via][]string{
 		"GET /officers/{officer}/edit",
 		"POST /officers/{officer}/edit",
 		"POST /officers/{officer}/pause",
+		"POST /officers/{officer}/progress/baseline",
 		"POST /officers/{officer}/resume",
 		"POST /officers/{officer}/mode",
 		"POST /officers/{officer}/run",
 		"POST /officers/{officer}/raise-cap",
+		"POST /officers/{officer}/daily-limit",
+		"POST /officers/{officer}/model",
+		"GET /officers/{officer}/chat-log",
+		"GET /officers/{officer}/chat-questions",
 		"POST /officers/{officer}/charter",
+		"POST /officers/{officer}/instructions/apply",
+		"POST /officers/{officer}/instructions/decline",
+		"POST /officers/{officer}/instructions/revert",
 		"POST /officers/{officer}/delete",
 		"POST /officers/{officer}/schedules",
 		"POST /officers/{officer}/schedules/{name}/delete",
 		"POST /officers/{officer}/refusals/{item}/refile",
 		"POST /officers/{officer}/refusals/{item}/drop",
 		"POST /officers/{officer}/chat",
+		"POST /officers/{officer}/chat/read",
 		"POST /officers/{officer}/chat/cards/{card}/approve",
 		"POST /officers/{officer}/chat/cards/{card}/reject",
 		"POST /admin/invites",
@@ -404,6 +526,17 @@ var routeVias = map[authz.Via][]string{
 		"DELETE /api/instance/branding/app-icon",
 		// The server's theme's save (theme.go): requireAdminRole, like the branding.
 		"PUT /api/instance/theme",
+		// …and the page they are set on (appearance.go): requireAdminRole.
+		"GET /account/appearance",
+		// The update page and its start (updates.go): requireAdminRole, the
+		// start also on a fresh sign-in.
+		"GET /account/update",
+		"POST /account/update",
+		"POST /account/update/cancel",
+		// The error log's page (errors.go): requireAdminRole.
+		"GET /errors",
+		// The error-report intake's page (error_reports.go): requireAdminRole.
+		"GET /admin/error-reports",
 		"POST /admin/users/{id}/enable",
 		"POST /admin/users/{id}/reset-link",
 		"POST /admin/users/{id}/role",
@@ -426,12 +559,24 @@ var routeVias = map[authz.Via][]string{
 		"POST /account/suggest",
 		// The chief's on/off switch (chief_toggle.go): the session tier.
 		"POST /account/chief",
+		// Runs on (chief_host.go): the session tier.
+		"POST /account/chief/host",
 		// "Show tmux sessions" (notify_prefs.go): the session tier.
 		"POST /account/notifications/tmux",
 		// "Start notification titles with the tmux name" (notify_prefs.go):
 		// the session tier.
 		"POST /account/notifications/codename",
 		"POST /account/pages/agent-share",
+		// "Let sessions answer routed requests without confirming"
+		// (route_reply_pref.go): the session tier.
+		"POST /account/sessions/route-reply",
+		// The Lander's page and buttons (lander_page.go): the session tier.
+		"GET /lander",
+		"POST /lander/do",
+		"POST /lander/allow",
+		// Account → Scheduled jobs' Pause / Resume (hostjobs_account.go): the
+		// session's own job by id.
+		"POST /account/jobs/{id}",
 		"GET /mirror/view/subagent",
 		"POST /mirror/view/send",
 		"POST /mirror/terminal/send",
@@ -490,12 +635,20 @@ var routeVias = map[authz.Via][]string{
 		"GET /events",
 		// The browser telemetry relay (faro_relay.go): a session, same-origin.
 		"POST /telemetry/faro",
+		// The error log's browser door (errors.go): a session, same-origin.
+		"POST /telemetry/errors",
 		"GET /share",
 		"GET /tasks",
 		"GET /tasks/{id}",
 		"GET /tasks/{id}/attachments/{aid}",
 		"GET /ui/nav/agents",
 		"GET /ui/nav/waiting",
+		// The sidebar's own document, framed by a page's view: requireSession.
+		"GET /ui/nav/frame",
+		// The sidebar's Asks tab (nav_asks.go): requireSession.
+		"GET /ui/nav/asks",
+		// Its Pages tab (nav_pages.go): requireSession.
+		"GET /ui/nav/pages",
 		"GET /ui/agents/repos",
 		"GET /ui/agents/{id}/header",
 		"GET /ui/focus/history",
@@ -508,6 +661,8 @@ var routeVias = map[authz.Via][]string{
 		// An open chief chat says whether it is on screen (chief_reply_push.go).
 		"POST /ui/agents/{name}/chat-presence",
 		"GET /ui/dispatch-card",
+		// The inline ask cards' live read (ask_cards.go): requireSession.
+		"GET /ui/ask-cards",
 		"GET /ui/agents/{name}/task",
 		// The agent page's Open button, its Pages tab and its Asks tab.
 		"GET /ui/agents/{name}/open-button",
@@ -518,9 +673,6 @@ var routeVias = map[authz.Via][]string{
 		"GET /ui/chief/fleet",
 		"GET /ui/chief/fleet/session",
 		"POST /ui/chief/fleet/chat",
-		"POST /ui/chief/fleet/actions/{id}/{verb}",
-		"POST /ui/chief/fleet/bulk",
-		"GET /ui/chief/fleet/stepup",
 		"GET /ui/connector-requests",
 		"GET /ui/connectors",
 		"GET /ui/connectors/new",
@@ -558,23 +710,32 @@ var routeVias = map[authz.Via][]string{
 		"POST /agents/sessions/{sid}/read",
 		"POST /agents/{id}/model",
 		"POST /agents/{id}/name",
+		"POST /agents/{id}/outcome/dismiss",
 		"POST /agents/{id}/sessions",
 		"POST /agents/{id}/sessions/{sid}/default",
 		"POST /agents/{id}/sessions/side",
 		"POST /agents/{id}/sessions/fresh-primary",
+		"POST /agents/{id}/sessions/primary-model",
 		"POST /agents/{id}/sessions/{sid}/continue",
+		"POST /agents/{id}/sessions/{sid}/fallback",
+		"POST /agents/{id}/sessions/{sid}/switch-back",
 		"POST /agents/{id}/sessions/{sid}/archive",
 		"POST /agents/{id}/sessions/{sid}/unarchive",
+		"POST /agents/{id}/sessions/{sid}/rename",
 		"POST /agents/{id}/start",
 		"POST /agents/{id}/stop",
+		"POST /agents/{id}/wake",
+		"POST /agents/waiting-starts/{id}/cancel",
 		"POST /chief/provision",
 		"POST /connectors",
 		"POST /connectors/{name}/rotate",
 		"POST /tasks",
 		"POST /tasks/merge",
+		"POST /tasks/{id}/attachments",
 		"POST /tasks/{id}/comments",
 		"POST /tasks/{id}/complete",
 		"POST /tasks/{id}/edit",
+		"POST /tasks/{id}/start-agent",
 		"POST /tasks/{id}/tags",
 		"POST /ui/connector-grants/{id}/rerun",
 		"POST /ui/connector-requests/{id}/approve",
@@ -624,7 +785,13 @@ var routeVias = map[authz.Via][]string{
 		// Approved content sets (content_sets.go): the owner's API, requireArmedHookToken / requireHookToken.
 		"POST /api/plugins/{plugin}/content-sets",
 		"GET /api/content-sets",
+		// The owner's read of their post metrics (plugin_post_metrics.go): requireHookToken.
+		"GET /api/post-metrics",
 		"POST /api/content-entries/{id}/media",
+		// Auto-approval policies (content_policies.go): propose, read, disable.
+		"POST /api/plugins/{plugin}/content-policies",
+		"GET /api/content-policies",
+		"POST /api/content-policies/{id}/disable",
 		// `muster agent rm` (agent_rm.go): requireArmedHookToken.
 		"DELETE /api/agents/{name}",
 		// The built-in officer store's admin API (officer_admin.go): requireArmedHookToken.
@@ -634,18 +801,31 @@ var routeVias = map[authz.Via][]string{
 		"DELETE /api/officers/types/{key}",
 		"GET /api/officers/defs",
 		"PUT /api/officers/defs/{officer}",
+		"PUT /api/officers/defs/{officer}/ask-contract",
 		"DELETE /api/officers/defs/{officer}",
 		"GET /api/officers/defs/{officer}/items",
 		"POST /api/officers/defs/{officer}/items",
 		"POST /api/officers/defs/{officer}/items/{id}/resolve",
 		"GET /api/officers/defs/{officer}/schedules",
 		"GET /api/officers/defs/{officer}/usage",
+		"GET /api/officers/defs/{officer}/scoreboard",
+		"POST /api/officers/defs/{officer}/scoreboard/baseline",
 		"PUT /api/officers/defs/{officer}/schedules/{name}",
 		"DELETE /api/officers/defs/{officer}/schedules/{name}",
+		// The Lander (lander.go): requireArmedHookToken.
+		"GET /api/lander",
+		"GET /api/lander/changes/{pr}",
+		"POST /api/lander/changes",
+		"POST /api/lander/changes/{pr}/hold",
+		"POST /api/lander/stop",
+		"POST /api/lander/reviews/claim",
+		"POST /api/lander/reviews/{id}/verdict",
 		// Scheduled host jobs (hostjobs.go): requireArmedHookToken.
 		"GET /api/host-jobs",
 		"GET /api/host-jobs/{name}/runs",
 		"POST /api/host-jobs/{name}/run",
+		"POST /api/host-jobs/{name}/pause",
+		"POST /api/host-jobs/{name}/resume",
 		"DELETE /api/host-jobs/{name}",
 		"GET /api/officers/defs/{officer}/contacts",
 		"GET /api/officers/defs/{officer}/contacts/{venue}/{handle}",
@@ -678,9 +858,36 @@ var routeVias = map[authz.Via][]string{
 		// A page's responses for the owner's script (page_responses_api.go):
 		// this door only; the hook token is refused 403, a session 401.
 		"GET /api/pages/{id}/responses",
+		// The fleet report with no chief turn (fleet_report_read.go): the
+		// same door; the hook token is refused 403, a session 401.
+		"GET /api/fleet-report",
 		// And its next version, published by that script (page_publish_api.go):
 		// the same door.
 		"POST /api/pages/{id}/versions",
+		// And a key of its live data (page_live.go): the same door.
+		"PUT /api/pages/{id}/data/{key}",
+		// And a file attached to that page (page_asset_api.go): the same door.
+		"POST /api/pages/{id}/assets",
+		// A file added to the owner's task (task_attach.go): the same door.
+		"POST /api/tasks/{id}/attachments",
+		// An owner-asks key's asks and pages (token_asks.go): the same door,
+		// and ONLY that scope (explicitScopeRoutes).
+		"POST /api/token-asks",
+		"GET /api/token-asks/{id}",
+		"POST /api/token-asks/{id}/cancel",
+		"POST /api/token-pages",
+		"POST /api/token-pages/{id}/versions",
+		// An officer-relay key's reads and queue (token_relay.go): the same
+		// door, and ONLY that scope (explicitScopeRoutes).
+		"GET /api/token-relay/items",
+		"GET /api/token-relay/contacts",
+		"GET /api/token-relay/contacts/{venue}/{handle}",
+		"GET /api/token-relay/templates",
+		"POST /api/token-relay/queue",
+		"GET /api/token-relay/queue",
+		// An officer-items-read key's one read (token_officer_items.go): the
+		// same door, and ONLY that scope (explicitScopeRoutes).
+		"GET /api/token-officer-items",
 		"DELETE /api/tasks/{id}",
 		"DELETE /api/tasks/{id}/comments/{cid}",
 		"DELETE /api/tokens/{id}",
@@ -710,7 +917,13 @@ var routeVias = map[authz.Via][]string{
 		// Approved content sets (content_sets.go): the owner's API, requireArmedHookToken / requireHookToken.
 		"POST /api/plugins/{plugin}/content-sets",
 		"GET /api/content-sets",
+		// The owner's read of their post metrics (plugin_post_metrics.go): requireHookToken.
+		"GET /api/post-metrics",
 		"POST /api/content-entries/{id}/media",
+		// Auto-approval policies (content_policies.go): propose, read, disable.
+		"POST /api/plugins/{plugin}/content-policies",
+		"GET /api/content-policies",
+		"POST /api/content-policies/{id}/disable",
 		// `muster agent rm` (agent_rm.go): requireArmedHookToken.
 		"DELETE /api/agents/{name}",
 		// The built-in officer store's admin API (officer_admin.go): requireArmedHookToken.
@@ -720,18 +933,31 @@ var routeVias = map[authz.Via][]string{
 		"DELETE /api/officers/types/{key}",
 		"GET /api/officers/defs",
 		"PUT /api/officers/defs/{officer}",
+		"PUT /api/officers/defs/{officer}/ask-contract",
 		"DELETE /api/officers/defs/{officer}",
 		"GET /api/officers/defs/{officer}/items",
 		"POST /api/officers/defs/{officer}/items",
 		"POST /api/officers/defs/{officer}/items/{id}/resolve",
 		"GET /api/officers/defs/{officer}/schedules",
 		"GET /api/officers/defs/{officer}/usage",
+		"GET /api/officers/defs/{officer}/scoreboard",
+		"POST /api/officers/defs/{officer}/scoreboard/baseline",
 		"PUT /api/officers/defs/{officer}/schedules/{name}",
 		"DELETE /api/officers/defs/{officer}/schedules/{name}",
+		// The Lander (lander.go): requireArmedHookToken.
+		"GET /api/lander",
+		"GET /api/lander/changes/{pr}",
+		"POST /api/lander/changes",
+		"POST /api/lander/changes/{pr}/hold",
+		"POST /api/lander/stop",
+		"POST /api/lander/reviews/claim",
+		"POST /api/lander/reviews/{id}/verdict",
 		// Scheduled host jobs (hostjobs.go): requireArmedHookToken.
 		"GET /api/host-jobs",
 		"GET /api/host-jobs/{name}/runs",
 		"POST /api/host-jobs/{name}/run",
+		"POST /api/host-jobs/{name}/pause",
+		"POST /api/host-jobs/{name}/resume",
 		"DELETE /api/host-jobs/{name}",
 		"GET /api/officers/defs/{officer}/contacts",
 		"GET /api/officers/defs/{officer}/contacts/{venue}/{handle}",
@@ -757,6 +983,13 @@ var routeVias = map[authz.Via][]string{
 		// Reading the ask log (ask_log_read.go): a personal token ONLY.
 		"GET /api/asks/log",
 		"GET /api/asks/summary",
+		// Reading the error log (errors.go): a personal token ONLY, and the
+		// handler refuses one whose owner is not an admin.
+		"GET /api/errors",
+		"GET /api/errors/export",
+		// The error-report intake (error_reports.go): an error-report key ONLY
+		// (explicitScopeRoutes).
+		"POST /api/error-reports",
 		// Claude account usage (cc_usage.go): a full or account-usage token.
 		"GET /api/cc-accounts/usage",
 	},
@@ -777,25 +1010,60 @@ var routeVias = map[authz.Via][]string{
 		"POST /mirror/pages/{id}/assets",
 		// `muster doctor`'s this-host check (doctor.go): the token's own host.
 		"GET /mirror/host",
+		// A machine's request for a narrow key, and its one collect
+		// (token_request.go).
+		"POST /mirror/token-requests",
+		"POST /mirror/token-requests/{id}/collect",
 	},
-	// A page's SHARE LINK (0116) opens exactly the six share-link routes; the
+	// A page's SHARE LINK (0116) opens exactly the share-link routes; the
 	// token is in the path (credential rewrites the path's placeholder).
 	authz.ViaPageLink: {
 		"GET /s/{token}",
 		"GET /s/{token}/content",
+		// The shell's live stream (page_live.go).
+		"GET /s/{token}/live",
+		// The picture of the link's preview, at both its addresses
+		// (page_link_card.go), and its video (page_preview.go).
+		"GET /s/{token}/card.png",
+		"GET /s/{token}/card.jpg",
+		"GET /s/{token}/preview.mp4",
 		"POST /s/{token}/submit",
 		"POST /s/{token}/upload",
-		"POST /s/{token}/feedback",
 		// An author's asset the page's current version uses (page_assets.go).
 		"GET /s/{token}/assets/{asset}",
+		// Its stream's cap, for a video or audio asset (page_asset_stream.go).
+		"GET /s/{token}/assets/{asset}/stream",
+	},
+	// A mirrored SESSION's share link (0210) opens exactly the holder's
+	// routes (session_share.go sessionLinkRoutes); the token is in the path.
+	authz.ViaSessionLink: {
+		"GET /w/{token}",
+		"GET /w/{token}/watch",
+		"GET /w/{token}/ws",
+		"GET /w/{token}/terminal/ws",
+		"GET /w/{token}/subagent",
+		"POST /w/{token}/preview-handoff",
+	},
+	// A PREVIEW's chat token (0228) opens exactly the chat frame's API
+	// (preview_chat.go).
+	authz.ViaPreviewChat: {
+		"POST /embed/preview-chat/api/open",
+		"POST /embed/preview-chat/api/turn",
+		"POST /embed/preview-chat/api/model",
+		"POST /embed/preview-chat/api/read-image",
 	},
 	// A DEVICE credential (0039) opens exactly the device tier.
 	authz.ViaDevice: {
 		"DELETE /api/device",
 		"GET /api/device/config",
+		"GET /api/device/state",
 		"PUT /api/device/push",
 		"DELETE /api/device/push",
+		"POST /api/device/push/stale-tags",
+		"GET /api/device/decisions/{id}",
+		"GET /api/device/decisions/{id}/media/{sha256}",
 		"POST /api/device/challenge",
+		"POST /api/device/chief/message",
 		"POST /api/device/actions/attention/asks/{id}/answer",
 		"POST /api/device/actions/attention/asks/{id}/cancel",
 		"POST /api/device/actions/connectors/requests/{id}/approve",
@@ -805,14 +1073,21 @@ var routeVias = map[authz.Via][]string{
 	authz.ViaPlugin: {
 		"GET /plugin/v1/self",
 		"POST /plugin/v1/handoffs/redeem",
+		"POST /plugin/v1/preview-chat/tokens",
+		"POST /plugin/v1/preview-chat/close",
 		"POST /plugin/v1/messages",
 		"POST /plugin/v1/drafts/claim",
 		"POST /plugin/v1/drafts/{id}/result",
 		"POST /plugin/v1/drafts/{id}/renew",
+		"POST /plugin/v1/readbacks/claim",
+		"POST /plugin/v1/readbacks/{id}/answer",
+		"POST /plugin/v1/post-metrics/claim",
+		"POST /plugin/v1/post-metrics/{id}/answer",
 		"GET /plugin/v1/drafts/checks",
 		"POST /plugin/v1/drafts/{id}/check",
 		"POST /plugin/v1/drafts/{id}/media",
 		"GET /plugin/v1/content-entries/{id}/media/{n}",
+		"GET /plugin/v1/drafts/{id}/task-media/{task}/{attachment}",
 		"PUT /plugin/v1/chief/instructions",
 		"POST /plugin/v1/tasks",
 		"GET /plugin/v1/tasks",
@@ -821,6 +1096,9 @@ var routeVias = map[authz.Via][]string{
 		"POST /plugin/v1/messages/{id}/owner-answered",
 		"POST /plugin/v1/notify",
 		"DELETE /plugin/v1/notify/{ref}",
+		// A preview gateway's pull of the session shares it admitted
+		// (session_preview.go): viewer.
+		"POST /plugin/v1/shares/check",
 	},
 	// A SERVER app's token acting for one person (Muster-Act-For, core PR
 	// 1h): the act-for routes alone. Its other served routes act as NOBODY
@@ -835,6 +1113,9 @@ var routeVias = map[authz.Via][]string{
 		"GET /agent/task",
 		"PATCH /agent/task/status",
 		"POST /agent/task/comment",
+		// The agent door of content sets (content_policies.go).
+		"POST /agent/content-sets/{plugin}",
+		"POST /agent/content-entries/{id}/media",
 	},
 	authz.ViaConnect: {
 		"/connect/{connector}/{host}/{path...}",
@@ -842,8 +1123,10 @@ var routeVias = map[authz.Via][]string{
 		"GET /agent/connectors/{name}",
 		"POST /agent/connectors/{name}/request",
 		"POST /mcp",
+		"GET /mcp/ready",
 		// The officer LLM proxy (officer_llm.go): the calling agent's own token.
 		"POST /llm/v1/messages",
+		"POST /llm/v1/responses",
 	},
 	authz.ViaRelay: {
 		"DELETE /agent/approvals/{id}",
@@ -851,6 +1134,7 @@ var routeVias = map[authz.Via][]string{
 		"POST /agent/approvals",
 		"POST /agent/blocked",
 		"POST /agent/officer/ask-images",
+		"GET /agent/officer/chat-files/{id}",
 		"POST /agent/ask-attachments",
 		"POST /agent/work",
 	},
@@ -887,7 +1171,8 @@ func (principalPlugins) Authenticate(_ context.Context, tok string) (plugins.Plu
 	if tok == pPluginToken {
 		return plugins.Plugin{ID: 9, Name: "principal-test",
 			// Every capability, so the probe reaches every plugin route's handler.
-			Capabilities: []plugins.Capability{plugins.CapMessages, plugins.CapViewer, plugins.CapDraftChecks, plugins.CapChiefExtension, plugins.CapApp}}.OwnedBy(authz.OperatorUserID), nil
+			Capabilities: []plugins.Capability{plugins.CapMessages, plugins.CapViewer, plugins.CapDraftChecks, plugins.CapChiefExtension, plugins.CapApp,
+				plugins.CapPostMetrics}}.OwnedBy(authz.OperatorUserID), nil
 	}
 	if tok == pServerPluginToken {
 		origin, entry := "https://*.plugin.example.test", "https://app.plugin.example.test/enter"
@@ -923,6 +1208,18 @@ func (principalDevices) Authenticate(_ context.Context, tok string) (devices.Dev
 // user 1's page.
 type principalPages struct{ pages.Store }
 
+// principalSessionShares resolves the one test session link to a live read
+// link of user 1's.
+type principalSessionShares struct{ sessionshare.Store }
+
+func (principalSessionShares) ByToken(_ context.Context, tok string) (sessionshare.Share, error) {
+	if tok == pSessionLinkToken {
+		return sessionshare.Share{ID: 9, OwnerID: authz.OperatorUserID, Target: sessionshare.Target{Host: "principal-test", Session: "s"},
+			Kind: sessionshare.KindRead, ExpiresAt: time.Now().Add(time.Hour), Token: tok}, nil
+	}
+	return sessionshare.Share{}, sessionshare.ErrNotFound
+}
+
 func (principalPages) LinkByToken(_ context.Context, tok string) (pages.Link, error) {
 	if tok == pPageToken {
 		return pages.Link{ID: 8, OwnerID: authz.OperatorUserID, PageID: 5, Token: tok, State: pages.LinkLive}, nil
@@ -946,6 +1243,20 @@ type principalAPITokens struct{ apitokens.Store }
 func (principalAPITokens) Authenticate(_ context.Context, tok string) (apitokens.Token, error) {
 	if tok == pAPIToken {
 		return apitokens.Token{ID: 3, UserID: authz.OperatorUserID, Name: "principal-test", Scope: apitokens.ScopeFull}, nil
+	}
+	if tok == pOwnerAsksToken {
+		return apitokens.Token{ID: 4, UserID: authz.OperatorUserID, Name: "principal-test-asks", Scope: apitokens.ScopeOwnerAsks}, nil
+	}
+	if tok == pOfficerRelayToken {
+		return apitokens.Token{ID: 5, UserID: authz.OperatorUserID, Name: "principal-test-relay", Scope: apitokens.ScopeOfficerRelay,
+			RelayReadOfficer: "inbox:principal", RelayQueueOfficer: "inbox-judge:principal"}, nil
+	}
+	if tok == pOfficerItemsToken {
+		return apitokens.Token{ID: 6, UserID: authz.OperatorUserID, Name: "principal-test-items", Scope: apitokens.ScopeOfficerItemsRead,
+			RelayReadOfficer: "inbox:principal"}, nil
+	}
+	if tok == pErrorReportToken {
+		return apitokens.Token{ID: 7, UserID: authz.OperatorUserID, Name: "principal-test-error-report", Scope: apitokens.ScopeErrorReport}, nil
 	}
 	return apitokens.Token{}, apitokens.ErrBadToken
 }
@@ -980,9 +1291,11 @@ func newPrincipalTestServerWith(t *testing.T, cfg AuthConfig) (*Server, http.Han
 	s := New(nil, cfg, log.New(io.Discard, "", 0))
 	s.UseExtensions(Extensions{Agents: principalAgents{}, Connectors: principalConnectors{}, APITokens: principalAPITokens{},
 		Flows: principalFlows{}, Plugins: principalPlugins{}, MirrorTokens: principalMirrorTokens{}, Devices: principalDevices{},
-		Pages: principalPages{},
+		Pages: principalPages{}, SessionShares: principalSessionShares{},
 		// The viewer routes are on, so their doors are probed too.
 		PluginOrigins: []plugins.OriginPattern{{Wildcard: true, Host: "plugin.example.test"}}})
+	// Preview chats are on, so the chat token's door is probed too.
+	s.previewChat = &previewChatRuntime{store: principalPreviewChats{}, limiter: previewchat.NewLimiter()}
 	seen := &[]authz.Principal{}
 	s.principalProbe = func(r *http.Request) {
 		p, ok := authz.From(r.Context())
@@ -1020,6 +1333,17 @@ func serve(t *testing.T, h http.Handler, req *http.Request) (aborted bool, code 
 	return aborted, rec.Code
 }
 
+// doorRole is the role user 1 (the admin) acts with through via: admin,
+// except through a session share link, which acts as the session's owner
+// with role MEMBER whatever the owner is (sessionLinkPrincipal), so nothing an
+// admin's request may see reaches a link's anonymous holder.
+func doorRole(via authz.Via) authz.Role {
+	if via == authz.ViaSessionLink || via == authz.ViaPreviewChat {
+		return authz.RoleMember
+	}
+	return authz.RoleAdmin
+}
+
 func credential(s *Server, req *http.Request, via authz.Via) {
 	switch via {
 	case authz.ViaSession:
@@ -1033,7 +1357,20 @@ func credential(s *Server, req *http.Request, via authz.Via) {
 	case authz.ViaAgent, authz.ViaConnect, authz.ViaRelay:
 		req.Header.Set("X-Muster-Token", pAgentToken)
 	case authz.ViaToken:
-		req.Header.Set("Authorization", "Bearer "+pAPIToken)
+		tok := pAPIToken
+		if strings.HasPrefix(req.URL.Path, "/api/token-asks") || strings.HasPrefix(req.URL.Path, "/api/token-pages") {
+			tok = pOwnerAsksToken
+		}
+		if strings.HasPrefix(req.URL.Path, "/api/token-relay/") {
+			tok = pOfficerRelayToken
+		}
+		if req.URL.Path == "/api/token-officer-items" {
+			tok = pOfficerItemsToken
+		}
+		if req.URL.Path == "/api/error-reports" {
+			tok = pErrorReportToken
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
 	case authz.ViaRunner:
 		req.Header.Set("Authorization", "Bearer "+pRunnerToken)
 	case authz.ViaPlugin:
@@ -1048,6 +1385,11 @@ func credential(s *Server, req *http.Request, via authz.Via) {
 	case authz.ViaPageLink:
 		// The credential IS the path: concretePath wrote its placeholder.
 		req.URL.Path = strings.Replace(req.URL.Path, pages.SharePrefix+"x1", pages.SharePrefix+pPageToken, 1)
+	case authz.ViaSessionLink:
+		// The same: the session link's token is the path.
+		req.URL.Path = strings.Replace(req.URL.Path, sessionshare.Prefix+"x1", sessionshare.Prefix+pSessionLinkToken, 1)
+	case authz.ViaPreviewChat:
+		req.Header.Set("Authorization", "Bearer "+pPreviewChatToken)
 	}
 }
 
@@ -1133,7 +1475,7 @@ func TestEveryAuthenticatedRouteAttachesAPrincipal(t *testing.T) {
 					t.Fatalf("with the %s credential no principal reached the handler (status %d, saw %v)",
 						via, code, *seen)
 				}
-				want := authz.Principal{UserID: authz.OperatorUserID, Role: authz.RoleAdmin, Via: via}
+				want := authz.Principal{UserID: authz.OperatorUserID, Role: doorRole(via), Via: via}
 				if got := (*seen)[0]; got != want {
 					t.Fatalf("principal = %v; want %v", got, want)
 				}

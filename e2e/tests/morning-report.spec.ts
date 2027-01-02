@@ -86,8 +86,8 @@ test.describe('phone 390×844', () => {
     await expect(page.getByTestId('morning-done')).toContainText('Print the volunteer rota');
     await expect(page.getByTestId('morning-stuck')).toContainText('Ticket scanner');
     await expect(page.getByTestId('morning-stuck')).toContainText('stopped on an error');
-    await expect(page.getByTestId('morning-usage')).toContainText('Your chief worked 47m over 14 turns.');
-    await expect(page.getByTestId('morning-usage')).toContainText('Claude plan 1: this 5-hour period 41% used, this week 73% used');
+    await expect(page.getByTestId('morning-usage')).toContainText('Your chief worked 47m and replied 14 times.');
+    await expect(page.getByTestId('morning-usage')).toContainText('Claude plan 1: short-term limit 41% used, weekly limit 73% used');
     await expect(page.getByTestId('morning-usage')).toContainText("Cost isn't tracked for Claude plans.");
     // How long the question has left, above its card (asks wait 24h).
     await expect(questions.locator('[data-morning-left]')).toContainText(/^Answer within \d+h/);
@@ -98,7 +98,7 @@ test.describe('phone 390×844', () => {
     expect(sw, 'no horizontal scroll').toBeLessThanOrEqual(iw);
     // The report's own controls; the question card is the Asks queue's own
     // markup (attentionItemsHTMLTo), unchanged here and measured on /attention.
-    // (Its "Dictation is off" hint link is under 44px on /attention too.)
+    // (Its "Dictation is off" hint link is under 44px on /asks too.)
     const sizes = await report.locator('a:visible, button:visible').evaluateAll((els) =>
       els.filter((e) => !e.closest('[data-testid="morning-question-cards"]'))
         .map((e) => ({ name: (e.textContent || e.getAttribute('aria-label') || '').trim(), h: e.getBoundingClientRect().height })));

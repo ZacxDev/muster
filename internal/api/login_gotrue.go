@@ -13,6 +13,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/auth"
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/features"
 	"github.com/ZacxDev/muster/internal/gotrue"
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/internal/users"
@@ -173,13 +174,13 @@ const accountPath = "/account"
 // SignOutEverywhereTokenNote sits beside "Sign out everywhere": that button
 // ends GoTrue sessions only, and a person must not believe it ended their API
 // tokens (accounts PR 6).
-const SignOutEverywhereTokenNote = "Paired phones are signed out too. Access keys are not affected — revoke them under Access keys below."
+const SignOutEverywhereTokenNote = "Paired phones are signed out too. Access keys are not affected — revoke them under Access keys."
 
 // ResetDoneNote is what /account?reset=1 — where a successful password reset
 // lands — says: the reset revoked every personal API token (users.ResetCredentials).
 // ⚠ DISPLAY-ONLY: the query flag is not a fact the server checks, so a
 // hand-typed /account?reset=1 shows it too. It reaches nothing else.
-const ResetDoneNote = "Your password was reset. Your access keys were revoked; create new ones under Access keys below."
+const ResetDoneNote = "Your password was reset. Your access keys were revoked; create new ones under Access keys."
 
 // accountResetDonePath is where a successful reset redirects, before
 // resetDonePath adds what happened to the passkeys.
@@ -267,7 +268,8 @@ func (s *Server) registerAccountRoutes(mux Mux) {
 // extra (at most one) adds to the sentence. Its Sheet, when given, is an ⓘ
 // beside it: where the exact detail (a setting, a variable) goes, never in the
 // sentence itself. Its Action, when given, is the notice's one way on, a link
-// under it.
+// under it; a signed-in reader's notice with none gets "Back to account" (a
+// guest's, "Back to your shared sessions").
 //
 // 🔴 renderNotice stays the ONE function that writes a notice: the document
 // ledger (TestEveryAPIDocumentIsNavOrNamedBare) names it, so a variant that
@@ -277,6 +279,22 @@ func (s *Server) renderNotice(w http.ResponseWriter, r *http.Request, code int, 
 	var act noticeAction
 	if len(extra) > 0 {
 		sheet, act = extra[0].Sheet, extra[0].Action
+	}
+	p, ok := authz.From(r.Context())
+	inApp := ok && p.Via == authz.ViaSession
+	// 🔴 NO DEAD END INSIDE THE APP: a notice drawn for a signed-in reader that
+	// names no way on of its own gets one — back to Account (noticeBackToAccount)
+	// — so every refusal, failure and "not available" page says where to go
+	// next. A GUEST (a session-share account) has no Account — /account is a
+	// 404 to them (refuseGuestElsewhere) — so theirs goes back to their shared
+	// sessions (noticeBackToShared). A signed-out reader's notice is left as
+	// its caller wrote it: every link inside the app answers them with the
+	// sign-in form.
+	if inApp && act.Href == "" {
+		act = noticeBackToAccount
+		if p.Guest {
+			act = noticeBackToShared
+		}
 	}
 	line := `<p class="text-sm text-fg2">` + html.EscapeString(body) + `</p>`
 	if sheet.ID != "" {
@@ -291,8 +309,8 @@ func (s *Server) renderNotice(w http.ResponseWriter, r *http.Request, code int, 
 <h1 class="text-balance text-base font-semibold text-fg">` + html.EscapeString(heading) + `</h1>
 ` + line + `
 </section>`
-	if p, ok := authz.From(r.Context()); ok && p.Via == authz.ViaSession {
-		s.writeNavDocument(w, r, code, heading, "", false, inner)
+	if inApp {
+		s.writeNavDocument(w, r, code, heading, "", false, inner, navNarrow)
 		return
 	}
 	writeAuthDocument(w, code, s.uiBrand(r.Context()), heading, inner)
@@ -303,6 +321,20 @@ type noticeExtra struct {
 	Sheet  ui.InfoSheet
 	Action noticeAction
 }
+
+// noticeBackToAccount is a signed-in reader's notice's way on when its caller
+// names none (renderNotice).
+var noticeBackToAccount = noticeAction{ID: NoticeBackToAccountID, Href: accountPath, Text: "Back to account"}
+
+// NoticeBackToAccountID is that link's id.
+const NoticeBackToAccountID = "notice-back-account"
+
+// noticeBackToShared is a GUEST's notice's way on when its caller names none:
+// their shared sessions, the one page of theirs (guestRoutes).
+var noticeBackToShared = noticeAction{ID: NoticeBackToSharedID, Href: sharedPath, Text: "Back to your shared sessions"}
+
+// NoticeBackToSharedID is that link's id.
+const NoticeBackToSharedID = "notice-back-shared"
 
 // noticeAction is a notice's one way on: a plain same-origin link (no script,
 // so the pages' CSP has nothing to allow). The zero value draws none.
@@ -352,7 +384,7 @@ func (s *Server) renderGoTrueLogin(w http.ResponseWriter, code int, next, email,
 <script>` + ui.PasskeyJS + passkeySignInJS + `</script>`
 	}
 	inner := s.loginBrandHTML(context.Background()) + `<form method="POST" action="` + loginPath + `" class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
-<h1 class="text-balance text-base font-semibold text-fg">Sign in to muster</h1>
+<h1 class="text-balance text-base font-semibold text-fg">Sign in</h1>
 ` + problemNode(problem) + `
 <label for="muster-email" class="text-sm font-medium text-fg">Email</label>
 <input id="muster-email" name="email" type="email" autocomplete="` + emailAutocomplete + `" autofocus required value="` + html.EscapeString(email) + `"
@@ -553,6 +585,13 @@ const (
 const AccountSharedPasswordLine = `<p class="text-sm text-fg2" id="account-who">Signed in with the shared password.</p>`
 
 func (s *Server) handleAccountPage(w http.ResponseWriter, r *http.Request) {
+	s.renderAccountPage(w, r, http.StatusOK, "")
+}
+
+// renderAccountPage draws the Account page with status, and problem — a
+// refusal a gated form on it was answered with (chiefHostGate) — as an alert
+// at its top ("" for none).
+func (s *Server) renderAccountPage(w http.ResponseWriter, r *http.Request, status int, problem string) {
 	// Who is signed in, in words: the shared password on a password server
 	// (the jargon audit's F079: it said "Signed in as the operator
 	// password"), else the user's email.
@@ -570,23 +609,6 @@ func (s *Server) handleAccountPage(w http.ResponseWriter, r *http.Request) {
 <button type="submit" class="press min-h-[44px] w-full rounded-md bg-bg px-3 py-2 text-base font-semibold text-fg ring-1 ring-inset ring-edge">Sign out everywhere</button></form>
 <p class="text-sm text-fg2">` + SignOutEverywhereTokenNote + `</p>`
 	}
-	// The Passkeys link is there in every gotrue-mode server, whatever
-	// GoTrue's /settings says: a failed or slow read hid it, and the page
-	// itself says when passkeys are off (passkeyAccountCreds).
-	passkeysLink := ""
-	if s.auth.goTrueMode() && s.gt != nil {
-		passkeysLink = `<a href="` + accountPasskeysPath + `" id="account-passkeys" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Passkeys</a>`
-	}
-	// Account → Teams (team sharing phase 2b.1): your teams and each one's
-	// notify switch.
-	if s.accountTeams() != nil {
-		passkeysLink += `<a href="` + accountTeamsPath + `" id="account-teams-link" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Teams (your role, and each team's notifications)</a>`
-	}
-	// Account → Apps (server-installed apps, account_apps.go): what each app
-	// installed for everyone may do, and Hide / Show.
-	if s.adminAppsServed() {
-		passkeysLink += `<a href="` + accountAppsPath + `" id="account-apps-link" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Apps (what each app installed for everyone may do, and hiding one)</a>`
-	}
 	resetNote := ""
 	if r.URL.Query().Get("reset") == "1" {
 		note := ResetDoneNote
@@ -599,28 +621,40 @@ func (s *Server) handleAccountPage(w http.ResponseWriter, r *http.Request) {
 			resetNote += s.resetSignalNode(w, r)
 		}
 	}
-	s.writeNavDocument(w, r, http.StatusOK, "Account", ui.NavAccount, false, `<div class="flex flex-col gap-4"><section class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
-<h1 class="text-balance text-base font-semibold text-fg">Account</h1>
+	if problem != "" {
+		resetNote = `<p class="text-sm font-semibold text-fg" role="alert" id="account-problem">` + html.EscapeString(problem) + `</p>` + resetNote
+	}
+	// The page's links are TILES, in sections, from the settings registry
+	// (ui.SettingsSectionsFor): what this viewer may open, each with what it
+	// is for. Only the Features tile has a number the page already holds
+	// (the feature registry, in memory); no tile reads anything for a count.
+	tileStatus := map[string]string{}
+	if s.features.Len() > 0 {
+		tileStatus["account-features"] = strconv.Itoa(s.features.Counts()[features.On]) + " on"
+	}
+	tiles := ui.SettingsSectionsHTML(ui.SettingsSectionsFor(s.settingsFeatures(r.Context()), tileStatus, ""))
+	s.writeNavDocument(w, r, status, "Account", ui.NavAccount, false, `<div class="flex min-w-0 flex-col gap-6" data-settings-scope id="account-page">
+`+settingsPageHeading("Account")+`
+`+ui.SettingsFilterHTML()+`
+`+tiles+`
+<div class="`+ui.NavCardGridClass+`" data-settings-cards>
+<section class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line" id="account-signin" data-settings-card>
+<h2 class="text-balance text-base font-semibold text-fg">Signed in</h2>
 `+resetNote+`
 `+signedIn+`
 <form method="POST" action="/logout">
-<button type="submit" class="press min-h-[44px] w-full rounded-md bg-accent px-3 py-2 text-base font-semibold text-on-accent transition hover:bg-accent/90">Sign out</button></form>
+<button type="submit" class="press min-h-[44px] w-full rounded-md bg-bg px-3 py-2 text-base font-semibold text-fg ring-1 ring-inset ring-edge transition hover:bg-s2">Sign out</button></form>
 `+everywhere+`
-`+passkeysLink+`
-<a href="/account/credentials" id="account-credentials" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">`+CredentialsTitle+`</a>
-<a href="`+FeaturesPagePath+`" id="account-features" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Features (what this server runs, and how to turn the rest on)</a>
-<p class="pt-2 text-xs font-medium uppercase tracking-wide text-muted" id="account-advanced">Advanced</p>
-<a href="`+accountTokensPath+`" id="account-tokens" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">`+AccessKeysLinkText+`</a>
-<a href="/" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to muster</a>
 </section>
 `+s.accountOIDCSection(r)+`
 `+s.accountDevicesSection(r)+`
 `+s.accountNotificationsSection(r)+`
 `+s.accountPagesSection(r)+`
+`+s.accountSessionsSection(r)+`
+`+s.accountLanderSection(r)+`
+`+s.accountJobsSection(r)+`
 `+s.accountChiefSection(r)+`
-`+s.accountSuggestSection(r)+`
-`+s.accountBrandingSection(r)+`
-`+s.accountThemeSection(r)+`</div>`)
+`+s.accountSuggestSection(r)+`</div></div>`)
 }
 
 // resetSignalNode is, on the page a reset that REMOVED passkeys lands on, the

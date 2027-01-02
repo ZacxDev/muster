@@ -1,6 +1,7 @@
 // Package compose is the provisioner driver for the chief on the public
 // `docker compose` install: a container the Compose file declares (the
-// `chief` service, `--profile chief`), configured by FILES this driver writes
+// `chief` service of the chief-container add-on, deploy/addons/chief-container.yml),
+// configured by FILES this driver writes
 // into a named volume the two containers share.
 //
 // # 🔴 IT DOES NOT START, STOP OR CREATE CONTAINERS, AND THAT IS ITS DESIGN

@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "verb": "search",
+  "status": "search-no-match",
+  "scope": "beta-notes",
+  "query": "zygomorphic quokka",
+  "threshold": 0.6,
+  "served_from": "cache",
+  "entries_searched": 3,
+  "hunks_total": 0,
+  "hunks": [],
+  "state_detail": "--no-sync given; cache cache age UNKNOWN, revision abc",
+  "malformed": [],
+  "malformed_elsewhere": []
+}

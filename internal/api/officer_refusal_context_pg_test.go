@@ -194,7 +194,7 @@ func TestTheOfficerSeesTheRefusedDraftFenced(t *testing.T) {
 	verb("heartbeat", officers.ToolHeartbeat, `{"item_id":"`+ref+`"}`)
 	verb("release", officers.ToolRelease, `{"item_id":"`+ref+`"}`)
 	verb("claim-next", officers.ToolClaim, `{}`) // the only open item
-	verb("complete", officers.ToolComplete, `{"item_id":"`+ref+`","outcome":"no_action","summary":"redrafted elsewhere"}`)
+	verb("complete", officers.ToolComplete, `{"item_id":"`+ref+`","headline":"Finished the item","outcome":"no_action","summary":"redrafted elsewhere"}`)
 	// ask_person leaves its item waiting on the ask, so it gets a refusal of
 	// its own: the same plan and text, rejected again.
 	plan = w.claimedPlan("plan:fence-ask", refusalPlanPayload) // check reads it

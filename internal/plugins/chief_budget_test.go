@@ -126,7 +126,7 @@ func TestACapRefusalCarriesTheBudgetItWasDecidedOn(t *testing.T) {
 	dbtest.OwnerExec(t, dsn, `INSERT INTO audit_log (user_id, action, object, at)
 		SELECT 2, $1, 'note:' || (840 + g), now() - interval '1 hour' FROM generate_series(1, $2) g`,
 		ActionChiefDispatch, MaxChiefDispatchesPerDay)
-	r, err = s.ReserveChiefDispatch(session(2), NoteObject(860), nil, nil)
+	r, err = s.ReserveChiefDispatch(session(2), NoteObject(840+MaxChiefDispatchesPerDay+1), nil, nil)
 	if !errors.Is(err, ErrChiefDailyCap) || r.Budget == nil {
 		t.Fatalf("one start over the daily cap: %+v %v; want ErrChiefDailyCap with its budget", r, err)
 	}

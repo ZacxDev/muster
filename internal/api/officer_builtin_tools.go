@@ -3,6 +3,8 @@ package api
 import (
 	"slices"
 
+	"github.com/ZacxDev/muster/internal/askref"
+
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/officers"
 )
@@ -39,26 +41,49 @@ func builtinToolDef(o officers.Officer, d agents.ToolDef) agents.ToolDef {
 		d.Description = "Claim one item so no other instance works it. With NO item_id, muster picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. " +
 			"Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out."
 	case officers.ToolAskPerson:
-		d.Description = "Ask your officer's owner a question about an item you hold, when you need their decision to finish it. " +
-			"muster shows it on their Attention view and their phone. 🔴 Asking ENDS your lease on the item: muster sets it to waiting with no holder, so stop working it — " +
+		d.Description = "Ask your officer's owner a question about an item you hold, when you need their decision, view or a fact to finish it. " +
+			"muster shows it on their Attention view and their phone. " + officers.AskContractInstruction + " " +
+			"🔴 Asking ENDS your lease on the item: muster sets it to waiting with no holder, so stop working it — " +
 			"do not heartbeat, complete or release it. muster re-opens it (claimable) with the answers on it once every open ask on it is answered or withdrawn, " +
-			"and wakes an instance for it; if the deadline passes unanswered, muster escalates the item to its owner. " +
+			"and wakes an instance for it; if the deadline passes unanswered, a decision comes back to your owner (with every field you sent) and an opinion re-opens the item without an answer. " +
 			"A second ask on a waiting item is allowed (the same item_id). Images are not served: describe what the owner must look at."
-		d.Parameters = objSchema(map[string]any{
-			"item_id":  item,
-			"to":       strProp("\"owner\": the question always goes to your officer's owner, whatever this says."),
-			"question": strProp("The question. Say what you need decided and why."),
-			"options": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
-				"description": "Optional answers to pick from: short, unique labels."},
-			"multi": map[string]any{"type": "boolean",
-				"description": "true with options: let your owner pick MORE THAN ONE (checkboxes on the ask's page); their picks are recorded joined by \"; \", with an optional note of theirs appended."},
-			"context_url":      strProp("Optional http(s) URL with the context (a pull request, a preview, a dashboard)."),
-			"deadline_seconds": map[string]any{"type": "integer", "description": "Optional: how long they have to answer, in seconds (muster's default is a day)."},
-		}, "item_id", "question")
+		props := askContractProps("")
+		props["item_id"] = item
+		props["to"] = strProp("\"owner\": the question always goes to your officer's owner, whatever this says.")
+		props["question"] = strProp("Older name for detail: the longer explanation. Prefer detail.")
+		props["headline"] = strProp("Older name for decision. Prefer decision.")
+		props["options"] = askOptionsProp("")
+		props["multi"] = map[string]any{"type": "boolean",
+			"description": "true with options: let your owner pick MORE THAN ONE (checkboxes on the ask's page); their picks are recorded joined by \"; \", with an optional note of theirs appended."}
+		props["context_url"] = strProp("Optional http(s) URL with the context (a pull request, a preview, a dashboard).")
+		props["deadline_seconds"] = map[string]any{"type": "integer", "description": "Optional: how long they have to answer, in seconds (muster's default is a day)."}
+		d.Parameters = objSchema(props, "item_id", "kind", "decision", "why_now")
 	case officers.ToolComplete:
 		return builtinCompleteToolDef(o)
 	}
 	return d
+}
+
+// builtinEscalateHowTo is how a builtin officer's officer_complete
+// description tells it to escalate (the ask contract: officers.
+// CheckAskContract; the kickoff says the same: officers.EscalationAskInstruction).
+const builtinEscalateHowTo = "An escalated item becomes a question on your officer's owner's Attention view and phone (and whoever it names to escalate to): " +
+	"escalate with the ask contract's fields and refs (every draft, item, post or content entry you mention). " + officers.AskContractInstruction + " " +
+	"(question and why are older names for decision and why_now.) Before escalating about a draft, check its current state: do not escalate about one already sent. " +
+	"Their answer comes back to you on the item."
+
+// builtinReportHowTo is how a builtin officer's officer_complete description
+// tells it to write its item report (officers.CheckItemReport).
+const builtinReportHowTo = "When you finish an item (done, no_action or escalated) send headline: ONE plain line of at most 80 characters saying what it came to, written for your owner, " +
+	"who reads it first on their activity list — without it the complete is refused. Add the short sections that apply (each at most 600 characters of plain words): " +
+	"checked (what you looked at), did (what you changed or did), proposes (what you suggest your owner decide) and needs_you (what you need from your owner). " +
+	"No ids, links, code or item kinds in any of them: the detail goes in the summary. "
+
+// reportSectionProp is an item report section's property: optional plain
+// text of at most officers.MaxItemSectionRunes, saying what.
+func reportSectionProp(what string) map[string]any {
+	return map[string]any{"type": "string", "maxLength": officers.MaxItemSectionRunes,
+		"description": "Optional, with outcome done, no_action or escalated: " + what + ". A few short plain sentences, at most 600 characters; no ids, links or code."}
 }
 
 // builtinCompleteToolDef is officer_complete for builtin officer o's pool: its
@@ -66,18 +91,40 @@ func builtinToolDef(o officers.Officer, d agents.ToolDef) agents.ToolDef {
 // investigation block (every pool but a routine one, as the built-in backend
 // takes it), and no hand-off — that is an HQ review loop's.
 func builtinCompleteToolDef(o officers.Officer) agents.ToolDef {
-	desc := "Finish an item you hold: outcome done, escalated (a human must act; say who and why in the summary) or no_action"
+	desc := "Finish an item you hold: outcome done, escalated (your owner must decide or act) or no_action"
 	if slices.Contains(officers.CompleteOutcomes(o), officers.OutcomeNeedsJudgement) {
 		desc += ", or " + officers.OutcomeNeedsJudgement + " (hand a routine item to the judgement pool: muster makes it a judgement item, open again with your summary kept " +
 			"for the judgement instance that takes it, and your hold ends; its links are not kept — put them in the summary)"
 	}
-	desc += ", with a summary (at most 24,576 characters) and optional links. " +
-		"An escalated item goes to your officer's owner (and whoever it names to escalate to) on muster's Attention view."
+	desc += ", with a summary (at most 24,576 characters) and optional links. " + builtinReportHowTo + builtinEscalateHowTo
 	props := map[string]any{
 		"item_id": strProp("The item's id, as officer_items or officer_brief returned it."),
 		"outcome": map[string]any{"type": "string", "enum": officers.CompleteOutcomes(o)},
-		"summary": strProp("What you found and did, at most 24,576 characters."),
+		"summary": strProp("Your full report: what you found and did, at most 24,576 characters. Your owner opens it behind \"Full report\"; the headline and the sections are what they read first."),
 		"links":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": officers.MaxLinks, "description": "Optional http(s) URLs (a PR, a dashboard, a report), at most 10."},
+		"headline": map[string]any{"type": "string", "maxLength": officers.MaxItemHeadlineRunes,
+			"description": "REQUIRED with outcome done, no_action or escalated (not sent with needs_judgement): ONE plain line, at most 80 characters, saying what this item came to, " +
+				"for a person who has not read it — e.g. \"Replied to two comments on the spring post\" or \"Checked the queue: nothing new\". It titles the item on your owner's activity list. " +
+				"No ids, links, code or item kinds."},
+		"checked":   reportSectionProp("what you looked at (e.g. \"The last day's comments and mentions\")"),
+		"did":       reportSectionProp("what you changed or did (e.g. \"Replied to two people and liked three posts\")"),
+		"proposes":  reportSectionProp("what you suggest your owner decide (e.g. \"Post the event photos on Friday\")"),
+		"needs_you": reportSectionProp("what you need from your owner (e.g. \"A photo of the new menu\")"),
+		"question": map[string]any{"type": "string", "maxLength": officers.MaxEscalationQuestionRunes,
+			"description": "Outcome escalated only: older name for decision. Prefer decision."},
+		"why": map[string]any{"type": "string", "maxLength": officers.MaxEscalationWhyRunes,
+			"description": "Outcome escalated only: older name for why_now. Prefer why_now."},
+		"options": askOptionsProp("Outcome escalated only: "),
+		"refs": map[string]any{"type": "array", "maxItems": askref.MaxRefs,
+			"items": map[string]any{"type": "object", "properties": map[string]any{
+				"kind": map[string]any{"type": "string", "enum": askref.Kinds},
+				"id":   map[string]any{"type": "integer", "minimum": 1, "description": "The draft's, item's or content entry's id."},
+				"url":  map[string]any{"type": "string", "description": "A post's https:// address (kind post only)."},
+			}, "required": []string{"kind"}, "additionalProperties": false},
+			"description": "Outcome escalated only, optional: EVERY draft, item, post or content entry your question or summary mentions, at most 5 — e.g. [{\"kind\":\"draft\",\"id\":576},{\"kind\":\"post\",\"url\":\"https://…\"}]. Your owner sees each as a live card with its CURRENT state."},
+	}
+	for k, v := range askContractProps("Outcome escalated only: ") {
+		props[k] = v
 	}
 	if officers.CompleteTakesInvestigation(o) {
 		props["investigation"] = map[string]any{"type": "object", "additionalProperties": true,

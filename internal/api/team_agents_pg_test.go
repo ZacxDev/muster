@@ -22,6 +22,7 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/db"
 	"github.com/ZacxDev/muster/internal/provision"
+	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/internal/users"
 	"github.com/coder/websocket"
 )
@@ -216,15 +217,20 @@ func (tw *teamAgentWalk) path(r string) (method, path string) {
 var (
 	teamChatRoutes = []string{"GET /agents/{name}/ws", "POST /agents/{name}/send", "POST /agents/sessions/{sid}/read"}
 	// teamManageRoutes: a manager's only (slice 4.5), run as the team.
-	teamManageRoutes = []string{"POST /agents/{id}/start", "POST /agents/{id}/stop", "DELETE /agents/{id}", "POST /agents/{id}/credentials/rotate"}
+	teamManageRoutes = []string{"POST /agents/{id}/start", "POST /agents/{id}/stop", "POST /agents/{id}/wake", "DELETE /agents/{id}", "POST /agents/{id}/credentials/rotate"}
 	// teamTerminalRoutes: an operator or above with a FRESH sign-in (slice
 	// 4.7). The walk's sessions are fresh, so A and B pass the gate.
 	teamTerminalRoutes = []string{"GET /agents/{name}/terminal/ws"}
 	teamRefusedRoutes  = []string{
-		"POST /agents/{id}/model", "POST /agents/{id}/name",
+		"POST /agents/{id}/model", "POST /agents/{id}/name", "POST /agents/{id}/outcome/dismiss",
 		"POST /agents/{id}/sessions", "POST /agents/{id}/sessions/side", "POST /agents/{id}/sessions/fresh-primary",
-		"POST /agents/{id}/sessions/{sid}/continue", "POST /agents/{id}/sessions/{sid}/default", "POST /agents/{id}/sessions/{sid}/archive",
-		"POST /agents/{id}/sessions/{sid}/unarchive",
+		"POST /agents/{id}/sessions/primary-model", "POST /agents/{id}/sessions/{sid}/continue", "POST /agents/{id}/sessions/{sid}/default", "POST /agents/{id}/sessions/{sid}/archive",
+		"POST /agents/{id}/sessions/{sid}/unarchive", "POST /agents/{id}/sessions/{sid}/rename", "POST /agents/{id}/sessions/{sid}/fallback",
+		"POST /agents/{id}/sessions/{sid}/switch-back",
+		// The chief's slots card's Stop: its owner's own card only — at its
+		// /asks address and its old one (asks_legacy.go).
+		"POST /asks/chief-slots/{ask}/agents/{id}/stop",
+		"POST /attention/chief-slots/{ask}/agents/{id}/stop",
 	}
 )
 
@@ -257,6 +263,13 @@ func (tw *teamAgentWalk) send(t *testing.T, uid int64, text string) *httptest.Re
 	t.Helper()
 	return tw.w.do(tw.w.h, "POST", "/agents/"+tw.chief.Name+"/send",
 		url.Values{"text": {text}, "session": {strconv.FormatInt(tw.session.ID, 10)}}.Encode(), cred{sessionUser: uid})
+}
+
+// sendCard is send as an ask_owner card sends its answer: naming the card.
+func (tw *teamAgentWalk) sendCard(t *testing.T, uid int64, text string, card int64) *httptest.ResponseRecorder {
+	t.Helper()
+	return tw.w.do(tw.w.h, "POST", "/agents/"+tw.chief.Name+"/send",
+		url.Values{"text": {text}, "session": {strconv.FormatInt(tw.session.ID, 10)}, ui.OwnerCardField: {strconv.FormatInt(card, 10)}}.Encode(), cred{sessionUser: uid})
 }
 
 // TestATeamAgentIsWalkedByEveryRole is the walk's role legs (plan §6, chat
@@ -934,7 +947,10 @@ func TestAMarkReadOnATeamSessionIsTheRoomsWriters(t *testing.T) {
 // teamChiefAsk is an open ask the team chief raised, owned by the team.
 func (tw *teamAgentWalk) teamChiefAsk(t *testing.T) attention.Ask {
 	t.Helper()
-	ask, err := attention.NewPG(tw.w.pool).Create(tw.teamCtx, attention.New{Asker: attention.Asker{AgentID: tw.chief.ID}, Question: "ship it? " + tw.canary})
+	// An ask_owner card: since "Chief: never close" the only message that
+	// settles a chief's ask is the one its own card sends (sendCard).
+	ask, err := attention.NewPG(tw.w.pool).Create(tw.teamCtx, attention.New{Asker: attention.Asker{AgentID: tw.chief.ID}, Question: "ship it? " + tw.canary,
+		Options: []string{"yes", "no"}, OwnerCard: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -972,7 +988,7 @@ func TestARemovedMembersDroppedMessageClosesNoAsks(t *testing.T) {
 		tw.ccd.busy = true
 		tw.ccd.mu.Unlock()
 		fromB := "from B " + tw.canary
-		if rec := tw.send(t, w.b.uid, fromB); rec.Code != http.StatusNoContent {
+		if rec := tw.sendCard(t, w.b.uid, fromB, ask.ID); rec.Code != http.StatusNoContent {
 			t.Fatalf("B (operator) sending: %d %s", rec.Code, truncate(rec.Body.String(), 300))
 		}
 		waitRefusals(t, tw.ccd.busyCCD, 1)

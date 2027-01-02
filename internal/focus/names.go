@@ -55,22 +55,44 @@ const (
 //
 // ⚠ A CLOSED VOCABULARY, ON PURPOSE. It is matched word for word after
 // lower-casing (words), with the fillerWords allowed around it; it does not
-// guess. A title with ONE word outside both sets ("Greeting the billing team")
+// guess. A title with ONE word outside both sets ("Greeting cards for the team")
 // is a name. Growing it is a code change with a test (names_test.go).
-var openerWords = setOf(
+//
+// ONE LIST, THREE GROUPS: openerWords is the union of leadOpeners,
+// softOpeners and summarizerOpeners, so the name bar and Accept's opener rule
+// read the same words.
+var openerWords = setOf(append(append(append([]string(nil), leadOpeners...), softOpeners...), summarizerOpeners...)...)
+
+// leadOpeners are the opener words that never START the name of a piece of
+// work: greetings, acknowledgements and "carry on" ("Resume the importer
+// work", "Continue billing fixes"). Accept refuses a focus title that leads
+// with one (ErrTitleOpener) — the opener vocabulary's other words are ordinary
+// first words of a job ("Go module upgrade", "User signup form", "New billing
+// page", "Welcome email template"), so they are not in this group.
+var leadOpeners = []string{
 	// greetings and acknowledgements
 	"hi", "hello", "hey", "heya", "hiya", "yo", "howdy", "greeting", "greetings", "greet", "greeted", "greets",
-	"welcome", "welcoming", "thanks", "thank", "ok", "okay", "yes", "yep", "sure", "cool",
-	"morning", "afternoon", "evening",
+	"thanks", "thank", "ok", "okay", "yes", "yep", "sure", "cool",
 	// "carry on"
-	"continue", "continued", "continuing", "continuation", "resume", "resumed", "resuming", "go", "proceed",
-	"proceeding", "on", "again",
-	// the summarizer's words for an opening that named no work
+	"continue", "continued", "continuing", "continuation", "resume", "resumed", "resuming", "proceed", "proceeding",
+}
+
+// softOpeners are opener words that are also ordinary first words of a job's
+// name: openers inside a title made of nothing else (isOpener), never refused
+// as a title's first word.
+var softOpeners = []string{"welcome", "welcoming", "morning", "afternoon", "evening", "go", "on", "again"}
+
+// summarizerOpeners are the summarizer's words for an opening that named no
+// work.
+var summarizerOpeners = []string{
 	"session", "sessions", "conversation", "chat", "new", "start", "started", "starting", "begin", "beginning",
 	"waiting", "awaiting", "await", "wait", "instructions", "instruction", "input", "request", "requests",
 	"task", "tasks", "idle", "ready", "standby", "nothing", "help", "assist", "assisting", "assistance",
 	"initial", "user", "users", "unknown", "untitled", "introduction", "intro", "previous", "prior",
-)
+}
+
+// leadOpenerWords is leadOpeners as a set (titleLeadsWithOpener).
+var leadOpenerWords = setOf(leadOpeners...)
 
 // fillerWords may appear around opener words without making a title a name
 // ("Greeting THE user", "Waiting FOR instructions").

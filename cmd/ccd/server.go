@@ -92,9 +92,12 @@ type serverConfig struct {
 }
 
 type server struct {
-	cfg  serverConfig
-	term terminal
-	auth *authTracker
+	// codexModel, when set, is what this container was started to run Codex on, and it
+	// runs nothing else (codex.go codexContainerTurn).
+	codexModel string
+	cfg        serverConfig
+	term       terminal
+	auth       *authTracker
 
 	slot chan struct{} // capacity 1: one ccd-driven turn at a time
 
@@ -114,6 +117,9 @@ type server struct {
 	sessionID      string
 	transcriptPath string // the session's transcript, as the last hook named it
 	busy           bool   // a prompt was submitted (by anyone) and has not stopped
+	// readings are the context window and model each CLI session's status
+	// line last reported, by session id (statusline.go).
+	readings map[string]statusReading
 	// awaitingApproval: the TUI showed a permission prompt (Notification
 	// permission_prompt) and no later hook says the session moved on. See
 	// blocked.go.
@@ -231,6 +237,8 @@ func (s *server) gatewayHandler() http.Handler {
 	// An opencode session's turn (opencode.go): a path of its own, so a ccd
 	// without it answers 404 rather than running the turn in a Claude CLI.
 	mux.HandleFunc("POST "+opencodeResponsesPath, s.handleOpencodeResponses)
+	// A Codex session's turn (codex.go), likewise.
+	mux.HandleFunc("POST "+agents.CodexResponsesPath, s.handleCodexResponses)
 	// An opencode session's Terminal: its TUI, started on demand, and the
 	// turns typed in it (opencode_tui.go).
 	mux.HandleFunc("POST "+agents.OpencodeTerminalPath, s.handleOpencodeTerminal)
@@ -316,6 +324,15 @@ func (s *server) handleHook(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		target = ln.srv
+	}
+	// The status line (statusline.go) is not a hook: it runs on every redraw
+	// and says nothing about whether the session is busy or at a prompt, so it
+	// changes no session state (onHook is not called) and is not appended to
+	// the hook log, which it would flood.
+	if isStatusLine(ev.Event) {
+		target.noteStatusLine(body)
+		w.WriteHeader(http.StatusNoContent)
+		return
 	}
 	if s.cfg.HookLog != "" {
 		if f, err := os.OpenFile(s.cfg.HookLog, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
@@ -624,6 +641,10 @@ func (s *server) handleResponses(w http.ResponseWriter, r *http.Request) {
 		writeFailure(w, &failure{Status: http.StatusBadRequest, Type: failBadRequest, Message: "empty prompt"})
 		return
 	}
+	if s.codexModel != "" {
+		s.codexContainerTurn(w, r, req, prompt)
+		return
+	}
 	prompt = neutralizeInputMode(prompt)
 
 	// The turn's CLI: a lane's when muster names an explicit session, else the
@@ -819,6 +840,9 @@ func (s *server) startNewConversation(ctx context.Context, pane paneRef) *failur
 			clearCommand, old, clearCommand)
 		err = s.term.Enter(ctx, pane)
 	} else {
+		if f := s.inputDraft(ctx, pane); f != nil {
+			return f
+		}
 		err = s.term.Paste(ctx, pane, clearCommand)
 	}
 	if err != nil && !errors.Is(err, errPastedNotSubmitted) {
@@ -851,6 +875,144 @@ func (s *server) startNewConversation(ctx context.Context, pane paneRef) *failur
 		return &failure{Status: http.StatusGatewayTimeout, Type: failTurnTimeout,
 			Message: "caller went away while ccd started a new conversation; the turn was not typed"}
 	}
+}
+
+// lateSubmitGrace is how long a turn whose text has LEFT the input line by its
+// submit deadline waits for the CLI's own (late) UserPromptSubmit of it.
+func (s *server) lateSubmitGrace() time.Duration { return s.cfg.SubmitTimeout / 4 }
+
+// clearKeyGap is the pause after each Escape, for the TUI to draw its answer.
+var clearKeyGap = 400 * time.Millisecond
+
+// settleUnsubmitted is a turn's end when no UserPromptSubmit matched its text
+// by the submit deadline: the submit, when the CLI took the text late (the
+// turn goes on, bound to it), else the not_submitted failure saying which the
+// text is now:
+//
+//   - CLEARED (podagent.CodeInputCleared): the input box held EXACTLY the text
+//     ccd pasted, unsent, and ccd took it out — the box found and EMPTY after,
+//     under no dialog, nothing submitted. It never ran, so the same text may be
+//     sent again, and the next prompt goes into an empty box.
+//   - UNCONFIRMED (podagent.CodeUnconfirmed): anything else — the box did not
+//     hold the text, a dialog or no box was on screen, something was submitted
+//     — and no submit of the text came in the grace. It may have run: a resend
+//     could run it twice.
+//
+// 🔴 WHY (measured in production): a side chat's first message was pasted into
+// a CLI started that same second. It sat in the input line through the retry
+// Enter (not_submitted); the retry's paste joined it, the CLI submitted the two
+// as ONE prompt, which matched neither paste — a second not_submitted — and
+// ran it with no turn bound to it, so the owner's turn was never marked and an
+// agent start the chief asked for in it fell back to an approval card.
+//
+// 🔴 ONCE THE TURN MAY HAVE STARTED, THE PANE IS NOT TOUCHED AND NOTHING IS
+// CALLED CLEARED. The clear is Escape twice, and Escape interrupts a running
+// turn: so before EACH Escape, and before answering, the submit channel, busy
+// (any UserPromptSubmit since the paste) and the screen are read again; a
+// submit of the text seen at any point is the turn, and anything else that
+// says a turn began is UNCONFIRMED, by the late-submit grace.
+func (s *server) settleUnsubmitted(ctx context.Context, pane paneRef, prompt string, p *pendingTurn) (hookEvent, *failure) {
+	notSubmitted := func(code, why string) *failure {
+		return &failure{Status: http.StatusGatewayTimeout, Type: failNotSubmitted, Code: code,
+			Message: fmt.Sprintf("no UserPromptSubmit matching the pasted prompt within %s of the paste: %s", s.cfg.SubmitTimeout, why)}
+	}
+	// late is every path but a verified clear: the CLI's submit of the text in
+	// the grace is the turn, else it is unconfirmed.
+	late := func() (hookEvent, *failure) {
+		grace := time.NewTimer(s.lateSubmitGrace())
+		defer grace.Stop()
+		select {
+		case ev := <-p.submitted:
+			log.Printf("ccd: the CLI submitted the prompt after its deadline; the turn is bound to it")
+			return ev, nil
+		case <-grace.C:
+		case <-ctx.Done():
+		}
+		return hookEvent{}, notSubmitted(podagent.CodeUnconfirmed, "the prompt is not provably still unsent in the "+
+			"input line (the CLI may have taken it, a dialog or no input line is on screen, or it could not be read), "+
+			"so it may have run — attach to the pane")
+	}
+	// started reports a submit of the text (ev, the turn), or busy: any
+	// submit since the paste.
+	submitted := func() (hookEvent, bool) {
+		select {
+		case ev := <-p.submitted:
+			return ev, true
+		default:
+			return hookEvent{}, false
+		}
+	}
+	busy := func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.busy
+	}
+	scr, ok := s.term.(inputScreen)
+	if !ok {
+		return late()
+	}
+	box := func() (boxState, bool) {
+		screen, err := scr.Screen(ctx, pane)
+		if err != nil {
+			return boxState{}, false
+		}
+		return readBox(screen), true
+	}
+	for i := 0; i < 2; i++ {
+		if ev, ok := submitted(); ok {
+			return ev, nil
+		}
+		if busy() {
+			return late()
+		}
+		if b, ok := box(); !ok || !b.holds(prompt) {
+			return late()
+		}
+		if err := scr.Escape(ctx, pane); err != nil {
+			return late()
+		}
+		select {
+		case <-time.After(clearKeyGap):
+		case <-ctx.Done():
+			return late()
+		}
+	}
+	if ev, ok := submitted(); ok {
+		return ev, nil
+	}
+	if b, ok := box(); !ok || !b.empty() || busy() {
+		return late()
+	}
+	if ev, ok := submitted(); ok {
+		return ev, nil
+	}
+	log.Printf("ccd: the prompt was still unsent in the input line at the submit deadline; ccd cleared it")
+	return hookEvent{}, notSubmitted(podagent.CodeInputCleared, "the prompt was still sitting unsent in the input "+
+		"line, and ccd cleared it, so it did not run")
+}
+
+// inputDraft refuses — before ccd types anything — a pane whose input box
+// holds text: someone's draft, or text left by anything else. ccd never
+// pastes beside it (the two would be submitted as one prompt). A failure of
+// the not_ready class (nothing was typed: the caller may send again), coded
+// podagent.CodeInputNotEmpty. nil when the box is empty, or when the screen
+// cannot be read or shows no box (Paste's own checks then decide: a dialog
+// refuses there).
+func (s *server) inputDraft(ctx context.Context, pane paneRef) *failure {
+	scr, ok := s.term.(inputScreen)
+	if !ok {
+		return nil
+	}
+	screen, err := scr.Screen(ctx, pane)
+	if err != nil {
+		return nil
+	}
+	if b := readBox(screen); b.dialog == "" && b.found && b.text != "" {
+		return &failure{Status: http.StatusServiceUnavailable, Type: failNotReady, Code: podagent.CodeInputNotEmpty,
+			Message: "the CLI's input line already holds text ccd did not type (someone's draft): nothing was typed, " +
+				"so it is not joined to this message — attach to the pane, or send again once it is empty"}
+	}
+	return nil
 }
 
 // notStartedFailure is runTurn's refusal while the CLI has sent no SessionStart.
@@ -934,6 +1096,18 @@ func (s *server) runTurn(ctx context.Context, prompt string) (turnOutcome, *fail
 			"restarting, crash_loop or terminal_lost — see /healthz)")
 	}
 
+	// The CLI is at its prompt, but may not have muster's tools yet: hold the
+	// turn until it does (toolgate.go), then read the pane again — the CLI may
+	// have been restarted meanwhile.
+	if s.started() {
+		if f := s.waitTools(ctx); f != nil {
+			return turnOutcome{}, f
+		}
+		if pane, ok = s.inputPane(); !ok {
+			return turnOutcome{}, paneNotReady("the CLI exited while it connected to its muster tools")
+		}
+	}
+
 	if _, ok := ctx.Value(newConversationKey{}).(func(string)); ok {
 		if f := s.startNewConversation(ctx, pane); f != nil {
 			return turnOutcome{}, f
@@ -967,6 +1141,9 @@ func (s *server) runTurn(ctx context.Context, prompt string) (turnOutcome, *fail
 		s.mu.Unlock()
 	}()
 
+	if f := s.inputDraft(ctx, pane); f != nil {
+		return turnOutcome{}, f
+	}
 	if err := s.term.Paste(ctx, pane, prompt); err != nil {
 		return turnOutcome{}, s.pasteRefused(err)
 	}
@@ -1001,11 +1178,15 @@ waitSubmit:
 						"likely ran it as a local slash command, which has no model turn and so no reply — "+
 						"attach to the pane to see its output", s.cfg.SubmitTimeout)}
 			}
-			return turnOutcome{}, &failure{Status: http.StatusGatewayTimeout, Type: failNotSubmitted,
-				Message: fmt.Sprintf("no UserPromptSubmit matching the pasted prompt within %s of the paste: the "+
-					"prompt is sitting unsent in the input box, a dialog has focus, or the CLI reported a "+
-					"different prompt (an operator's own submit is never taken for this turn's) — attach to "+
-					"the pane", s.cfg.SubmitTimeout)}
+			// Settle what became of the text (settleUnsubmitted): taken back out
+			// of the input line, or — gone from it — the CLI's late submit,
+			// bound as this turn's when it comes.
+			ev, f := s.settleUnsubmitted(ctx, pane, prompt, p)
+			if f != nil {
+				return turnOutcome{}, f
+			}
+			submitted = ev
+			break waitSubmit
 		case <-ctx.Done():
 			return turnOutcome{}, &failure{Status: http.StatusGatewayTimeout, Type: failTurnTimeout,
 				Message: "caller went away before the prompt was submitted"}
@@ -1044,6 +1225,22 @@ waitSubmit:
 		return turnOutcome{}, &failure{Status: http.StatusBadGateway, Type: failTranscript, Message: err.Error()}
 	}
 	out := turnOutcome{turnResult: res, promptID: submitted.PromptID}
+	// The window the turn's fill is measured against, and the model it ran on:
+	// the CLI's own, from its status line (statusline.go), for the session the
+	// turn ran in.
+	if out.Usage != nil {
+		sid := stop.SessionID
+		if sid == "" {
+			sid = submitted.SessionID
+		}
+		w, m := s.statusOf(sid)
+		if w > 0 {
+			out.Usage.ContextWindow = &w
+		}
+		if m != "" {
+			out.Usage.Model = &m
+		}
+	}
 
 	// Failure precedence: the transcript's own error record, then the hook's.
 	// Either one makes the turn a failure EVEN IF some text was also produced
@@ -1192,6 +1389,8 @@ type health struct {
 	// not: no binary, no muster connector). Reported, never gating.
 	OpencodeLanes []ocLaneHealth `json:"opencode_lanes,omitempty"`
 	Opencode      string         `json:"opencode,omitempty"`
+	// Codex says the same of Codex sessions (codex.go).
+	Codex string `json:"codex,omitempty"`
 	authSnapshot
 }
 
@@ -1234,7 +1433,11 @@ func (s *server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		h.Repo = &st
 		waitingCheckout = st.State != checkoutReady && ref == (paneRef{})
 	}
-	if waitingCheckout {
+	if s.codexModel != "" {
+		// Codex has no terminal, and no CLI of ccd's to be up: the container is as
+		// healthy as ccd is, and Codex below says why it cannot run a turn.
+		h.Terminal = "ok"
+	} else if waitingCheckout {
 		h.Terminal = "not started: waiting for the repository checkout"
 	} else if err := s.term.Alive(ctx, ref); err != nil {
 		h.Terminal = err.Error()
@@ -1244,6 +1447,9 @@ func (s *server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	h.Busy = s.busy
 	s.mu.Unlock()
 	h.Session = s.sessionState(started, ended)
+	if s.codexModel != "" {
+		h.Session = sessionStartedState
+	}
 	if s.lanes != nil {
 		h.Lanes = s.lanes.health()
 		h.ToollessLanes = true
@@ -1252,6 +1458,10 @@ func (s *server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		h.Opencode = "on"
 		if s.lanes.ocCfg == nil {
 			h.Opencode = "off: " + s.lanes.ocOff
+		}
+		h.Codex = "on"
+		if s.lanes.cxCfg == nil {
+			h.Codex = "off: " + s.lanes.cxOff
 		}
 	}
 	h.NewConversation = true

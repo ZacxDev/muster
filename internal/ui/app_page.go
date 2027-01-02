@@ -153,6 +153,8 @@ func AppPage(v AppPageView) g.Node {
 						g.If(!v.Server, Button(Type("button"), g.Attr("data-app-newtab", ""), Class(hiddenBtn+" text-accent hover:bg-s2"), g.Text("New tab"))),
 					),
 				),
+				// The skip link's target (#app-main keeps its id: this page's script).
+				mainTargetBefore(),
 				Main(
 					ID("app-main"),
 					g.Attr("data-app-page", ""),
@@ -200,7 +202,7 @@ func AppPage(v AppPageView) g.Node {
 				// The global session switcher bar (switcher_global.go): the
 				// sidebar is an overlay here, so it spans the window.
 				globalSwitcherBar(v.Nav.Feat, true),
-				appScript(v.Nav.Feat),
+				appScripts(v.Nav.Feat),
 				pwaChrome(),
 				staticScript(appPageScriptSrc),
 			),

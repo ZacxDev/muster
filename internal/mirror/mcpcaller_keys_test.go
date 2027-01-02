@@ -9,13 +9,15 @@ import (
 // RunsMCPCaller accepts for a window — every key it lists runs there, and
 // every candidate key that runs there is listed (a Claude window's session,
 // its split pane's, an opencode window's key only while its host sends to
-// it) — so a window's pages (pages.SessionRef) are the pages its MCP door
+// it, a Codex window's always) — so a window's pages (pages.SessionRef) are the pages its MCP door
 // could have recorded, no more, no fewer.
 func TestMCPCallerKeysAreRunsMCPCaller(t *testing.T) {
 	const a, b, c = "0d1e2f3a-aaaa-4bbb-8ccc-0000000000aa", "0d1e2f3a-aaaa-4bbb-8ccc-0000000000bb", "ses_e2e01"
-	oc := OpenCodeCallerKey(c)
-	if oc == "" {
-		t.Fatal("CONTROL: the opencode key is empty")
+	spec, _ := LookupRuntime(RuntimeOpenCode)
+	cx, _ := LookupRuntime(RuntimeCodex)
+	oc, cxKey := spec.MCPCallerKey(c), cx.MCPCallerKey(c)
+	if oc != "opencode:ses_e2e01" || cxKey != "codex:ses_e2e01" {
+		t.Fatalf("CONTROL: the keys are %q and %q", oc, cxKey)
 	}
 	for _, tc := range []struct {
 		name string
@@ -28,6 +30,8 @@ func TestMCPCallerKeysAreRunsMCPCaller(t *testing.T) {
 		{"an opencode window its host sends to", Window{Runtime: RuntimeOpenCode, AgentSession: c, AgentSend: true}, []string{oc}},
 		{"an opencode window bound by a verified title", Window{Runtime: RuntimeOpenCode, AgentSession: c, AgentBind: AgentBindVerified}, []string{oc}},
 		{"an opencode window its host does NOT send to", Window{Runtime: RuntimeOpenCode, AgentSession: c}, nil},
+		{"a Codex window", Window{Runtime: RuntimeCodex, AgentSession: c}, []string{cxKey}},
+		{"a Codex window whose session is not known", Window{Runtime: RuntimeCodex}, nil},
 		{"a shell", Window{}, nil},
 	} {
 		got := tc.w.MCPCallerKeys()
@@ -39,7 +43,7 @@ func TestMCPCallerKeysAreRunsMCPCaller(t *testing.T) {
 				t.Errorf("%s: lists %q, which it does not run", tc.name, k)
 			}
 		}
-		for _, k := range []string{a, b, oc} {
+		for _, k := range []string{a, b, oc, cxKey} {
 			if tc.w.RunsMCPCaller(k) && !slices.Contains(got, k) {
 				t.Errorf("%s: runs %q but does not list it", tc.name, k)
 			}

@@ -388,6 +388,46 @@ func chatTextHTML(text string, variants map[string]string, langs []string) strin
 	return out.String()
 }
 
+// chatLog is a chat's messages, oldest first, then its draft, each text once
+// per language of langs. live marks each for the SDK; a large embed's
+// (reading.go) is only read.
+func chatLog(b Block, langs []string, live bool) string {
+	esc := html.EscapeString
+	var out strings.Builder
+	out.WriteString(`<ol class="mp-chat-log" role="list">`)
+	for i, m := range b.Messages {
+		who, side := "They wrote", "them"
+		if m.From == ChatUs {
+			who, side = "We wrote", "us"
+		}
+		mark, media := "", ""
+		if live {
+			mark = ` data-muster-message="` + strconv.Itoa(i) + `" data-muster-from="` + side + `"`
+			media = ` data-muster-media="` + m.Media + `"`
+		}
+		out.WriteString(`<li class="mp-chat-msg mp-chat-` + side + `"` + mark + `>` +
+			`<div class="mp-chat-bubble" dir="auto"><span class="mp-sr">` + who + `: </span>`)
+		if m.Media != "" {
+			out.WriteString(`<span class="mp-chat-media"` + media + `>` + chatMediaWords[m.Media] + `</span>`)
+		}
+		out.WriteString(chatTextHTML(m.Text, m.Variants, langs))
+		if m.Time != "" {
+			out.WriteString(`<span class="mp-chat-time">` + esc(m.Time) + `</span>`)
+		}
+		out.WriteString(`</div></li>`)
+	}
+	if d := b.Draft; d != nil {
+		mark := ""
+		if live {
+			mark = ` data-muster-draft`
+		}
+		out.WriteString(`<li class="mp-chat-msg mp-chat-us mp-chat-draft"` + mark + `>` +
+			`<div class="mp-chat-bubble" dir="auto"><span class="mp-chat-tag">Draft reply</span>` + chatTextHTML(d.Text, d.Variants, langs) + `</div></li>`)
+	}
+	out.WriteString(`</ol>`)
+	return out.String()
+}
+
 // renderChat is a chat's markup: its label; the header, folded, as the
 // page's markdown; the messages, oldest first, then the draft; and the form
 // of its decisions — Approve and Don't reply submit buttons (one press each),
@@ -411,28 +451,7 @@ func renderChat(b Block, o RenderOptions) string {
 		}
 		out.WriteString(`<details class="mp-chat-header"><summary>What we know</summary><div class="mp-markdown">` + md + `</div></details>`)
 	}
-	out.WriteString(`<ol class="mp-chat-log" role="list">`)
-	for i, m := range b.Messages {
-		who, side := "They wrote", "them"
-		if m.From == ChatUs {
-			who, side = "We wrote", "us"
-		}
-		out.WriteString(`<li class="mp-chat-msg mp-chat-` + side + `" data-muster-message="` + strconv.Itoa(i) + `" data-muster-from="` + side + `">` +
-			`<div class="mp-chat-bubble" dir="auto"><span class="mp-sr">` + who + `: </span>`)
-		if m.Media != "" {
-			out.WriteString(`<span class="mp-chat-media" data-muster-media="` + m.Media + `">` + chatMediaWords[m.Media] + `</span>`)
-		}
-		out.WriteString(chatTextHTML(m.Text, m.Variants, o.chatLangs))
-		if m.Time != "" {
-			out.WriteString(`<span class="mp-chat-time">` + esc(m.Time) + `</span>`)
-		}
-		out.WriteString(`</div></li>`)
-	}
-	if d := b.Draft; d != nil {
-		out.WriteString(`<li class="mp-chat-msg mp-chat-us mp-chat-draft" data-muster-draft>` +
-			`<div class="mp-chat-bubble" dir="auto"><span class="mp-chat-tag">Draft reply</span>` + chatTextHTML(d.Text, d.Variants, o.chatLangs) + `</div></li>`)
-	}
-	out.WriteString(`</ol><form data-muster-form class="mp-chat-decide"><div class="mp-buttons" role="group" aria-label="Decide">`)
+	out.WriteString(chatLog(b, o.chatLangs, true) + `<form data-muster-form class="mp-chat-decide"><div class="mp-buttons" role="group" aria-label="Decide">`)
 	for i, d := range decs {
 		cls := ""
 		if i > 0 {
@@ -452,7 +471,7 @@ func renderChat(b Block, o RenderOptions) string {
 			`<div class="mp-send"><button type="submit" name="decision" value="` + DecisionFeedback + `" aria-keyshortcuts="Control+Enter Meta+Enter">` +
 			esc(submitLabel(b, "Send")) + `</button>` + keysHint + `</div></div>`)
 	}
-	out.WriteString(`<p class="mp-status" role="status" data-muster-status></p></form></section>`)
+	out.WriteString(`<p class="mp-status" role="status" data-muster-status></p>` + changeButton + `</form></section>`)
 	return out.String()
 }
 
@@ -470,12 +489,13 @@ func renderChat(b Block, o RenderOptions) string {
 //     keyboard. Approve, Don't reply and the note's Send are the form's
 //     submit buttons: the SDK's submit path sends them (collect), one press,
 //     one response.
-//   - chatSent, after a send: the status names the decision sent, the note
-//     folds, and the chat's buttons hold for the landing window, so a double
-//     tap records once.
+//   - chatWord names the decision sent in the chat's own words, and
+//     chatSent folds the note after a feedback is sent; the SDK's decided
+//     (render.go) then settles the chat: "Sent: …", its buttons hidden and
+//     held, a Change button in their place, so a repeat tap records nothing.
 func chatJS(v Version) string {
 	if !HasChat(v.Blocks) {
-		return `function chat(){}function chatSent(){}`
+		return `function chat(){}function chatSent(){}function chatWord(){return "";}`
 	}
 	return `// THE CHAT (chat.go).
 function chat(){
@@ -503,14 +523,15 @@ function chatNote(b,on){
  if(on===null)on=p.hidden;p.hidden=!on;b.setAttribute("aria-expanded",on?"true":"false");
  if(on){var ta=p.querySelector("textarea");if(ta)ta.focus();}
 }
+// chatWord is the decision sub sent, in the chat's own words: Feedback's
+// button's label for the note's Send.
+function chatWord(sec,sub){
+ var d=sub&&sub.value||"",fb=sec.querySelector("[data-muster-chat-feedback]");
+ return d==="feedback"?(fb?fb.textContent:"Feedback"):(sub?sub.textContent:"");
+}
 function chatSent(sec,sub){
- var st=sec.querySelector("[data-muster-status]"),d=sub&&sub.value||"",fb=sec.querySelector("[data-muster-chat-feedback]"),
-  w=d==="feedback"?(fb?fb.textContent:"Feedback"):(sub?sub.textContent:"");
- sec.setAttribute("data-muster-decided",d);
- if(st){st.textContent="Sent: "+w+".";st.className="mp-status mp-good";}
- if(fb&&d==="feedback")chatNote(fb,false);
- var bt=sec.querySelectorAll("button");for(var j=0;j<bt.length;j++)bt[j].disabled=true;
- R(ST,W,[function(){for(var k=0;k<bt.length;k++)bt[k].disabled=false;},` + landMs + `]);
+ var fb=sec.querySelector("[data-muster-chat-feedback]");
+ if(fb&&sub&&sub.value==="feedback")chatNote(fb,false);
 }`
 }
 

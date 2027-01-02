@@ -252,7 +252,7 @@ func TestTheChatAskCardDrawsAskText(t *testing.T) {
 		{"answered", OwnerCardState{AskID: 5, Status: OwnerCardAnswered, Answer: "see https://example.com/notes"}},
 		{"closed", OwnerCardState{AskID: 5, Status: OwnerCardClosed, Closed: "expired"}},
 	} {
-		out := nodeString(storedOwnerAskCard("call-1", ask, c.st))
+		out := nodeString(storedOwnerAskCard("call-1", ask, c.st, ""))
 		q := askBetween(t, out, "data-owner-ask-question", "</div>")
 		if !strings.Contains(q, link) {
 			t.Errorf("%s: the question has no link:\n%s", c.name, q)
@@ -264,7 +264,7 @@ func TestTheChatAskCardDrawsAskText(t *testing.T) {
 			}
 		}
 	}
-	hidden := nodeString(storedOwnerAskCard("call-2", OwnerAsk{Question: "ok\u202e?", Options: []OwnerAskOption{{Label: "a"}}}, OwnerCardState{Status: OwnerCardOpen}))
+	hidden := nodeString(storedOwnerAskCard("call-2", OwnerAsk{Question: "ok\u202e?", Options: []OwnerAskOption{{Label: "a"}}}, OwnerCardState{Status: OwnerCardOpen}, ""))
 	if strings.ContainsRune(hidden, '\u202e') || !strings.Contains(hidden, `data-stepup-hidden="U+202E"`) {
 		t.Errorf("a hidden code point in the chat card's question is not its flag")
 	}

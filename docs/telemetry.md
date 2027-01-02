@@ -6,6 +6,9 @@ the host's `muster-mirror`. When one is slow, or the view says it disconnected,
 this page is how to find which hop did it, from one trace, one log line or a
 metric.
 
+Errors are a separate, always-on record that stays on the server: the
+[error log](errors.md).
+
 Everything here is **off unless configured**. With no OTLP endpoint set, neither
 binary installs a tracer, wraps a handler, traces a query or stamps a frame
 ([configuration.md](configuration.md#tracing-muster-server-and-muster-mirror)).
@@ -203,7 +206,11 @@ pins both (against a recorder in place of `cgTrack`, not through Faro).
   where the round trip went on the host is the trace's `host.*` spans.
 - **Metrics:** `muster_open_phase_seconds{view,phase}`,
   `muster_mirror_hub_roundtrip_seconds{op,reason}`,
-  `muster_view_disconnects_total{view,reason}`, beside
+  `muster_view_disconnects_total{view,reason}`,
+  `muster_mirror_frames_dropped_total{reason}` (a host's frame the hub read
+  and could not use — `short_data`, `not_json`, `unknown_type`; the first of
+  each reason on a link is logged as `invariant mirror.frame_usable
+  violated`), beside
   `muster_http_request_duration_seconds{route}`. Every label is a closed
   vocabulary; no host, session, window or trace id is a label.
 

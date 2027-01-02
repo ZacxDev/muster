@@ -187,6 +187,17 @@ func (s *PGStore) UnroutedDue(ctx context.Context, asOf time.Time, limit int) ([
 	return out, rows.Err()
 }
 
+// OpenAskForMessage reports whether message messageID has an ask open to its
+// owner now: status open and not past its expiry (the attention queue's own
+// "open", attention.PGStore.Open). Row-level security keeps it to the
+// caller's own asks.
+func (s *PGStore) OpenAskForMessage(ctx context.Context, messageID int64) (bool, error) {
+	var open bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM attention_asks
+		WHERE plugin_message_id = $1 AND status = 'open' AND expires_at > now())`, messageID).Scan(&open)
+	return open, err
+}
+
 // UnroutedAsksToClose is every owner's OPEN ask raised for a message that has
 // since been dispositioned, oldest first, at most
 // limit. Under the system scope (internal/authz's ledger names it): each is

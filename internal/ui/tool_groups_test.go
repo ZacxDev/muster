@@ -343,3 +343,21 @@ func TestAResumedSocketKeepsTheRunWhereItIs(t *testing.T) {
 		}
 	}
 }
+
+// TestAStepsTimeReadsAsAPersonSaysIt: a step's or a run's time, at each unit's
+// boundary and inside it; and a run's total only when every step has a time.
+func TestAStepsTimeReadsAsAPersonSaysIt(t *testing.T) {
+	for ms, want := range map[int64]string{1: "<1s", 999: "<1s", 1000: "1.0s", 3200: "3.2s", 9949: "9.9s", 10_000: "10s",
+		42_400: "42s", 59_499: "59s", 60_000: "1m00s", 112_000: "1m52s", 115_200: "1m55s", 3_599_000: "59m59s",
+		3_600_000: "1h00m", 3_780_000: "1h03m"} {
+		if got := toolDurationText(ms); got != want {
+			t.Errorf("toolDurationText(%d) = %q, want %q", ms, got, want)
+		}
+	}
+	if got := toolRunMS([]int64{3200, 112000}); got != 115200 {
+		t.Errorf("a timed run totals %d, want 115200", got)
+	}
+	if got := toolRunMS([]int64{3200, 0, 112000}); got != 0 {
+		t.Errorf("a run with an untimed step totals %d, want 0 (none drawn)", got)
+	}
+}

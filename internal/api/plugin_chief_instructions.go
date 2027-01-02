@@ -180,7 +180,7 @@ func (s *Server) handleChiefInstructionsApprove(w http.ResponseWriter, r *http.R
 		s.renderPluginsPage(w, r, http.StatusNotFound, "", "No such plugin.")
 		return
 	}
-	if !stepup.Fresh(r.Context(), s.stepUpNow()) {
+	if !stepup.Admit(r.Context(), s.stepUpNow()) {
 		if isDocumentNavigation(r) {
 			w.Header().Set("X-Muster-Step-Up", "required")
 			s.renderPluginsPage(w, r, http.StatusForbidden, "", "Approving a plugin's chief instructions needs a recent sign-in. Confirm it's you, then approve again.")

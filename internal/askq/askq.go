@@ -52,6 +52,23 @@ const (
 // text (field o<i>) is the answer, or part of it.
 const OtherValue = "__other__"
 
+// SkipText is the answer a question gets when "Other" is chosen and its box is
+// left blank: the person skips the question. It is words, not nothing: the
+// terminal's picker takes no empty answer, and the agent must be able to tell
+// a skipped question from an answered one.
+const SkipText = "Skipped (no answer)"
+
+// OtherText is the person's own answer to a question whose "Other" is chosen:
+// typed, trimmed. A blank one is SkipText, or — beside picked options of the
+// question, which are then the answer — "" (no text of one's own).
+func OtherText(typed string, picked int) string {
+	typed = strings.TrimSpace(typed)
+	if typed == "" && picked == 0 {
+		return SkipText
+	}
+	return typed
+}
+
 // MultiJoin is how a multi-select answer joins its parts.
 const MultiJoin = ", "
 
@@ -226,9 +243,9 @@ type Choice struct {
 // choice; a multi-select one at least one, its answer being the chosen labels in
 // the question's own order, joined by MultiJoin, then the person's own text. A
 // field naming a question qs does not have, a label that is not one of the
-// question's options, a repeated choice, OtherValue with no text, text past
-// MaxFreeText, and text with a line break or a tab (the terminal's picker takes
-// one line, and the answer is typed into it) are refused.
+// question's options, a repeated choice, text past MaxFreeText, and text with a line break or a tab (the terminal's picker takes
+// one line, and the answer is typed into it) are refused. OtherValue with no
+// text skips the question (OtherText).
 func FromForm(qs []Question, form url.Values) ([]Choice, map[string]string, error) {
 	for k := range form {
 		var n string
@@ -253,7 +270,6 @@ func FromForm(qs []Question, form url.Values) ([]Choice, map[string]string, erro
 	for i, q := range qs {
 		idx := strconv.Itoa(i)
 		picks := form["a"+idx]
-		other := strings.TrimSpace(form.Get("o" + idx))
 		chosen := map[string]bool{}
 		otherOn := false
 		for _, p := range picks {
@@ -270,13 +286,15 @@ func FromForm(qs []Question, form url.Values) ([]Choice, map[string]string, erro
 			chosen[p] = true
 		}
 		n := len(chosen)
+		var other string
 		if otherOn {
+			other = OtherText(form.Get("o"+idx), n)
+		}
+		if otherOn && (other != "" || q.Previews()) {
 			n++
 			switch {
 			case q.Previews():
 				return nil, nil, invalid("question %d: the terminal's picker has no row for an answer of your own on this question — choose one of its options", i+1)
-			case other == "":
-				return nil, nil, invalid("question %d: type your own answer, or choose an option", i+1)
 			case len(other) > MaxFreeText || !textOK(other):
 				return nil, nil, invalid("question %d: your own answer must be at most %d bytes of text", i+1, MaxFreeText)
 			case strings.ContainsAny(other, "\n\t"):
@@ -297,7 +315,7 @@ func FromForm(qs []Question, form url.Values) ([]Choice, map[string]string, erro
 				c.Picks = append(c.Picks, j)
 			}
 		}
-		if otherOn {
+		if other != "" {
 			parts = append(parts, other)
 			c.Other = other
 		}
@@ -350,7 +368,10 @@ type Result struct {
 // outcome: ok only when it has a valid question set and an answers object.
 // Answers are capped, not refused — this is drawing history, not accepting
 // input — and answers to questions the set does not have are dropped.
-func ParseResult(raw json.RawMessage) (Result, bool) {
+func ParseResult(raw json.RawMessage) (Result, bool) { return ParseResultWith(raw, capText) }
+
+// ParseResultWith is ParseResult with each answer cut to MaxAnswer by shorten.
+func ParseResultWith(raw json.RawMessage, shorten func(s string, n int) string) (Result, bool) {
 	var r struct {
 		Questions json.RawMessage   `json:"questions"`
 		Answers   map[string]string `json:"answers"`
@@ -365,7 +386,7 @@ func ParseResult(raw json.RawMessage) (Result, bool) {
 	out := Result{Questions: qs, Answers: map[string]string{}}
 	for _, q := range qs {
 		if a, ok := r.Answers[q.Question]; ok {
-			out.Answers[q.Question] = capText(a, MaxAnswer)
+			out.Answers[q.Question] = shorten(a, MaxAnswer)
 		}
 	}
 	return out, true

@@ -25,7 +25,7 @@ func TestRequeueIsOncePerAccountAndOnlyFromRunning(t *testing.T) {
 	at := time.Date(2000, 1, 2, 3, 4, 5, 0, time.UTC)
 	start := func() {
 		t.Helper()
-		if ok, err := s.Start(ctx, j.ID, "x", 0); err != nil || !ok {
+		if _, ok, err := s.Start(ctx, j.ID, "x", 0); err != nil || !ok {
 			t.Fatalf("start = %v, %v", ok, err)
 		}
 	}
@@ -75,12 +75,15 @@ func TestActiveCountsSeesEveryOwnersJobs(t *testing.T) {
 		}
 		ids = append(ids, j.ID)
 	}
+	var held time.Time
 	for _, id := range []int64{ids[0], ids[2]} {
-		if ok, err := s.Start(ctx, id, "north", 0); err != nil || !ok {
+		var ok bool
+		var err error
+		if held, ok, err = s.Start(ctx, id, "north", 0); err != nil || !ok {
 			t.Fatalf("start %d = %v, %v", id, ok, err)
 		}
 	}
-	if ok, err := s.Finish(ctx, ids[2], Outcome{Status: StatusSucceeded, Result: "done"}); err != nil || !ok {
+	if ok, err := s.Finish(ctx, ids[2], held, Outcome{Status: StatusSucceeded, Result: "done"}); err != nil || !ok {
 		t.Fatalf("finish = %v, %v", ok, err)
 	}
 	got, err := s.ActiveCounts(as(2), []int64{busy.ID, idle.ID})

@@ -23,7 +23,7 @@ import (
 // item").
 //
 // 🔴 RESOLVED WHEN TAPPED, NOT WHEN SENT. Every `attention` push carries ONE
-// url, attentionOpenURL(key) — GET /attention/open/<key> — and that route
+// url, attentionOpenURL(key) — GET /asks/open/<key> — and that route
 // decides the target at the moment of the tap (pushTargetFor) and redirects.
 // A target fixed at send time goes stale: the window closes, the host drops,
 // the agent is destroyed, and the tap lands on a 404 where the queue item
@@ -35,11 +35,16 @@ import (
 // inline in attention_ask or a task ask.
 //
 // 🔴 ONE RULE, ONE PLACE: pushTargetFor.
-//   - AN OPEN ASK OPENS ITS OWN PAGE, /attention/asks/<id> (operator decision:
+//   - AN OPEN ASK OPENS ITS OWN PAGE, /asks/asks/<id> (operator decision:
 //     the landing is a phone-first ask page — attention_ask_page.go): the
 //     question, its options and suggested replies, the answer box, and a link
 //     to the asking session or agent for context (attentionSessionPath — what
 //     the tap opened before the ask page existed).
+//   - EXCEPT AN ASK A CHIEF CHAT FILED (operator decision: "Chief-chat asks
+//     only"): it opens that chat, scrolled to its card (chiefChatAskPath),
+//     on the phone and the desktop alike; when the card cannot be placed
+//     there (the chat is gone), its own page as above. A dispatched agent's
+//     and a mirrored session's asks still open their pages.
 //   - Something else that HAS a session opens that session's page: a waiting
 //     mirrored window and a held question open the window's rendered view
 //     (it.card.ref, the address the queue's own "Open the session" link uses).
@@ -71,7 +76,7 @@ const pushTargetLookupTimeout = 3 * time.Second
 // attentionItemPath is an item's place on the queue page: the fallback target.
 func attentionItemPath(key string) string { return attentionPath + "#" + key }
 
-// handleAttentionOpen is GET /attention/open/{key}: the item's target now.
+// handleAttentionOpen is GET /asks/open/{key}: the item's target now.
 func (s *Server) handleAttentionOpen(w http.ResponseWriter, r *http.Request) {
 	key := r.PathValue("key")
 	if s.ext.Attention == nil || !attentionOpenKey.MatchString(key) {
@@ -125,6 +130,11 @@ func (s *Server) openTarget(ctx context.Context, key string) string {
 // principal (the tap's request).
 func (s *Server) pushTargetFor(ctx context.Context, owner int64, it attentionItem) string {
 	if it.Kind == attentionKindAsk && it.AskID > 0 {
+		// An ask a CHIEF CHAT filed: that chat, at its card (operator
+		// decision); every other ask, and one whose chat is gone, its page.
+		if p := s.chiefChatAskPath(ctx, owner, it.AskID); p != "" {
+			return p
+		}
 		return askPagePath(it.AskID)
 	}
 	if it.Kind == attentionKindNotice && it.AskID > 0 {
@@ -139,6 +149,45 @@ func (s *Server) pushTargetFor(ctx context.Context, owner int64, it attentionIte
 		return p
 	}
 	return attentionItemPath(it.Key)
+}
+
+// chiefChatAskPath is the chief chat that filed owner's ask id, opened at the
+// ask's card (ui.AskInChatHref: the chat scrolls to it), or "" when the ask is
+// not a chief chat's: an ask of a dispatched agent's, a mirrored session's or
+// muster's own, one that names no chat (filed outside a chat turn), one put
+// to the chief, or one whose chat or chief is gone or not owner's.
+//
+// 🔴 THE CARD IS ALWAYS IN THAT CHAT, AND IN NO OTHER. An open ask a chief
+// chat filed is drawn in that chat — under the call that raised it, or at the
+// end of the chat when no call drawn there draws it (chatTurnAsks,
+// chiefHeldAsk) — so a chat that still exists can always place it. An ask
+// that names no chat is drawn in none, so it opens its own page. A chat that does not (deleted with its agent, or never
+// the chief's) falls back to the ask's page.
+func (s *Server) chiefChatAskPath(ctx context.Context, owner, id int64) string {
+	st, ok := s.sessionRuntimeStore()
+	if !ok || s.ext.Attention == nil || s.ext.Agents == nil {
+		return ""
+	}
+	a, err := s.ext.Attention.Get(ctx, id)
+	if err != nil || a.Owner != owner || a.Kind != attention.KindAsk || a.ToChief || a.Asker.AgentID <= 0 || a.AskedSession == "" {
+		return ""
+	}
+	ag, chief, err := s.agentIsChief(ctx, a.Asker.AgentID)
+	if err != nil {
+		s.logger.Printf("attention: the tap target of ask %d: %v (opening its page instead)", id, err)
+		return ""
+	}
+	if !chief || agentOwnerID(ag) != owner {
+		return ""
+	}
+	sess, err := st.SessionByKey(ctx, ag.ID, a.AskedSession)
+	if err != nil || sess.ID <= 0 || sess.AgentID != ag.ID {
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			s.logger.Printf("attention: the chat of ask %d: %v (opening its page instead)", id, err)
+		}
+		return ""
+	}
+	return ui.AskInChatHref(ui.AgentSessionHref(ag.Name, sess.ID), id)
 }
 
 // attentionSessionPath is the page of the session it is about, "" when it has
@@ -172,11 +221,6 @@ func (s *Server) attentionSessionPathIn(ctx context.Context, owner int64, it att
 		}
 		return c.ref.ViewPath()
 	case attentionKindNotice:
-		// The fleet's "N proposals waiting": the proposals are in the
-		// digest, not in a session — its Proposed group, on the newest.
-		if it.fleetNotice {
-			return ui.FleetProposalsURL(0)
-		}
 		if it.AskID > 0 {
 			return s.nudgeSessionPathIn(ctx, owner, it.AskID, hosts)
 		}
@@ -200,9 +244,9 @@ func (s *Server) attentionSessionPathIn(ctx context.Context, owner int64, it att
 	return ""
 }
 
-// nudgeSessionPath is the page of the session a chief nudge's ask (askID) is
-// about, "" when askID is no nudge's ask of owner's or the session cannot be
-// named now.
+// nudgeSessionPathIn is the page of the session a chief nudge's ask (askID) is
+// about, over hosts (attentionSessionPathIn), "" when askID is no nudge's ask
+// of owner's or the session cannot be named now.
 //
 // A nudge's ask is raised as muster's OWN (attention.Asker{System: true},
 // chief_nudge.go actAsk), so the ask names no session; the session is on the
@@ -218,21 +262,24 @@ func (s *Server) attentionSessionPathIn(ctx context.Context, owner int64, it att
 // 🔴 OWNER-SCOPED TWICE, as askingAgentHref is: ByAsk reads under row-level
 // security, and the explicit check holds with it rolled back — another
 // owner's decision that names this ask id never becomes a link.
-func (s *Server) nudgeSessionPath(ctx context.Context, owner, askID int64) string {
-	return s.nudgeSessionPathIn(ctx, owner, askID, s.liveHosts(ctx))
-}
-
-// nudgeSessionPathIn is nudgeSessionPath over hosts (attentionSessionPathIn).
 func (s *Server) nudgeSessionPathIn(ctx context.Context, owner, askID int64, hosts func() []mirror.HostView) string {
-	if s.ext.ChiefNudges == nil {
-		return ""
-	}
-	d, err := s.ext.ChiefNudges.ByAsk(ctx, askID)
-	if err != nil {
-		if !errors.Is(err, chiefnudge.ErrNotFound) {
+	d, ok := chiefnudge.Decision{}, false
+	if s.ext.ChiefNudges != nil {
+		var err error
+		if d, err = s.ext.ChiefNudges.ByAsk(ctx, askID); err != nil && !errors.Is(err, chiefnudge.ErrNotFound) {
 			s.logger.Printf("attention: the session of ask %d's chief nudge: %v", askID, err)
+			return ""
 		}
-		return ""
+		ok = err == nil
+	}
+	if !ok {
+		// Not a nudge's: a managed session's notice (managed_sessions.go).
+		m, err := s.managedNotices(ctx, []int64{askID})
+		if err != nil {
+			s.logger.Printf("attention: the session of ask %d's managed session: %v", askID, err)
+			return ""
+		}
+		d = m[askID]
 	}
 	if d.Owner != owner || d.AskID != askID {
 		return ""
@@ -278,6 +325,6 @@ func (s *Server) askingAgentHref(ctx context.Context, owner, id, session int64) 
 	// The BARE page for an agent's own ask, on purpose (#237): the tap is
 	// resolved when tapped, and the bare URL resolves the agent's latest session
 	// at that moment too. A chief nudge's ask names the conversation it is about
-	// (nudgeSessionPath), which need not be the latest.
+	// (nudgeSessionPathIn), which need not be the latest.
 	return ui.AgentSessionHref(a.Name, session)
 }

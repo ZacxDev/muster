@@ -75,6 +75,10 @@ var themeBG = func() theme.RGB {
 // The check is advisory and runs after the version is published, on paths
 // (an in-process agent's first-turn tool call) with no recover of their own,
 // so a parser fault here returns no notes rather than taking the server down.
+//
+// Only an html block is read: it is the one block with an author's CSS. A
+// markdown or display block (callout, stats, sections) is drawn in the
+// theme's own tokens (contentCSS, displayCSS), with no colour of the author's.
 func ThemeNotes(blocks []Block) (notes []string) {
 	defer func() {
 		if r := recover(); r != nil {

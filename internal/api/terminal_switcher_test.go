@@ -72,13 +72,18 @@ func theTerminalDrawsTheSwitcher(t *testing.T, what, page, kind, code, back stri
 		t.Errorf("%s: the pin's back is %q, want the Terminal view %q", what, m, back)
 	}
 	// The bar is the column's foot: after the key bar, and inside the
-	// composer when there is one.
-	keys := strings.Index(page, `id="term-keys"`)
-	if keys < 0 {
-		t.Fatalf("%s: fixture: no #term-keys to place the bar against", what)
+	// composer when there is one. A page whose far side takes no keys draws
+	// no key bar (ui.AgentTerminalPage's ReadOnlyOnly): the bar is then after
+	// the terminal itself.
+	above, aboveWhat := strings.Index(page, `id="term-keys"`), "the key bar"
+	if above < 0 {
+		above, aboveWhat = strings.Index(page, `id="term"`), "the terminal"
 	}
-	if strings.Index(page, `id="`+ui.SwitcherID+`"`) < keys {
-		t.Errorf("%s: the bar is drawn above the key bar", what)
+	if above < 0 {
+		t.Fatalf("%s: fixture: neither #term-keys nor #term to place the bar against", what)
+	}
+	if strings.Index(page, `id="`+ui.SwitcherID+`"`) < above {
+		t.Errorf("%s: the bar is drawn above %s", what, aboveWhat)
 	}
 }
 

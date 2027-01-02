@@ -73,6 +73,16 @@ var mirrorTeamRoutes = map[string]mirrorTeamRule{
 	"DELETE /mirror/ask-attachments/{id}": mirrorTeamHostDoor,
 	// A page's image or video, sent by the host's MCP proxy (page_assets.go).
 	"POST /mirror/pages/{id}/assets": mirrorTeamHostDoor,
+	// A machine's request for a narrow key and its collect (token_request.go):
+	// the token's own owner; a team host's token is refused (no phone).
+	"POST /mirror/token-requests":              mirrorTeamHostDoor,
+	"POST /mirror/token-requests/{id}/collect": mirrorTeamHostDoor,
+	// `muster host join` (host_join.go): a machine with no token yet. No door
+	// and no owner= at all; the approving owner's session decides whose host
+	// it becomes.
+	"POST /mirror/join":        mirrorTeamHostDoor,
+	"POST /mirror/join/wait":   mirrorTeamHostDoor,
+	"POST /mirror/join/cancel": mirrorTeamHostDoor,
 
 	"GET /mirror/terminal":         mirrorTeamView,
 	"GET /mirror/terminal/ws":      mirrorTeamViewOrKeys, // read-only at viewer; live keys (mode=interactive) at operator
@@ -187,8 +197,11 @@ func (s *Server) mirrorTeamGate(w http.ResponseWriter, r *http.Request) (*http.R
 	}
 	role, in := p.TeamScope().RoleIn(o)
 	if !in || !role.AtLeast(authz.TeamViewer) {
-		http.NotFound(w, r) // no oracle: as a host that does not exist
-		return nil, nil, false
+		// Not a member: the person's own session grants on o's windows are
+		// the one other way onto them, decided by THIS table's rule
+		// (session_guest.go mirrorGrantGate). None: 404, no oracle — as a
+		// host that does not exist.
+		return s.mirrorGrantGate(w, r, p, o, rule)
 	}
 	if rule == mirrorTeamRefused {
 		http.Error(w, MirrorTeamExtraRefusal, http.StatusForbidden)

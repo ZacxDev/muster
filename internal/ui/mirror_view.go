@@ -45,10 +45,23 @@ func MirrorViewWSPath(host, session string) string {
 
 // MirrorViewView is the data the rendered view's page renders.
 type MirrorViewView struct {
+	// Share is the owner's Share page of this session (internal/api
+	// session_share.go), "" for none: a team's session, or no store. It is
+	// the ⋯'s Share entry.
+	Share string
+	// ManagedHref is its "Keep this session going" page, "" where that is not
+	// offered; Managed the line under the header while it is on or paused
+	// (managed_sessions.go).
+	ManagedHref string
+	Managed     *ManagedState
 	// PlaceAddress is the window's exact tmux target ("tmux fern:1 @ atlas",
 	// mirror.WhereTarget), which the header's ⓘ holds (mirrorViewTitleRow);
 	// "" draws no ⓘ.
 	PlaceAddress string
+	// PlaceAt is the window's place (mirror.SessionView.Place), whose codename
+	// leads the ⓘ's sheet (sessionPlaceCodename); the zero value on a team
+	// host's session, as PlaceAddress is "".
+	PlaceAt mirror.Place
 	// DraftUser is the signed-in user, the first part of the message box's
 	// draft key (composer_draft.go).
 	DraftUser int64
@@ -136,6 +149,8 @@ type MirrorViewView struct {
 	// (AgentDetailView.Asks).
 	Asks    string
 	AsksSrc string
+	// AsksMark is the stream's mark read before Asks was (AskerAsksLive).
+	AsksMark string
 	// Nav is the navigation the page draws: an overlay sidebar (sidebarIn's
 	// overlay — this page is sized to the window) and its hamburger, framed
 	// by the view swap or not (nav_layout.go says why).
@@ -231,7 +246,7 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 		composer.Placeholder, composer.Aria = "Message "+v.Agent+"…", "Message "+v.Agent+" in this session"
 		composer.Suggest, composer.SuggestPaused = "", false
 	case !v.Interactive:
-		composer.Disabled, composer.DisabledSetting = MirrorReadOnlyNote(v.Host), mirror.ViewOnlySetting
+		composer.Disabled, composer.DisabledSetting = MirrorViewOnlyComposerNote, mirror.ViewOnlySetting
 	}
 	if v.Owner != 0 {
 		// A TEAM host's session (team sharing 2b.4): the form names the team
@@ -264,16 +279,26 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 				Meta(Name("color-scheme"), Content("dark light")),
 				ThemeHead(),
 				docHead(v.Nav.Feat.Brand),
+				// The sidebar's in-place router (nav_inplace.go): in the head, so its
+				// popstate listener is bound before htmx's.
+				navInPlaceScript(),
 				TitleEl(g.Text(mirrorViewDocTitle(v))),
 				UserMarker(v.Nav.Feat),
 				Link(Rel("stylesheet"), Href(web.Asset("/static/app.css"))),
 				overlayNavHead(),
+				// Not used by this page: an agent's page needs it, and a page
+				// whose head lacks an asset the next one names is left by a
+				// real load, not in place (nav_inplace.go's sameAssets).
+				Script(Src(web.Asset("/static/vendor/sse.js")), Defer()),
 				faroHead(),
 			),
 			Body(
 				// The app shell (only #mv-log scrolls), sized to the visible
 				// viewport and ending above the pinned composer.
 				Class(shell+" bg-bg text-fg antialiased"),
+				// Its scripts are page-scoped (nav_inplace.go): a sidebar row
+				// may leave it, and enter it, in place.
+				g.Attr(NavInPlacePageAttr, ""),
 				// The navigation: position:fixed, so it takes no room in the
 				// column (nothing below moves), and an overlay at every width.
 				overlayNav(v.Nav, ""),
@@ -316,7 +341,7 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 					// The session's Open button (previews and pages), while it has
 					// something to open (plugin_chip.go).
 					previewButtonSlot(v.Plugins),
-					mirrorHeaderMenu("mv-log", ref.TerminalPath()),
+					mirrorHeaderMenu("mv-log", ref.TerminalPath(), v.Share, v.ManagedHref),
 					// The Terminal entry is a view-swap link: the script that opens
 					// it in the kept frame travels with whatever draws one.
 					viewFrameScript(),
@@ -328,6 +353,7 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 				// name (session_name.go).
 				driftBanner(v.Drift),
 				mirrorHostBanner("mv-host-note", v.Offline, v.Note),
+				ManagedStrip(ref, v.Managed),
 				// The Open button's panel, closed (plugin_chip.go).
 				previewPanel(v.Plugins),
 				// A succession of this session's: the card, its line, the follow
@@ -343,8 +369,16 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 					// (hostDetailSlot): the line above is plain.
 					hostDetailSlot("mv-error-info", v.Nav.Feat.Setup),
 				),
+				// The skip link's target (#mv-log keeps its id: the view's scripts).
+				mainTargetBefore(),
 				Main(
 					ID("mv-log"),
+					// Never in htmx's history cache: a Back to this view loads it
+					// from the server (in place) rather than re-running its
+					// scripts over a snapshot of what they already drew
+					// (nav_inplace.go). On the content, not <body>: htmx reads it
+					// as it saves the page being LEFT.
+					g.Attr("data-hx-history", "false"),
 					g.Attr("data-ws", ref.ViewWSPath()),
 					// Where an opened subagent card reads its steps
 					// (subagent_cards.go), before it adds `agent`.
@@ -360,12 +394,14 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 				// What Claude Code has queued itself (cc_queued.go): OUTSIDE the
 				// conversation, so it never moves what is being read there.
 				CCQueued(nil),
+				// The calls a Codex session is running now (running_calls.go).
+				RunningCalls(nil),
 				Div(
 					ID("mv-working"),
 					g.Attr("hidden", ""),
 					g.Attr("role", "status"),
 					Class("px-3 pb-1 text-xs text-muted"),
-					Span(Class("animate-pulse"), g.Text(working)),
+					Span(Class("animate-pulse motion-reduce:animate-none"), g.Text(working)),
 				),
 				// The view's one /events stream, before the scripts that share it
 				// (the chief strip's, the succession region's).
@@ -373,6 +409,7 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 				mirrorComposer(composer),
 				g.If(v.Interactive && v.ViewOnly == "", confirmDialog(v.StepUp)),
 				g.If(v.Interactive && v.ViewOnly == "", stepUpScript()),
+				managedStripScripts(v.Managed),
 				// The snapshot store, PARSER-BLOCKING here (SnapScriptNow): it runs
 				// just before mirrorViewScript, which starts reading this window's
 				// snapshot — and opens the socket — while the rest of the document
@@ -387,10 +424,12 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 				// The question cards' poll and submit (mirror_ask.go).
 				askScript(),
 				// The header's asks badge's live refresh.
-				AskerAsksLive(v.AsksSrc),
+				AskerAsksLive(v.AsksSrc, v.AsksMark),
 				// The tool groups' open/close animation (tool_groups.go).
 				toolGroupScript(),
 				bubbleClampScript(),
+				// The messages' time labels, kept current (chat_time.go).
+				chatTimeScript(),
 				// The subagent cards' tails and elapsed time.
 				subagentCardScript(),
 				chatIndexSheet(v.FocusHistory, "mirror-view:"+ref.query()),
@@ -420,7 +459,7 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 // the header row held three 44px buttons and this 147px switch, leaving the
 // rendered view's title 70px. The current view's segment is `max-sm:hidden`
 // (display:none — no width, not in the accessibility tree) and the link drops
-// its word for an icon, its name ("Show terminal" / "Show rendered view")
+// its word for an icon, its name ("Show terminal" / "Show chat")
 // carried by an sr-only span that is itself display:none at `sm` and up, so a
 // desktop reads exactly the two segments it did. It is CSS only: one element
 // per action at every width, the same ids and the same data-view-swap link,
@@ -433,7 +472,7 @@ func viewToggle(rendered bool, renderedHref, terminalHref string) g.Node {
 		}
 		icon, name := viewIconTerminal, "Show terminal"
 		if view == ViewRendered {
-			icon, name = viewIconRendered, "Show rendered view"
+			icon, name = viewIconRendered, "Show chat"
 		}
 		return A(ID(id), Href(href), hx("hx-boost", "false"), g.Attr("data-view-swap", view), g.Attr("data-view-toggle", ""),
 			// The icon's tooltip for a mouse below `sm` (a 480–639px window).
@@ -448,7 +487,7 @@ func viewToggle(rendered bool, renderedHref, terminalHref string) g.Node {
 	return Nav(
 		g.Attr("aria-label", "View"),
 		Class("inline-flex shrink-0 overflow-hidden rounded-lg bg-s2 ring-1 ring-inset ring-line"),
-		seg("view-rendered", ViewRendered, "Rendered", renderedHref, rendered),
+		seg("view-rendered", ViewRendered, "Chat", renderedHref, rendered),
 		seg("view-terminal", ViewTerminal, "Terminal", terminalHref, !rendered),
 		// Every page that draws the switch carries what makes it keep both views.
 		viewFrameScript(),
@@ -680,6 +719,9 @@ type MirrorTranscript struct {
 	// (mentions.go), as the agent chat does; nil links none. It is the index
 	// as it stood when the socket opened (internal/api handleMirrorViewWS).
 	Mentions *MentionIndex
+	// Now is the clock the messages' time labels are drawn against
+	// (chat_time.go); nil is time.Now. A test's fixed clock.
+	Now func() time.Time
 
 	calls map[string]ChatLine
 	order []string
@@ -738,6 +780,12 @@ type MirrorTranscript struct {
 	// text's). Only then is a routed prompt drawn as its "From …" card
 	// (routed_card.go); nil draws every prompt as the person's bubble.
 	RoutedPasteOnRecord func(routeID, text string, at time.Time) bool
+	// AskCard is the inline card (ask_card.go) of ask id, which an
+	// attention_ask call of THIS window's session names in its result, as the
+	// viewer may see it — ok false for none (another session's ask, one the
+	// viewer may not read) — read by the server (internal/api mirrorAskCards).
+	// nil draws none: the call is its plain row alone.
+	AskCard func(id int64) (AskCard, bool)
 	// routedSeen is the routes this transcript has drawn a card for: only the
 	// FIRST prompt matching a route is its card — the same block typed again
 	// later (a replay) is the person's bubble. Cleared by Reset.
@@ -746,6 +794,10 @@ type MirrorTranscript struct {
 	// and queuedDrawn whether any list has been drawn by this socket.
 	queued      []string
 	queuedDrawn bool
+	// running is the calls still running drawn last (running_calls.go), and
+	// runningDrawn whether any list has been drawn by this socket.
+	running      []cctranscript.Event
+	runningDrawn bool
 }
 
 const maxDrawnCalls = 2048
@@ -816,6 +868,7 @@ func (t *MirrorTranscript) Reset() {
 	t.usage, t.fresh, t.agentCtx = nil, false, nil
 	t.ledger, t.costs = cctranscript.ToolContext{}, nil
 	t.queued, t.queuedDrawn = nil, false
+	t.running, t.runningDrawn = nil, false
 	t.routedSeen = nil
 }
 
@@ -857,7 +910,7 @@ func (t *MirrorTranscript) groupStateOps(gid string) []MirrorOp {
 	}
 	st := toolGroupState(states)
 	return []MirrorOp{
-		{Op: "replace", ID: gid + "-s", HTML: render(toolGroupSummary(gid, len(rows), st))},
+		{Op: "replace", ID: gid + "-s", HTML: render(toolGroupSummary(gid, len(rows), st, toolGroupFailed(states), 0))},
 		{Op: "attr", ID: gid, Name: "data-tool-status", Value: st},
 	}
 }
@@ -912,9 +965,18 @@ type ContextView struct {
 	// Name is the model without its provider prefix (contextModelName), ""
 	// with no model; the chip truncates it first.
 	Name string `json:"name,omitempty"`
+	// Short is the model's short label (contextModelShort), "" with no model:
+	// what the server-drawn chip shows below `sm` (contextChipButton). Not sent
+	// to the mirror view's script, which draws Name.
+	Short string `json:"-"`
 	// Count is "<tokens>/<window>" short ("29k/1M"), or "<tokens>" with no
 	// window known; the chip never truncates it.
 	Count string `json:"count"`
+	// Share is the rounded share of a known window ("38%"), "" with no window
+	// known. The chief chat's chip shows it in place of Count (chiefContextChip);
+	// it is the share Detail and Level are computed from. Not sent to the
+	// mirror view's script, which draws Count.
+	Share string `json:"-"`
 	// Detail is the exact readout the chip's popover and tooltip show: the
 	// whole model id and the exact counts, with the share of a known window.
 	Detail string `json:"detail"`
@@ -949,7 +1011,7 @@ const ClaudeContextTitle = "Context used by the latest request: its input + cach
 // contextView is THE readout of tokens in context, of a window of limit (0:
 // unknown), on model ("" unknown).
 func contextView(tokens, limit int64, model, title string) *ContextView {
-	v := &ContextView{Tokens: tokens, Limit: limit, Model: model, Name: contextModelName(model), Title: title}
+	v := &ContextView{Tokens: tokens, Limit: limit, Model: model, Name: contextModelName(model), Short: contextModelShort(model), Title: title}
 	v.Count = tokenCount(tokens)
 	exact := groupDigits(tokens)
 	if limit > 0 {
@@ -957,7 +1019,8 @@ func contextView(tokens, limit int64, model, title string) *ContextView {
 		// One rounded share for the detail AND the tint, so the chip never
 		// says "(70%)" untinted or "(89%)" red.
 		pct := (tokens*100 + limit/2) / limit
-		exact += " of " + groupDigits(limit) + " tokens (" + strconv.FormatInt(pct, 10) + "%)"
+		v.Share = strconv.FormatInt(pct, 10) + "%"
+		exact += " of " + groupDigits(limit) + " tokens (" + v.Share + ")"
 		switch {
 		case pct >= ContextDangerPct:
 			v.Level = ContextLevelDanger
@@ -975,6 +1038,37 @@ func contextView(tokens, limit int64, model, title string) *ContextView {
 		v.Detail = model + " — " + exact
 	}
 	return v
+}
+
+// contextModelShort is model's SHORT label, for the chip on a phone (an
+// operator ask: the chief chat's chip names its model without truncating):
+// contextModelName (no provider prefix), then without a bracketed suffix
+// ("[1m]"), a date suffix ("-20251001", "@20251001") and a "claude-" prefix —
+// "claude-sonnet-5-5-20261001" → "sonnet-5-5", "openrouter/deepseek/
+// deepseek-v4.1-flash" → "deepseek-v4.1-flash". The full id stays in the
+// popover and the ⓘ. "" for "".
+func contextModelShort(model string) string {
+	s := contextModelName(strings.TrimSpace(model))
+	if i := strings.IndexByte(s, '['); i > 0 && strings.HasSuffix(s, "]") {
+		s = s[:i]
+	}
+	if i := strings.LastIndexAny(s, "-@"); i > 0 && len(s)-i-1 == 8 && allDigits(s[i+1:]) {
+		s = s[:i]
+	}
+	if len(s) > len("claude-") && strings.EqualFold(s[:len("claude-")], "claude-") {
+		s = s[len("claude-"):]
+	}
+	return s
+}
+
+// allDigits reports whether s is non-empty and only ASCII digits.
+func allDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return s != ""
 }
 
 // contextModelName is model without its provider prefix: what follows its
@@ -1000,7 +1094,7 @@ func (t *MirrorTranscript) TakeContext() *ContextView {
 		return contextView(c.Tokens, c.Limit, c.Model, AgentContextTitle)
 	case t.usage != nil:
 		t.fresh = false
-		return contextView(t.usage.Tokens, 0, "", ClaudeContextTitle)
+		return contextView(t.usage.Tokens, 0, t.usage.Model, ClaudeContextTitle)
 	}
 	return nil
 }
@@ -1028,34 +1122,94 @@ const (
 // long name runs under it at a phone's width, and the stale-page indicator
 // must stay seen (it is pointer-events-none, so a tap still reaches this).
 // The tint is data-level (ContextView.Level), on the warning and error tokens.
+//
+// 🔴 ONE CHIP, TWO FILLERS: the chief chat's header draws this same button and
+// popover (contextChipButton, contextChipPopover), filled by the server
+// instead of by this page's script (chiefContextChip).
 func mirrorContextChip() g.Node {
 	return g.Group{
-		Button(
-			ID(mirrorContextChipID),
-			Type("button"),
-			g.Attr("hidden", ""),
-			g.Attr("title", "Context used"),
-			g.Attr("popovertarget", mirrorContextPopoverID),
-			g.Attr("aria-haspopup", "dialog"),
-			g.Attr("aria-controls", mirrorContextPopoverID),
-			g.Attr("aria-expanded", "false"),
-			Class("press relative z-20 inline-flex min-w-0 max-w-[16rem] items-center gap-1 rounded-full bg-s2 px-2 py-0.5 text-[11px] tabular-nums text-fg2 ring-1 ring-inset ring-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus [&[hidden]]:hidden "+
-				"data-[level=warn]:bg-st-warning-bg data-[level=warn]:text-st-warning-fg data-[level=warn]:ring-st-warning-fg/40 "+
-				"data-[level=danger]:bg-st-error-bg data-[level=danger]:text-st-error-fg data-[level=danger]:ring-st-error-fg/40"),
-			Span(g.Attr("data-ctx-name", ""), Class("min-w-0 truncate [&[hidden]]:hidden")),
-			Span(g.Attr("data-ctx-sep", ""), Class("shrink-0 [&[hidden]]:hidden")),
-			Span(g.Attr("data-ctx-count", ""), Class("shrink-0 whitespace-nowrap")),
-		),
-		Div(
-			ID(mirrorContextPopoverID),
-			g.Attr("popover", "auto"),
-			g.Attr("role", "dialog"),
-			g.Attr("aria-label", "Context used"),
-			g.Attr("data-floating-menu", ""),
-			Class(fullTitlePopoverClass),
-			Span(g.Attr("data-ctx-detail", ""), Class("[overflow-wrap:anywhere] text-sm font-semibold tabular-nums")),
-			Span(g.Attr("data-ctx-how", ""), Class("text-xs text-muted [&[hidden]]:hidden")),
-		),
+		contextChipButton(mirrorContextChipID, mirrorContextPopoverID, nil, "", ""),
+		contextChipPopover(mirrorContextPopoverID, nil),
+	}
+}
+
+// contextChipClass is the context chip's look (mirrorContextChip), before the
+// caller's width cap.
+const contextChipClass = "press relative z-20 inline-flex min-w-0 items-center gap-1 rounded-full bg-s2 px-2 py-0.5 text-[11px] tabular-nums text-fg2 ring-1 ring-inset ring-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus [&[hidden]]:hidden " +
+	"data-[level=warn]:bg-st-warning-bg data-[level=warn]:text-st-warning-fg data-[level=warn]:ring-st-warning-fg/40 " +
+	"data-[level=danger]:bg-st-error-bg data-[level=danger]:text-st-error-fg data-[level=danger]:ring-st-error-fg/40"
+
+// contextChipButton is the context chip id, opening popover pop: drawn empty
+// and hidden with c nil (a page script fills it, mirrorViewScript's
+// setContext), else filled from c — its name (its short label below `sm`),
+// and count (c.Count when ""),
+// the readout's tint and its detail as the tooltip. maxW is the width cap
+// class ("" for the mirror view's max-w-[16rem]).
+func contextChipButton(id, pop string, c *ContextView, count, maxW string) g.Node {
+	if maxW == "" {
+		maxW = "max-w-[16rem]"
+	}
+	title, name, short, sep, level := "Context used", "", "", "", ""
+	if c != nil {
+		title, name, short, level = c.Detail, c.Name, c.Short, c.Level
+		if count == "" {
+			count = c.Count
+		}
+		if name != "" {
+			sep = contextSep
+		}
+	}
+	return Button(
+		ID(id),
+		Type("button"),
+		g.If(c == nil, g.Attr("hidden", "")),
+		g.Attr("title", title),
+		g.Attr("popovertarget", pop),
+		g.Attr("aria-haspopup", "dialog"),
+		g.Attr("aria-controls", pop),
+		g.Attr("aria-expanded", "false"),
+		g.If(level != "", g.Attr("data-level", level)),
+		Class(strings.Replace(contextChipClass, "min-w-0 ", "min-w-0 "+maxW+" ", 1)),
+		// A filled chip whose model has a shorter label (contextModelShort)
+		// shows that below `sm` and the name from `sm` up: one element per
+		// width, CSS only. The mirror view's (filled by its script) and a
+		// name that is its own short label keep the one name part.
+		g.If(short == "" || short == name,
+			Span(g.Attr("data-ctx-name", ""), g.If(c != nil && name == "", g.Attr("hidden", "")), Class("min-w-0 truncate [&[hidden]]:hidden"), g.Text(name))),
+		g.If(short != "" && short != name, g.Group{
+			Span(g.Attr("data-ctx-short", ""), Class("min-w-0 truncate sm:hidden"), g.Text(short)),
+			Span(g.Attr("data-ctx-name", ""), Class("min-w-0 truncate max-sm:hidden"), g.Text(name)),
+		}),
+		Span(g.Attr("data-ctx-sep", ""), g.If(c != nil && sep == "", g.Attr("hidden", "")), Class("shrink-0 [&[hidden]]:hidden"), g.Text(sep)),
+		Span(g.Attr("data-ctx-count", ""), Class("shrink-0 whitespace-nowrap"), g.Text(count)),
+	)
+}
+
+// contextChipPopover is the context chip's popover id: its parts empty with c
+// nil (filled by a page script), else c's detail and how it is derived
+// (contextChipDetail).
+func contextChipPopover(id string, c *ContextView) g.Node {
+	return Div(
+		ID(id),
+		g.Attr("popover", "auto"),
+		g.Attr("role", "dialog"),
+		g.Attr("aria-label", "Context used"),
+		g.Attr("data-floating-menu", ""),
+		Class(fullTitlePopoverClass),
+		contextChipDetail(c),
+	)
+}
+
+// contextChipDetail is the popover's parts: the exact readout and, under it,
+// how the number is derived (hidden when there is nothing to add).
+func contextChipDetail(c *ContextView) g.Node {
+	var detail, how string
+	if c != nil {
+		detail, how = c.Detail, c.Title
+	}
+	return g.Group{
+		Span(g.Attr("data-ctx-detail", ""), Class("[overflow-wrap:anywhere] text-sm font-semibold tabular-nums"), g.Text(detail)),
+		Span(g.Attr("data-ctx-how", ""), g.If(c != nil && how == "", g.Attr("hidden", "")), Class("text-xs text-muted [&[hidden]]:hidden"), g.Text(how)),
 	}
 }
 
@@ -1124,6 +1278,24 @@ func render(n g.Node) string {
 	return b.String()
 }
 
+// timeHTML is the time label of a message by role written at ms (Unix ms; 0
+// from a host that sends none, which draws none), appended with its bubble:
+// the next sibling, under it (chat_time.go).
+func (t *MirrorTranscript) timeHTML(role string, ms int64) string {
+	if ms <= 0 {
+		return ""
+	}
+	now := time.Now
+	if t.Now != nil {
+		now = t.Now
+	}
+	lbl := chatTime(role, time.UnixMilli(ms), now())
+	if lbl == nil {
+		return ""
+	}
+	return render(lbl)
+}
+
 // Ops renders events as the page's DOM operations, in order.
 func (t *MirrorTranscript) Ops(events []cctranscript.Event) []MirrorOp {
 	if t.calls == nil {
@@ -1187,10 +1359,10 @@ func (t *MirrorTranscript) Ops(events []cctranscript.Event) []MirrorOp {
 				// markdown draws it — what the composer's pending bubble is
 				// matched against (composer_pending.go), since a link drawn as
 				// its label or a fence drawn as code no longer reads as typed.
-				g.Attr("data-prompt", promptHead(ev.Text)), promptBody(ev.Text)))})
+				g.Attr("data-prompt", promptHead(ev.Text)), promptBody(ev.Text))) + t.timeHTML("user", ev.PromptAt)})
 		case cctranscript.KindText:
 			t.endRun()
-			ops = append(ops, MirrorOp{Op: "append", HTML: render(chatBubbleOf("assistant", g.Attr("data-md-rendered", ""), renderMarkdownWith(ev.Text, t.Mentions)))})
+			ops = append(ops, MirrorOp{Op: "append", HTML: render(chatBubbleOf("assistant", g.Attr("data-md-rendered", ""), renderMarkdownWith(ev.Text, t.Mentions))) + t.timeHTML("assistant", ev.TextAt)})
 		case cctranscript.KindError:
 			t.endRun()
 			ops = append(ops, MirrorOp{Op: "append", HTML: render(Div(
@@ -1281,10 +1453,37 @@ func (t *MirrorTranscript) Ops(events []cctranscript.Event) []MirrorOp {
 					cid := PageCardID(ev.ToolID)
 					ops = append(ops, MirrorOp{Op: "replace", ID: cid, HTML: render(PageCardPlaceholder(ref, cid))})
 				}
+				// An attention_ask call is followed by its ask's inline card
+				// (ask_card.go), drawn WHOLE in this op — never a placeholder
+				// filled later, so nothing moves when it appears — and redrawn
+				// in place by its row's id if the result comes again.
+				if op, ok := t.askCardOp(call, ev.Output); ok {
+					t.endRun()
+					ops = append(ops, op)
+				}
 			}
 		}
 	}
 	return ops
+}
+
+// askCardOp is the op that draws the inline card of the ask an attention_ask
+// call's result names; ok false for any other call, a result naming none, or
+// an ask the server draws no card for.
+func (t *MirrorTranscript) askCardOp(call ChatLine, output string) (MirrorOp, bool) {
+	if t.AskCard == nil || !MusterToolIs(call.ToolName, AttentionAskTool) {
+		return MirrorOp{}, false
+	}
+	id, ok := ReadAskToolResult(output)
+	if !ok {
+		return MirrorOp{}, false
+	}
+	c, ok := t.AskCard(id)
+	if !ok || c.ID != id {
+		return MirrorOp{}, false
+	}
+	rid := AskCardRowID(id)
+	return MirrorOp{Op: "replace", ID: rid, HTML: AskCardRow(c, rid)}, true
 }
 
 // track records toolID as drawn (bounded with every other call).
@@ -1364,6 +1563,8 @@ func noticeRow(ev cctranscript.Event) g.Node {
 		icon, label = "▸", "output"
 	case cctranscript.NoticeOpenCode:
 		icon, label = "◇", "opencode"
+	case cctranscript.NoticeCodex:
+		icon, label = "◇", "Codex"
 	}
 	// The status as the harness wrote it, drawn the tool rows' way: a known
 	// good one ✓, a known bad one ✗, anything else by name.
@@ -1406,6 +1607,7 @@ func noticeRow(ev cctranscript.Event) g.Node {
 func mirrorViewScript() g.Node {
 	return Script(g.Raw(`
 (function () {
+` + pageLeaveJS + `
   var log = document.getElementById('mv-log');
   if (!log) return;
 ` + liveRetryJS + `
@@ -1451,6 +1653,11 @@ func mirrorViewScript() g.Node {
     q.hidden = true;
     q.innerHTML = '';
     q.setAttribute('data-cc-queued', '0');
+  }
+  // clearRunning: the same, for the calls still running (running_calls.go).
+  function clearRunning() {
+    var r = document.getElementById('` + runningID + `');
+    if (r) { r.hidden = true; r.innerHTML = ''; r.setAttribute('data-running', '0'); }
   }
   var gen = '', offset = 0, retry = 0, closed = false, sock = null;
   // Liveness (live.go): when the socket last heard anything, whether it has
@@ -1535,7 +1742,7 @@ func mirrorViewScript() g.Node {
   function discard() {
     settled();
     clearLog();
-    clearQueued();
+    clearQueued(); clearRunning();
     window.muMirrorIndex = null;
     setContext(null);
     document.dispatchEvent(new CustomEvent('muster:chat-index'));
@@ -1674,6 +1881,10 @@ func mirrorViewScript() g.Node {
     // pending bubble goes in this same task, so the two are never on screen
     // together (composer_pending.go).
     if (window.musterPendingSends) window.musterPendingSends.reconcile();
+    // An inline ask card's box drawn by this batch: its mic is shown by the
+    // dictation script (dictate.go DictateRevealEvent), which also lets go of
+    // a recording whose card a reset or a redraw took away.
+    try { log.dispatchEvent(new Event('` + DictateRevealEvent + `', { bubbles: true })); } catch (e) {}
     if (m.gen) gen = m.gen;
     if (typeof m.offset === 'number') offset = m.offset;
     working.hidden = !m.busy;
@@ -1759,7 +1970,7 @@ func mirrorViewScript() g.Node {
     var url = (location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host + base +
       (gen ? '&gen=' + encodeURIComponent(gen) + '&offset=' + offset : '') + (tp ? '&tp=' + encodeURIComponent(tp) : '');
     statusEl.textContent = 'Connecting…';
-    var s = sock = new WebSocket(url);
+    var s = sock = pageClose(new WebSocket(url));
     madeAt = lastAt = Date.now(); beat = false;
     if (opening) opening.mark('socket_created');
     var first = true;
@@ -1800,7 +2011,7 @@ func mirrorViewScript() g.Node {
         });
       }
       else if (m.type === 'error') {
-        clearQueued();
+        clearQueued(); clearRunning();
         endReason = m.reason || 'error';
         if (provisional) discard(); showError(m.message || 'The view ended.', m.detail || ''); caughtUp();
       }
@@ -1883,13 +2094,16 @@ func mirrorViewScript() g.Node {
   // it costs only freshness: the stored snapshot is the last one saved, whole
   // at its own offset, and a later open resumes from there.
   var leaving = false;
-  window.addEventListener('pagehide', function (e) { closed = true; clearTimeout(retryTimer); leaving = !!e.persisted; if (!e.persisted) save(); if (sock) sock.close(); });
+  pageOn(window, 'pagehide', function (e) { closed = true; clearTimeout(retryTimer); leaving = !!e.persisted; if (!e.persisted) save(); if (sock) sock.close(); });
   // Back and Forward (restore.go): the pagehide above closed the socket; a
   // restore opens it again, resuming from the offset the page already drew,
   // so nothing is painted twice. Caught up is the socket's first answer.
   var restoring = null;
   function caughtUp() { if (restoring) { var r = restoring; restoring = null; r(); } }
-  ` + restoreJoinJS(`{
+  var restorePart = {
+    // Only while this view is on screen: a view left in place
+    // (nav_inplace.go) must never be woken or shown again.
+    alive: function () { return log.isConnected; },
     show: function (why) {
       closed = false; leaving = false; retry = 0;
       return new Promise(function (resolve) {
@@ -1898,11 +2112,14 @@ func mirrorViewScript() g.Node {
       });
     },
     wake: wake
-  }`) + `
+  };
+  ` + restoreJoinJS("restorePart") + `
+  // ...and leaves the window's list with its page.
+  pageLeave(function () { var a = window.` + RestoreParticipantsVar + ` || [], k = a.indexOf(restorePart); if (k >= 0) a.splice(k, 1); });
   // Leaving fires visibilitychange BEFORE pagehide, so the hidden save waits
   // a quarter second and is skipped once pagehide has said the page may be kept:
   // a tab that was only switched away gets no pagehide and saves then.
-  document.addEventListener('visibilitychange', function () {
+  pageOn(document, 'visibilitychange', function () {
     if (document.hidden) setTimeout(function () { if (!leaving) save(); }, 250);
   });
   // Open: read this window's snapshot, if there is one this user may see,
@@ -1926,8 +2143,8 @@ func mirrorViewScript() g.Node {
           if (n && n.loadEventStart > 0) o.markAt('load', n.loadEventStart);
         } catch (e) {}
       };
-      if (document.readyState === 'complete') nav(); else window.addEventListener('load', nav);
-      document.addEventListener('DOMContentLoaded', nav);
+      if (document.readyState === 'complete') nav(); else pageOn(window, 'load', nav);
+      pageOn(document, 'DOMContentLoaded', nav);
     }
     snap = window.musterSnap && window.musterSnap.enabled ? window.musterSnap : null;
     snapRef = snap ? snap.refOf(log.getAttribute('data-ws')) : null;
@@ -1965,7 +2182,7 @@ func mirrorViewScript() g.Node {
     queued.splice(0).forEach(function (fn) { fn(); });
   }
   start();
-  if (parsed) whenParsed(); else document.addEventListener('DOMContentLoaded', whenParsed);
+  if (parsed) whenParsed(); else pageOn(document, 'DOMContentLoaded', whenParsed);
 
 })();
 `))

@@ -501,6 +501,14 @@ type Options struct {
 	// bypass; "" leaves the decision to [JobBypassListed].
 	JobBypassVeto string
 
+	// GitAuthorEmail, for a claude-code agent only, is the email its commits
+	// are authored with ([EnvCCDGitEmail]): the deployment GitHub App's bot
+	// noreply address when the App is configured and its slug has been read
+	// (internal/agentprovision UseGitAuthorEmail). "" emits nothing, and ccd
+	// falls back to an address under a reserved, non-routable domain. It never
+	// names a person.
+	GitAuthorEmail string
+
 	// ClaudeCodeSession, for a claude-code agent only, is its primary CLI's
 	// per-agent settings: muster MCP tools to pre-allow, the model and the
 	// all-tools bypass. The zero
@@ -519,6 +527,10 @@ type ClaudeCodeSession struct {
 	AllowMCPTools []string
 	// Model is the session's model; "" leaves the account default.
 	Model string
+	// CodexModel, when set, makes the pod run Codex on this model and no Claude Code
+	// ([podagent.EnvCodexModel]). The pod has no Claude token, its model is reached
+	// through muster's LLM proxy, and Model must be empty.
+	CodexModel string
 	// Image, when set, is the image the pod runs instead of
 	// ClaudeCodeConfig.Image: an officer instance's own runner image
 	// (internal/api OfficerClaudeCodeSession), already checked against the

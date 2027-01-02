@@ -48,6 +48,10 @@ var ErrInvalid = errors.New("builtin: invalid")
 // there (an officer whose type is missing, an item for an officer not
 // defined) is ErrNotFound; one refusing a delete a child still names is
 // ErrInUse. Anything else is returned as it is.
+//
+// The classified error still unwraps to the *pgconn.PgError (refusal), so a
+// caller that words the refusal for a person reads WHICH constraint refused
+// (its ConstraintName) instead of showing the database's own message.
 func classify(err error) error {
 	var pg *pgconn.PgError
 	if !errors.As(err, &pg) {
@@ -55,15 +59,27 @@ func classify(err error) error {
 	}
 	switch pg.Code {
 	case "23514", "22P02", "22007", "22008", "23502":
-		return fmt.Errorf("%w: %s", ErrInvalid, pg.Message)
+		return &refusal{kind: ErrInvalid, pg: pg, text: pg.Message}
 	case "23503":
 		if strings.Contains(pg.Detail, "is still referenced") {
-			return fmt.Errorf("%w: %s", ErrInUse, pg.Detail)
+			return &refusal{kind: ErrInUse, pg: pg, text: pg.Detail}
 		}
-		return fmt.Errorf("%w: %s", ErrNotFound, pg.Detail)
+		return &refusal{kind: ErrNotFound, pg: pg, text: pg.Detail}
 	}
 	return err
 }
+
+// refusal is classify's error: "<kind>: <text>", as fmt.Errorf("%w: %s")
+// spelled it, unwrapping to BOTH the store's error (kind) and the Postgres
+// refusal (pg).
+type refusal struct {
+	kind error
+	pg   *pgconn.PgError
+	text string
+}
+
+func (e *refusal) Error() string   { return e.kind.Error() + ": " + e.text }
+func (e *refusal) Unwrap() []error { return []error{e.kind, e.pg} }
 
 // ListTypes is owner's officer types, by key (no charter).
 func (s *Store) ListTypes(ctx context.Context, owner int64) ([]TypeInfo, error) {
@@ -113,17 +129,21 @@ type DefInfo struct {
 	Mode       string    `json:"mode"`
 	EscalateTo []int64   `json:"escalate_to"`
 	UpdatedAt  time.Time `json:"updated_at"`
+	// ModelSet is the model its owner chose on its page for an officer this
+	// server's settings declare (officer_defs.model_set, 0256); nil: none, so
+	// the declared model applies (officers.Officer.WithModelSet).
+	ModelSet *string `json:"-"`
 }
 
 // ListDefs is owner's officers, by id.
 func (s *Store) ListDefs(ctx context.Context, owner int64) ([]DefInfo, error) {
-	rows, err := s.pool.Query(ctx, `SELECT officer, type_key, enabled, mode, escalate_to, updated_at FROM officer_defs WHERE owner_id = $1 ORDER BY officer`, owner)
+	rows, err := s.pool.Query(ctx, `SELECT officer, type_key, enabled, mode, escalate_to, updated_at, model_set FROM officer_defs WHERE owner_id = $1 ORDER BY officer`, owner)
 	if err != nil {
 		return nil, err
 	}
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (DefInfo, error) {
 		var d DefInfo
-		err := r.Scan(&d.Officer, &d.TypeKey, &d.Enabled, &d.Mode, &d.EscalateTo, &d.UpdatedAt)
+		err := r.Scan(&d.Officer, &d.TypeKey, &d.Enabled, &d.Mode, &d.EscalateTo, &d.UpdatedAt, &d.ModelSet)
 		return d, err
 	})
 	if out == nil {
@@ -135,8 +155,8 @@ func (s *Store) ListDefs(ctx context.Context, owner int64) ([]DefInfo, error) {
 // GetDef is owner's officer.
 func (s *Store) GetDef(ctx context.Context, owner int64, officer string) (DefInfo, error) {
 	var d DefInfo
-	err := s.pool.QueryRow(ctx, `SELECT officer, type_key, enabled, mode, escalate_to, updated_at FROM officer_defs WHERE owner_id = $1 AND officer = $2`,
-		owner, officer).Scan(&d.Officer, &d.TypeKey, &d.Enabled, &d.Mode, &d.EscalateTo, &d.UpdatedAt)
+	err := s.pool.QueryRow(ctx, `SELECT officer, type_key, enabled, mode, escalate_to, updated_at, model_set FROM officer_defs WHERE owner_id = $1 AND officer = $2`,
+		owner, officer).Scan(&d.Officer, &d.TypeKey, &d.Enabled, &d.Mode, &d.EscalateTo, &d.UpdatedAt, &d.ModelSet)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return DefInfo{}, ErrNotFound
 	}
@@ -159,11 +179,27 @@ func (s *Store) DeleteDef(ctx context.Context, owner int64, officer string) erro
 // ListItems is owner's officer's items in status ("" for every status),
 // newest first, at most limit (1..500).
 func (s *Store) ListItems(ctx context.Context, owner int64, officer, status string, limit int) ([]json.RawMessage, error) {
+	return s.listItems(ctx, owner, officer, status, limit, 0)
+}
+
+// ListRelayItems is ListItems narrowed to the items officer-relay key
+// relayKey queued (officer_items.api_token_id): what the key reads back of
+// its queue officer, never that officer's other items.
+func (s *Store) ListRelayItems(ctx context.Context, owner int64, officer string, relayKey int64, status string, limit int) ([]json.RawMessage, error) {
+	if relayKey <= 0 {
+		return nil, fmt.Errorf("%w: no relay key", ErrInvalid)
+	}
+	return s.listItems(ctx, owner, officer, status, limit, relayKey)
+}
+
+// listItems is ListItems, and only relayKey's items when relayKey > 0.
+func (s *Store) listItems(ctx context.Context, owner int64, officer, status string, limit int, relayKey int64) ([]json.RawMessage, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
 	rows, err := s.pool.Query(ctx, `SELECT `+itemCols+` FROM officer_items WHERE owner_id = $1 AND officer = $2 AND ($3 = '' OR status = $3)
-		ORDER BY id DESC LIMIT $4`, owner, officer, status, limit)
+		AND ($5::bigint = 0 OR api_token_id = $5)
+		ORDER BY id DESC LIMIT $4`, owner, officer, status, limit, relayKey)
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +220,7 @@ func (s *Store) ListItems(ctx context.Context, owner int64, officer, status stri
 
 // ItemCounts is, in ONE query, how many items of each officer of owners have
 // one of statuses; an officer absent from the map has none. Read under ctx's
-// principal (row-level security), as the sidebar's Officers group reads it.
+// principal (row-level security), as the sidebar's Officers section reads it.
 func (s *Store) ItemCounts(ctx context.Context, owners []int64, statuses []string) (map[OfficerRef]int, error) {
 	out := map[OfficerRef]int{}
 	if len(owners) == 0 || len(statuses) == 0 {
@@ -239,7 +275,12 @@ func (s *Store) ResolveItem(ctx context.Context, owner int64, officer string, id
 	case it.live(now):
 		return nil, refuse(http.StatusConflict, "held", "an instance holds the item under a live lease: wait for it, or switch the officer off", map[string]any{"held_by": it.ClaimedBy})
 	}
-	it, err = scanItem(tx.QueryRow(ctx, `UPDATE officer_items SET status = $2, outcome = $3, summary = $4, claimed_by = NULL, lease_expires_at = NULL, updated_at = $5
+	// An escalation by hand notifies nobody, so it carries no notices (as an
+	// escalating complete writes its own): a notice left from an EARLIER
+	// escalation of the item would read as an ask raised to its owner, and
+	// the item would lapse at 14 days (lapse.go lapseDueWhere).
+	it, err = scanItem(tx.QueryRow(ctx, `UPDATE officer_items SET status = $2, outcome = $3, summary = $4, claimed_by = NULL, lease_expires_at = NULL, updated_at = $5,
+		notices = CASE WHEN $2 = 'escalated' THEN '[]'::jsonb ELSE notices END
 		WHERE id = $1 RETURNING `+itemCols, it.ID, status, outcome, summary, now))
 	if err != nil {
 		return nil, classify(err)
