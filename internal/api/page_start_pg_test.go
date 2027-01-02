@@ -125,8 +125,8 @@ func (f *pageStartFixture) nothing(t *testing.T, what string) {
 }
 
 const (
-	approveP1   = `[{"id":"p1","decision":"approve","new":true}]`
-	approveBoth = `[{"id":"p1","decision":"approve","new":true},{"id":"p2","decision":"approve","new":true},{"id":"note","decision":"drop"}]`
+	approveP1   = `[{"id":"p1","decision":"approve","new":true,"lands":false}]`
+	approveBoth = `[{"id":"p1","decision":"approve","new":true,"lands":false},{"id":"p2","decision":"approve","new":true,"lands":false},{"id":"note","decision":"drop"}]`
 )
 
 func staleStart() time.Time { return time.Now().Add(-2 * time.Hour) }
@@ -293,7 +293,7 @@ func TestACrashAfterTheStartStartsNothingTwice(t *testing.T) {
 	f := newPageStartFixture(t)
 	f.signIn(f.owner)
 	first, _, why := f.srv.startPageItem(f.asOwner, f.owner, pageItemKey(f.id, "work", "p1"),
-		pages.ReviewStart{Host: "builder", Repo: "acme/widgets", Brief: startBriefText})
+		pages.ReviewStart{Host: "builder", Repo: "acme/widgets", Brief: startBriefText}, false)
 	if why != "" || len(f.recorded(t)) != 0 {
 		t.Fatalf("the start before the crash: %q", why)
 	}
@@ -383,7 +383,7 @@ func TestASaveOfAnotherItemNeverStartsOneAgain(t *testing.T) {
 			}
 			f.endUnseen(t, calls[0].dispatch, c.late, c.absent)
 			f.m.reply = nil
-			if w := f.save(1, time.Now(), `[{"id":"p1","decision":"approve"},{"id":"p2","decision":"approve","new":true}]`); w.Code != http.StatusOK {
+			if w := f.save(1, time.Now(), `[{"id":"p1","decision":"approve"},{"id":"p2","decision":"approve","new":true,"lands":false}]`); w.Code != http.StatusOK {
 				t.Fatalf("the Save of p2: %d %s", w.Code, w.Body)
 			}
 			first := 0
@@ -654,7 +654,7 @@ func TestARefusedStartLeavesNoGapInTheRanks(t *testing.T) {
 		}
 		return mirror.AgentSpawned{Session: "agents", Window: "@71", Worktree: "/w/71", Branch: "muster/71"}, nil
 	}
-	w := f.save(2, time.Now(), `[{"id":"p1","decision":"approve","new":true,"rank":2},{"id":"p2","decision":"approve","new":true,"rank":1},{"id":"note","decision":"approve","rank":3}]`)
+	w := f.save(2, time.Now(), `[{"id":"p1","decision":"approve","new":true,"lands":false,"rank":2},{"id":"p2","decision":"approve","new":true,"lands":false,"rank":1},{"id":"note","decision":"approve","rank":3}]`)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"left":["p2"]`) {
 		t.Fatalf("CONTROL: p2 was not left out: %d %s", w.Code, w.Body)
 	}

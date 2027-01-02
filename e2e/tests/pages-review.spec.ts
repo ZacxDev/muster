@@ -582,8 +582,11 @@ test('an item that starts an agent is read, then approved, then confirmed in pla
     const fresh: boolean[] = [];
     let left: string[] = ['start'];
     await page.route(`**/pages/${made.page}/versions/1/submit`, async (route) => {
-      const body = JSON.parse(route.request().postData() ?? '{}') as { data: { decisions: { id: string; new?: boolean }[] } };
-      fresh.push(body.data.decisions.find((d) => d.id === 'start')?.new === true);
+      const body = JSON.parse(route.request().postData() ?? '{}') as { data: { decisions: { id: string; new?: boolean; lands?: boolean }[] } };
+      const start = body.data.decisions.find((d) => d.id === 'start');
+      // No Lander here: the page says the merge is the owner's, and a new Approve says so back.
+      expect(start?.lands, 'what the page said, with a new Approve only').toBe(start?.new ? false : undefined);
+      fresh.push(start?.new === true);
       await route.fulfill({ status: 200, json: { id: 1, note: `answer ${fresh.length}`, left } });
     });
     const save = async (g: FrameLocator) => {

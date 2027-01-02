@@ -285,6 +285,12 @@ type ReviewDecision struct {
 	// New, on an item that starts an agent: its Approve was pressed since it
 	// was last saved (NewApprovals). Never stored.
 	New bool `json:"new,omitempty"`
+	// Lands, beside New: what the page said beside the brief when Approve was
+	// pressed, that the Lander may land the work (true) or that the owner
+	// decides (false). nil is a page that did not say. 🔴 A CLAIM THAT CAN ONLY
+	// REFUSE: the server asks its own rule, and starts nothing when the two
+	// differ. Never stored.
+	Lands *bool `json:"lands,omitempty"`
 }
 
 // reviewDecisionIn is a decision as a submit sends it: its rank read as it
@@ -295,6 +301,7 @@ type reviewDecisionIn struct {
 	Note     string          `json:"note"`
 	Rank     json.RawMessage `json:"rank"`
 	New      bool            `json:"new"`
+	Lands    *bool           `json:"lands"`
 }
 
 // rankable reports whether an item decided d may be ranked: one going on, an
@@ -331,7 +338,7 @@ func checkReviewDecisions(b Block, dec *json.Decoder) (json.RawMessage, error) {
 	allowed := b.ReviewDecisions()
 	got := make(map[int]ReviewDecision, len(in.Decisions))
 	for _, x := range in.Decisions {
-		d := ReviewDecision{ID: x.ID, Decision: x.Decision, Note: x.Note, New: x.New}
+		d := ReviewDecision{ID: x.ID, Decision: x.Decision, Note: x.Note, New: x.New, Lands: x.Lands}
 		i, ok := index[d.ID]
 		if !ok {
 			return nil, invalid("%q is not an item of this review", cutRunes(d.ID, 70))
@@ -365,6 +372,9 @@ func checkReviewDecisions(b Block, dec *json.Decoder) (json.RawMessage, error) {
 		}
 		if d.New && (b.Items[i].Start == nil || d.Decision != DecisionApprove) {
 			return nil, invalid("item %q: new is for the Approve of an item that starts an agent", d.ID)
+		}
+		if d.Lands != nil && !d.New {
+			return nil, invalid("item %q: lands is for a new Approve of an item that starts an agent", d.ID)
 		}
 		got[i] = d
 	}
@@ -745,8 +755,11 @@ func renderReview(b Block, o RenderOptions) string {
 		title := esc(it.Title)
 		starts := ""
 		now := o.Starts[StartKey(b.ID, it.ID)]
+		lands := it.Start != nil && o.StartLands != nil && o.StartLands(it.Start.Repo)
 		if it.Start != nil {
-			starts = ` data-muster-start`
+			// What startBrief says of the finished work: a new Approve sends it
+			// back (reviewJS), and the server holds it to its own rule.
+			starts = ` data-muster-lands="` + yesNo(lands) + `" data-muster-start`
 			if now.Again {
 				starts += ` data-muster-start-again`
 			}
@@ -783,7 +796,7 @@ func renderReview(b Block, o RenderOptions) string {
 			out.WriteString(`<div class="mp-review-meta mp-markdown">` + md(it.Meta) + `</div>`)
 		}
 		if it.Start != nil {
-			out.WriteString(startBrief(it.Start, o.StartLands != nil && o.StartLands(it.Start.Repo)))
+			out.WriteString(startBrief(it.Start, lands))
 		}
 		out.WriteString(`</div><div class="mp-review-decide" role="group" aria-label="Decide: ` + title + `">`)
 		for _, d := range decs {
@@ -804,6 +817,14 @@ func renderReview(b Block, o RenderOptions) string {
 		`<p class="mp-status" role="status" data-muster-status></p>` +
 		`<p class="mp-review-kept" data-muster-kept hidden>Not kept for a reload in this tab: Save to keep these decisions.</p></div></section>`)
 	return out.String()
+}
+
+// yesNo is a yes or a no as an attribute the script reads.
+func yesNo(b bool) string {
+	if b {
+		return "yes"
+	}
+	return "no"
 }
 
 // reviewNoneToRank is a group's rank count while none of its items may be
@@ -858,7 +879,7 @@ function revOne(sec){
  var id=sec.getAttribute("data-muster-component"),req=sec.hasAttribute("data-muster-required"),key="v"+RVER+":"+id,
   DEC=(sec.getAttribute("data-muster-decisions")||"").split(" "),lis=sec.querySelectorAll("li[data-muster-item]"),items=[],dec=[],notes=[],rk=[],
   RANK=sec.hasAttribute("data-muster-rank"),heldRb=null,heldAt=0,savedSig=null,busy=false,touched=false,keepAt=0,i;
- for(i=0;i<lis.length;i++){var li=lis[i],ul=li.parentNode;items.push({li:li,id:li.getAttribute("data-muster-id")||"",name:li.getAttribute("data-muster-name")||"",st:li.hasAttribute("data-muster-start"),again:li.hasAttribute("data-muster-start-again"),sv:false,
+ for(i=0;i<lis.length;i++){var li=lis[i],ul=li.parentNode;items.push({li:li,id:li.getAttribute("data-muster-id")||"",name:li.getAttribute("data-muster-name")||"",st:li.hasAttribute("data-muster-start"),again:li.hasAttribute("data-muster-start-again"),la:li.getAttribute("data-muster-lands"),sv:false,
   tg:li.querySelector(".mp-review-toggle"),body:li.querySelector(".mp-review-body"),said:li.querySelector("[data-muster-said]"),
   btns:li.querySelectorAll("[data-muster-decide]"),nb:li.querySelector(".mp-review-note"),note:li.querySelector("textarea[data-muster-note]"),
   rb:li.querySelector("[data-muster-rank]"),g:ul&&ul.getAttribute?ul.getAttribute("data-muster-group")||"":""});dec.push("");notes.push("");rk.push(0);}
@@ -919,8 +940,8 @@ function revOne(sec){
   if(!busy){if(savedSig!==null&&savedSig===hash(sig()))say("Saved.");else if(savedSig!==null)say("Changed since you saved: Save again to send these decisions.");else say("");}
  }
  function keepNow(){
-  var d={},m={},r={},v={};for(var j=0;j<n;j++){if(dec[j])d[items[j].id]=dec[j];if(notes[j])m[items[j].id]=notes[j];if(rk[j])r[items[j].id]=rk[j];if(items[j].sv)v[items[j].id]=1;}
-  send("keep",key,{d:d,n:m,r:r,s:v,h:savedSig},function(ok){if(kept)kept.hidden=!!ok;});
+  var d={},m={},r={},v={},l={};for(var j=0;j<n;j++){if(dec[j])d[items[j].id]=dec[j];if(notes[j])m[items[j].id]=notes[j];if(rk[j])r[items[j].id]=rk[j];if(items[j].sv)v[items[j].id]=1;else if(items[j].st&&dec[j]==="approve")l[items[j].id]=items[j].la;}
+  send("keep",key,{d:d,n:m,r:r,s:v,l:l,h:savedSig},function(ok){if(kept)kept.hidden=!!ok;});
  }
  // keep is keepNow, at most once per typing pause (a note's every key).
  function keep(later){if(!later)return keepNow();var t=++keepAt;R(ST,W,[function(){if(t===keepAt)keepNow();},300]);}
@@ -962,7 +983,7 @@ function revOne(sec){
   for(j=0;j<n;j++)if(dec[j]==="change"&&!notes[j].trim()){say("Say what should change in “"+items[j].name+"” first.",true);expand(j,true);if(items[j].note)items[j].note.focus();return;}
   busy=true;saveBtn.disabled=true;say("Sending…");
   var data=[],s=hash(sig());
-  for(j=0;j<n;j++)if(dec[j]){var o={id:items[j].id,decision:dec[j]};if(dec[j]==="change")o.note=notes[j].trim();if(rk[j])o.rank=rk[j];if(items[j].st&&dec[j]==="approve"&&!items[j].sv)o.new=true;data.push(o);}
+  for(j=0;j<n;j++)if(dec[j]){var o={id:items[j].id,decision:dec[j]};if(dec[j]==="change")o.note=notes[j].trim();if(rk[j])o.rank=rk[j];if(items[j].st&&dec[j]==="approve"&&!items[j].sv){o.new=true;if(items[j].la)o.lands=items[j].la==="yes";}data.push(o);}
   send("submit",id,{decisions:data},function(ok,x){
    busy=false;saveBtn.disabled=false;
    if(ok){
@@ -1006,11 +1027,13 @@ function revOne(sec){
    renumber();paintRanks();
    savedSig=typeof x.h==="string"?x.h:null;
    // An item that starts an agent is approved anew when nothing runs for it
-   // (start-again), or when an older muster, which starts nothing, saved it.
-   var was=x.s&&typeof x.s==="object"?x.s:null;
+   // (start-again), when an older muster, which starts nothing, saved it, or
+   // when it was pressed, and not saved, beside other words about the finished
+   // work than the page has now (data-muster-lands).
+   var was=x.s&&typeof x.s==="object"?x.s:null,rd=x.l&&typeof x.l==="object"?x.l:{};
    for(j=0;j<n;j++)if(items[j].st&&dec[j]==="approve"){
     items[j].sv=!!was&&RHAS.call(was,items[j].id);
-    if((items[j].again&&items[j].sv)||(savedSig!==null&&!was)){dec[j]="";items[j].sv=false;savedSig=null;rk[j]=0;paintItem(j);}}
+    if((items[j].again&&items[j].sv)||(savedSig!==null&&!was)||(!items[j].sv&&(!RHAS.call(rd,items[j].id)||rd[items[j].id]!==items[j].la))){dec[j]="";items[j].sv=false;savedSig=null;rk[j]=0;paintItem(j);}}
    renumber();paintRanks();
   }
   for(var k=0;k<n;k++)expand(k,false);var u=undecided(0);expand(u<0?0:u,true);paint();
