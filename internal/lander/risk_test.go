@@ -364,6 +364,7 @@ var offPath = func() map[string]string {
 			internal/lander/pgstore.go: NewPG PG.AddEvent at let orNull signInRefused signInWorks
 			internal/lander/reviews.go: clean retryAfter
 			internal/lander/rule.go: Reverts
+			internal/landreview/again.go: failPause newShift shift.ended shift.rest
 			internal/landreview/landreview.go: endedByASignal ending.String
 			internal/landreview/pair.go: Name Reviewer.isClaude
 			internal/landreview/trouble.go: claudeTrouble kindOf troubleOf withTrouble
@@ -377,6 +378,7 @@ var offPath = func() map[string]string {
 			internal/lander/records.go: PG.Hold PG.Records Record.Frees Record.FreesRequests Record.Why comments reach record records rounds theRecord
 		`,
 		"it is what a reviewer is shown and kept from, and not what becomes of its answer": `
+			internal/landreview/again.go: Git.fetch
 			internal/landreview/landreview.go: Reviewer.Ready Reviewer.codexReads Reviewer.holdsLogin Reviewer.tail
 			internal/landreview/model.go: certain oneModel plainModel
 			internal/landreview/pair.go: Reviewer.account Reviewer.tokens resolved

@@ -106,9 +106,14 @@ func (s *Server) requestHostHold(ctx context.Context, door dispatchDoor, owner i
 	if !ok {
 		return refuse(chiefDispatchPromptCap)
 	}
+	if in.PageItem != "" && prompt != in.Prompt {
+		return refuse(pageBriefBent)
+	}
 	effective := in.Repo
+	var task notes.Note
 	if in.TaskID > 0 {
 		n, why, err := s.holdTask(ctx, owner, in.TaskID, door.officerCard)
+		task = n
 		switch {
 		case err != nil:
 			s.logger.Printf("dispatch_request: read task %d: %v", in.TaskID, err)
@@ -170,14 +175,16 @@ func (s *Server) requestHostHold(ctx context.Context, door dispatchDoor, owner i
 	}
 	h := heldDispatch{Door: door.door, Host: door.host, Session: door.session, SessionLabel: door.label,
 		Target: t.String(), Kind: hostHoldKind, Model: in.Model, Repo: canonical, Base: in.Base, TaskID: in.TaskID, Clone: clone, Prompt: prompt,
-		PromptSHA256: promptDigest(prompt), PromptBytes: len(prompt), TaskHash: in.TaskHash}
+		PromptSHA256: promptDigest(prompt), PromptBytes: len(prompt), TaskHash: in.TaskHash,
+		PageItem: in.PageItem}
+	h.Shown = s.heldShown(ctx, h, task)
 	hold, err := s.ext.ChiefDispatch.FileDispatchHold(ctx, h.detail())
 	if err != nil {
 		s.logger.Printf("dispatch_request: file the hold: %v", err)
 		return refuse("the request could not be held; try again later")
 	}
 	s.logger.Printf("dispatch: %s held %s (host) by %s", hold.ID, h.Target, door.approver())
-	return s.holdAnswer(ctx, hold, h)
+	return s.holdAnswer(ctx, hold, h, task)
 }
 
 // approveHostHold is dispatch_approve for a held host start h (see the
@@ -225,6 +232,9 @@ func (s *Server) approveHostHold(ctx context.Context, d dispatchDoor, owner int6
 	if h.Model != "" {
 		detail["model"] = h.Model
 	}
+	if h.PageItem != "" {
+		detail[plugins.DetailPageItem] = h.PageItem
+	}
 	wireModel := spawnWireModel(t.Runtime, h.Model)
 	readHold := func() (plugins.DispatchHold, string) {
 		now, err := s.ext.ChiefDispatch.DispatchHold(ctx, id)
@@ -249,6 +259,17 @@ func (s *Server) approveHostHold(ctx context.Context, d dispatchDoor, owner int6
 		if why := openHoldRefusal(now); why != "" {
 			return errTaskDispatch(why)
 		}
+		if h.PageItem != "" {
+			// One item, one agent: read under the lock the reservation is
+			// written under, so a second press finds the first.
+			first, _, taken, err := st.PageItemStart(ctx, h.PageItem)
+			if err != nil {
+				return err
+			}
+			if taken && !first.StartedNothing() {
+				return errTaskDispatch(pageItemTaken)
+			}
+		}
 		if !onTask {
 			return nil
 		}
@@ -261,12 +282,23 @@ func (s *Server) approveHostHold(ctx context.Context, d dispatchDoor, owner int6
 		case n.Repo != "" && !strings.EqualFold(n.Repo, h.Repo):
 			return errTaskDispatch(fmt.Sprintf(dispatchApproveChanged, id, fmt.Sprintf(dispatchRequestTaskRepo, h.TaskID, n.Repo)))
 		}
-		if err := heldTaskChanged(h, n); err != nil {
+		if err := heldTaskChanged(h, now, n, startPlace{Repo: h.Repo, Branch: h.Base, Model: h.Model}); err != nil {
 			return err
 		}
 		task = n
 		markDispatchLane(detail, n)
 		return nil
+	}
+	// A page's brief: the very message that will be sent, read back before
+	// anything is reserved.
+	pagePrompt := ""
+	if d.door == heldDoorPage {
+		pagePrompt = spawnPromptWith(t.Runtime, t.Host, h.Repo, h.Prompt, task, false,
+			func(text string, onTask bool) string { return d.relay(text, h, onTask) },
+			replyRules(t.Runtime, pageStartRules(d.lands)), s.hostSkipsPermissions(ctx, t.Host))
+		if onTask || promptDigest(h.Prompt) != h.PromptSHA256 || !pageBriefTold(pagePrompt, h.Prompt) {
+			return refuse(pageBriefBent)
+		}
 	}
 	if dispatchApproveBeforeReserve != nil {
 		dispatchApproveBeforeReserve()
@@ -286,6 +318,8 @@ func (s *Server) approveHostHold(ctx context.Context, d dispatchDoor, owner int6
 	var refusal errTaskDispatch
 	switch {
 	case err == nil:
+	case errors.Is(err, errTaskNotAsShown):
+		return s.holdAgain(ctx, d, owner, h)
 	case errors.As(err, &refusal):
 		return refuse(string(refusal))
 	case reservationBusy(err):
@@ -315,6 +349,9 @@ func (s *Server) approveHostHold(ctx context.Context, d dispatchDoor, owner int6
 	rules = replyRules(t.Runtime, rules)
 	req := mirror.AgentSpawnReq{Runtime: t.Runtime, Model: wireModel, Repo: h.Repo, Base: h.Base, Clone: h.Clone, Name: spawnName(task, onTask, h.Prompt),
 		Prompt: spawnPromptWith(t.Runtime, t.Host, h.Repo, h.Prompt, task, onTask, render, rules, s.hostSkipsPermissions(ctx, t.Host))}
+	if pagePrompt != "" {
+		req.Prompt = pagePrompt
+	}
 	// THE SPAWN: agent_dispatch's own (spawnReserved): the host's refusal ends
 	// the row and releases the start, with its code's sentence.
 	text := s.spawnReserved(ctx, owner, t, hd, req, object, h.TaskID)

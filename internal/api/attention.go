@@ -1243,6 +1243,9 @@ func (s *Server) withAskBoxes(ctx context.Context, items []attentionItem, links 
 				stepUps = append(stepUps, i)
 			}
 		}
+		if items[i].ownerCard && items[i].ask != nil {
+			items[i].Text = s.withTaskText(ctx, *items[i].ask).Question
+		}
 		if items[i].ownerCard && owner > 0 {
 			items[i].pageOpen = s.pageAskOpen(ctx, items[i].AskID)
 			if a, err := s.ext.Attention.Get(ctx, items[i].AskID); err == nil {
@@ -2065,6 +2068,12 @@ func (s *Server) RunAttentionSweep(ctx context.Context, interval time.Duration) 
 		s.sweepUnroutedMessages(ctx)
 		// A task the chief took and did nothing with (task_turn_ended.go).
 		s.sweepUnansweredTasks(ctx)
+		// An assigned task's card: closed with its task, never left expired
+		// (task_cards.go).
+		s.closeDoneTaskCards(ctx)
+		s.reopenLapsedTaskCards(ctx)
+		// …nor left with only a start card that lapsed (start_card_return.go).
+		s.returnLapsedStarts(ctx)
 		// The answer-attempt log's retention (ask_attempts.go): hourly.
 		s.pruneAskAttempts(ctx)
 		// The error log's retention (errors.go): hourly.
@@ -2882,6 +2891,11 @@ func (s *Server) answerAskFrom(ctx context.Context, id int64, answer string, src
 	if err := s.handoffCardRefusal(ctx, id, answer); err != nil {
 		return a, err
 	}
+	// Any other approval card whose task is not as it showed (start_as_shown.go):
+	// refused, and a new card shows the task as it is now.
+	if err := s.shownStartRefusal(ctx, id, answer, src); err != nil {
+		return a, err
+	}
 	// The approving answer to a card that proposed a route
 	// (ask_answer_authority.go): only from the card itself, by the owner —
 	// refused before anything is recorded; the card stays open.
@@ -2892,6 +2906,11 @@ func (s *Server) answerAskFrom(ctx context.Context, id int64, answer string, src
 	// before the answer is recorded, applied before anyone is woken by it.
 	rel, err := s.releaseForAnswer(ctx, id, answer, src)
 	if err != nil {
+		return a, err
+	}
+	// A button of a task's card that stays (task_cards.go), tapped when what it
+	// offered is gone: refused, and the card stays open.
+	if err := s.taskCardChoiceRefusal(ctx, id, answer); err != nil {
 		return a, err
 	}
 	// An auto-start's Stop ask (plugin_autostart.go): the agent is stopped

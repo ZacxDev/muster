@@ -98,6 +98,7 @@ func itemFields(it GalleryItem) []string {
 	add("tone", it.Tone != "")
 	add("text", it.Text != "")
 	add("open", it.Open)
+	add("start", it.Start != nil)
 	return out
 }
 

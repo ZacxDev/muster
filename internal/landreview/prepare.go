@@ -59,7 +59,7 @@ func (g Git) Prepare(ctx context.Context, c landverdict.Claim) (dir string, err 
 	}
 	// A ref of its own per review: the two reviewers fetch side by side.
 	ref := fmt.Sprintf("refs/review/%s-%d", c.Vendor, c.ID)
-	if _, err := g.git(ctx, clone, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-gc", g.URL(c.Repo),
+	if err := g.fetch(ctx, clone, "--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-gc", g.URL(c.Repo),
 		"+refs/heads/"+c.Base+":"+ref+"/base", "+"+c.HeadSHA+":"+ref+"/head"); err != nil {
 		return "", err
 	}

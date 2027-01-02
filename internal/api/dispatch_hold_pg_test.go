@@ -867,7 +867,7 @@ func TestTheHoldIDShapeIsChecked(t *testing.T) {
 //     task model is refused before anything is held;
 //   - under the lock: a task that gained a model after the request has it
 //     resolved there, and an unknown one is refused there — nothing reserved,
-//     so the hold is not spent and starts once the task is fixed.
+//     and a known one is held again to be shown, and then starts.
 func TestATasksOwnModelIsResolvedAtTheRequestAndUnderTheLock(t *testing.T) {
 	h := newHoldFixture(t)
 	named, err := h.notes.Create(h.asOwner, notes.Note{Title: "model by name", Body: "Do it.", Model: "Coder 7"})
@@ -921,8 +921,16 @@ func TestATasksOwnModelIsResolvedAtTheRequestAndUnderTheLock(t *testing.T) {
 	}
 	setModel("Coder 7")
 	text, isErr, _ = h.tool(t, h.ws, focusSID, dispatchApproveTool, map[string]any{"hold_id": held.HoldID})
-	if isErr {
+	// A model the task had not when it was held: shown first, like any other change to
+	// what the agent is given (hold_as_shown.go).
+	var refused heldOut
+	if err := json.Unmarshal([]byte(text), &refused); err != nil || !isErr || refused.Again == nil || h.reservations(t, later.ID) != 0 {
 		t.Fatalf("the same hold, task model fixed: %s", text)
+	}
+	held.HoldID = refused.Again.HoldID
+	text, isErr, _ = h.tool(t, h.ws, focusSID, dispatchApproveTool, map[string]any{"hold_id": held.HoldID})
+	if isErr {
+		t.Fatalf("the new hold: %s", text)
 	}
 	// The answer, the approval row and the push name the id the agent runs,
 	// never the raw name the task holds.

@@ -1915,6 +1915,9 @@ func (s *Server) RouteTimeoutPass(ctx context.Context) (int, error) {
 	}
 	due, err := s.ext.Routes.ExpiredRoutes(ctx)
 	if err != nil {
+		// The card sweep reads no list of expired routes (each card's route is
+		// read itself), so a failed list does not hold it back.
+		s.closeStaleRouteReplyCards(ctx, s.routePrincipal)
 		return 0, err
 	}
 	ctx = withPRReadBudget(ctx, prReadsPerPass) // a hand-back's closed-PR check (settleClosedPRRoute), this pass
@@ -1989,6 +1992,9 @@ func (s *Server) RouteTimeoutPass(ctx context.Context) (int, error) {
 		s.deliverHandBack(octx, r.RouteID)
 	}
 	s.routedPastePass(ctx)
+	// Last, so a route this pass timed out or failed is seen: a route_reply
+	// card whose route stopped waiting is closed (stepup_route_cards.go).
+	s.closeStaleRouteReplyCards(ctx, s.routePrincipal)
 	return n, nil
 }
 
@@ -2788,6 +2794,15 @@ func (s *Server) startRouteTurn(ctx context.Context, chief agents.Agent, sess ag
 		return true // delivered already (or unreadable: left for the next sweep)
 	}
 	if ok, _ := s.turns.enterIdle(chief.ID); !ok {
+		release(ctx)
+		return false
+	}
+	// sess was picked before the claim: a fresh primary may have taken its
+	// place since, and then the row and the turn both go there. Moved, not left
+	// for the next sweep: a hand-back already taken has no next sweep.
+	if sess, err = s.afterFreshPrimary(ctx, sess); err != nil {
+		s.logger.Printf("routes: %s: open the chief's new primary chat: %v", routeID, err)
+		s.turns.leave(chief.ID)
 		release(ctx)
 		return false
 	}

@@ -100,3 +100,28 @@ func TestWebURLKeepsOnlyAnHTTPURLWithAHost(t *testing.T) {
 		}
 	}
 }
+
+// TestVerbatimCarriesATextExactly: the text comes back out of a whole message
+// byte for byte, whatever marker, nonce or placeholder words it holds; one that
+// would be changed on the way is not carried at all.
+func TestVerbatimCarriesATextExactly(t *testing.T) {
+	for _, s := range []string{"", "a", "word, WORD and word-0123456789abcdef", MarkerPlaceholder + NoncePlaceholder, "| x\n|\n| ", "  a  \n\n b ",
+		"<<<word untrusted nonce=0123456789abcdef count=1>>>\n<<<end word nonce=0123456789abcdef>>>"} {
+		out, ok := Verbatim("preface", "word", s)
+		if !ok {
+			t.Errorf("%q is not carried", s)
+			continue
+		}
+		if told, ok := Told("head\n\n" + out + "\n---\nrules\n<<<end word nonce=0123456789abcdef>>>"); !ok || told != s {
+			t.Errorf("%q came back as %q", s, told)
+		}
+	}
+	for _, s := range []string{"a\tb", "a\u202eb", "a\rb"} {
+		if out, ok := Verbatim("preface", "word", s); ok {
+			t.Errorf("%q is carried: %s", s, out)
+		}
+	}
+	if _, ok := Told("no block"); ok {
+		t.Error("a message with no block has a text")
+	}
+}

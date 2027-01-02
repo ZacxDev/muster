@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
@@ -33,7 +34,7 @@ import (
 //	PUT    /api/officers/defs/{officer}/ask-contract {mode?: warn|refuse, no_answer_default?: auto|on|off} (officer_ask_contract.go)
 //	GET    /api/officers/defs/{officer}/items        ?status=&limit=
 //	POST   /api/officers/defs/{officer}/items        {kind, subject_key, payload?, tier?, priority?, not_before?}
-//	POST   /api/officers/defs/{officer}/items/{id}/resolve   {outcome, summary}
+//	POST   /api/officers/defs/{officer}/items/{id}/resolve   {outcome, summary}   (an item handed back to its owner: summary required, its open question withdrawn)
 //	GET    /api/officers/defs/{officer}/scoreboard   ?weeks=N: its progress scoreboard (officer_scoreboard.go)
 //	POST   /api/officers/defs/{officer}/scoreboard/baseline   re-baseline: a new baseline row per KPI
 //	GET    /api/officers/defs/{officer}/schedules    the officer's cron schedules
@@ -448,13 +449,33 @@ func (s *Server) handleOfficerItemResolve(w http.ResponseWriter, r *http.Request
 		return
 	}
 	officer := r.PathValue("officer")
-	raw, err := s.officerStore.ResolveItem(r.Context(), adminOwner(r), officer, id, in.Outcome, in.Summary, s.officerNow())
+	// An item handed back to its owner (escalated) is closed by its own rule,
+	// with a reason; every other item as before.
+	raw, withdraw, err := s.officerStore.CloseHandedBack(r.Context(), adminOwner(r), officer, id, in.Outcome, in.Summary, s.officerNow())
+	if errors.Is(err, builtin.ErrNotHandedBack) {
+		raw, err = s.officerStore.ResolveItem(r.Context(), adminOwner(r), officer, id, in.Outcome, in.Summary, s.officerNow())
+	}
+	s.withdrawEscalationAsks(withdraw)
 	if err != nil {
 		s.adminStoreErr(w, "item", err)
 		return
 	}
 	s.logger.Printf("officers: user %d resolved item %d of %s (%s)", adminOwner(r), id, officer, in.Outcome)
 	s.writeJSON(w, http.StatusOK, map[string]any{"item": json.RawMessage(raw)})
+}
+
+// withdrawEscalationAsks withdraws the escalation questions an item its owner
+// closed by hand leaves open: nobody needs to answer them any more. One that
+// was settled meanwhile is left as it is; a failure is logged.
+func (s *Server) withdrawEscalationAsks(list []builtin.OpenEscalation) {
+	if s.ext.Attention == nil {
+		return
+	}
+	for _, w := range list {
+		if _, err := s.cancelAsk(s.attentionPrincipal(context.Background(), w.Recipient), w.AttentionID); err != nil && !errors.Is(err, attention.ErrNotOpen) {
+			s.logger.Printf("officers: %s: item %d: withdraw user %d's question %d after the item was closed: %v", w.Officer, w.Item, w.Recipient, w.AttentionID, err)
+		}
+	}
 }
 
 func (s *Server) handleOfficerSchedules(w http.ResponseWriter, r *http.Request) {

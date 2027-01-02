@@ -307,6 +307,8 @@ type Server struct {
 	pluginRetrying sync.Map
 	// taskTurnMu files one unanswered task's card at a time (task_turn_ended.go).
 	taskTurnMu sync.Mutex
+	// startAgainMu replaces one start card at a time (start_as_shown.go).
+	startAgainMu sync.Mutex
 	draftWake  draftSignal
 	// pluginPlacing holds the ids of the new plugin messages
 	// dispatchPluginMessage is placing now, which the retry of queued messages
@@ -361,6 +363,9 @@ type Server struct {
 	// poolNoFailoverLog rate-limits a pool's "no worker failed over" line per
 	// (owner, pool) (jobs.go failoverBlockedWorker).
 	poolNoFailoverLog repeatlog.Limiter
+	// startReturnNext is when a task whose start card lapsed, and that could not be
+	// put back in front of its owner, is tried again (start_card_return.go).
+	startReturnNext sync.Map
 	// unroutedNow is the unrouted-message sweep's clock (nil: time.Now;
 	// unrouted.go).
 	unroutedNow func() time.Time

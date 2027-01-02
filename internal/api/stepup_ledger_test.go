@@ -128,6 +128,9 @@ var stepUpChannels = map[string]stepUpChannel{
 	// the ask page draw its form data-step-up-form (cardStepUpWhy, through
 	// ownerStartStepUpWhy) on a stale sign-in.
 	"owner_start_card.go:ownerStartSurfaceRefusal": {how: "form", proof: "TestAPluginTaskWithTheChiefOffBecomesAnOwnerStartCard"},
+	// An Approve on a page that starts an agent: the page's shell reads the 403,
+	// asks in its own dialog and sends the Save again (pages/stepup_shell.go).
+	"page_start.go:pageStartRefusal": {how: "script", proof: "TestThePageViewConfirmsInPlace"},
 }
 
 // stepUpGateSites parses internal/api's non-test sources and returns every

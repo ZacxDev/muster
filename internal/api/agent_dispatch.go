@@ -1062,6 +1062,8 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 	}
 	var (
 		task notes.Note
+		// run is where a start on task runs, as its card showed it (startPlaceOf).
+		run startPlace
 		// verified is the say-so check read under the lock, if it read one.
 		verified saySo
 	)
@@ -1122,6 +1124,13 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 		} else if why != "" {
 			return errTaskDispatch(why)
 		}
+		// What was approved is what runs: before the sentences below, which ask for
+		// another call, as an approved one cannot be changed.
+		run = s.startPlaceOf(ctx, in.Target, in.Repo, in.Base, in.Model, n)
+		if err := shownChanged(comp, n, run); err != nil {
+			task = n
+			return err
+		}
 		if in.Repo != "" && n.Repo != "" && !strings.EqualFold(n.Repo, in.Repo) {
 			return errTaskDispatch("task " + strconv.FormatInt(in.TaskID, 10) + " " + chiefDispatchTaskRepo + " (" + n.Repo + "): omit repo")
 		}
@@ -1161,6 +1170,8 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 		}
 		return s.fileHeldDispatch(ctx, a, in, nil, []string{blankApprove}, prompt, 0, approvalRequest{target: in.Target,
 			model: in.Model, repo: effective, base: in.Base, task: cardTask, onTask: onTask, prompt: prompt})
+	case errors.Is(err, errTaskNotAsShown):
+		return s.startAgainAnswer(ctx, comp, task)
 	case errors.As(err, &refusal):
 		return refuse(string(refusal))
 	case errors.Is(err, plugins.ErrRequestKeyReused):
@@ -1191,9 +1202,6 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 	p := dispatchParams{Kind: kind, Repo: in.Repo, RepoBranch: in.Base, Model: in.Model, WorkerPool: in.WorkerPool, Kickoff: true,
 		DispatchedBy: a.ID, TrackOutcome: true}
 	if onTask {
-		if task.Repo == "" {
-			task.Repo = in.Repo
-		}
 		// The task's text through the one rule (task_kickoff.go): a plugin's
 		// title and body arrive fenced, the owner's unchanged.
 		kickoff = taskKickoffText(task) + chiefDispatchRules
@@ -1205,13 +1213,7 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 		case prompt != "":
 			kickoff = renderChiefInstructions(prompt, source.AnsweredVia) + "\n" + kickoff
 		}
-		p.Repo, p.RepoBranch, p.Model = task.Repo, task.RepoBranch, task.Model
-		if in.Base != "" {
-			p.RepoBranch = in.Base
-		}
-		if in.Model != "" {
-			p.Model = in.Model
-		}
+		p.Repo, p.RepoBranch, p.Model = run.Repo, run.Branch, run.Model
 		// Named from the task's text, not the message's first line (muster's
 		// preface when a prompt leads).
 		p.DisplayName = dispatchDisplayName(task.ID, task.Body)

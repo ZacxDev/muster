@@ -2,10 +2,13 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
+	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/notes"
 )
 
 // Round 1 on the session door (#1429): the answers are the SENDING session's
@@ -65,6 +68,28 @@ func TestASessionAnsweringASessionsRouteCannotStartAnAgent(t *testing.T) {
 	}
 	if !midRoute(routeSID, dispatchRequestTool, req) || !midRoute(routeSID, dispatchApproveTool, approve) {
 		t.Fatal("the routed session started a dispatch while its session route waits")
+	}
+	// Nor is a start held again for it because the task changed (holdAgain).
+	n, err := f.notes.Create(f.asOwner, notes.Note{Title: "Buttons", Body: shownNew})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(heldDispatch{Door: heldDoorMCP, Target: "pod/claude-code", TaskID: n.ID, Shown: &shownStart{TaskID: n.ID, TextHash: "another"}})
+	var detail map[string]any
+	_ = json.Unmarshal(raw, &detail)
+	hold, err := f.plugins.FileDispatchHold(f.asOwner, detail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := func(sid string) string {
+		ctx := authz.WithPrincipal(context.Background(), authz.Principal{UserID: f.owner, Role: authz.RoleMember, Via: authz.ViaMirrorHost})
+		return f.srv.heldTaskMoved(ctx, toolCaller{asker: attention.Asker{MirrorHost: "tower", MirrorSession: sid}}, `{"hold_id":"`+hold.ID+`"}`)
+	}
+	if out := moved(routeSID); !strings.Contains(out, sessionMidRouteRefusal) {
+		t.Fatalf("held again for a session that owes an answer: %s", out)
+	}
+	if out := moved(otherRouteSID); out == "" || strings.Contains(out, sessionMidRouteRefusal) {
+		t.Fatalf("CONTROL: another session's: %q", out)
 	}
 	if midRoute(otherRouteSID, dispatchRequestTool, req) || midRoute(otherRouteSID, dispatchApproveTool, approve) {
 		t.Fatal("the sending session is refused as mid-route")

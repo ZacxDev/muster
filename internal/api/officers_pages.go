@@ -2462,6 +2462,9 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 		b.WriteString(`<p class="text-sm text-st-error-fg" id="officer-reason">Not running: ` + esc(plainNotRunning(v)) + `</p>`)
 	}
 	b.WriteString(officerUsesHTML(sc, v))
+	if builtinBackend {
+		b.WriteString(s.officerHeldBackHTML(ctx, sc, v)) // officer_held_back.go
+	}
 	// Change model (officer_model.go): what it runs, chosen here and
 	// redeployed — for whoever may change its daily limit too.
 	b.WriteString(officerModelEditHTML(ctx, sc, v))

@@ -1061,8 +1061,11 @@ not type) with a `request_key`, it is no longer just refused. muster puts an
 
 - the card shows exactly what would start: where (the pod kind, or
   `host/<host>/<runtime>` and the model), the repository, the base branch, the
-  task, and the chief's brief **whole** — a brief too long for the card is
-  refused, never cut, because the brief is what the agent is told;
+  task with **its text**, and the chief's brief **whole** — a brief too long for
+  the card is refused, never cut, because the brief is what the agent is told.
+  The task's text is shown as far as it fits (at most 1500 characters); when it is
+  cut, the card says so, and to read the whole task on its page before you
+  approve;
 - its first line says the chief asked in a turn muster **could not confirm
   you typed** — not that you did not type it: a message you typed whose turn
   muster could not confirm (the chief's session never confirmed taking the
@@ -1108,6 +1111,23 @@ and is not counted again; past either, the chief is told why and nothing is
 asked. What the card says started the turn is recorded when the turn begins, by
 the door that starts it, so it is always the turn the chief is in.
 
+**What you approve is the start the card showed.** The agent is given the task's text
+as well as the brief, so an approval holds only for the task as it was when the card was
+raised: its title and its whole text (the part the card had no room for included), and
+where the agent runs: the repository and, in the cloud, the branch and model, whether
+the chief's call or the task names them. If any of those would differ, **nothing
+starts**, and a new card shows the start as it is now; only your answer to that one
+counts. This is checked when you tap, and again at the moment of the start. A change
+found as you tap the card in muster sends no second notification: you are looking at it.
+One made after you approved does, once, and so does one found as you approve from your
+phone's notification; that card says first that the work did not start. A new status, label or comment
+changes nothing. When no card could settle it (the task now names another repository
+than the chief's call, say) the chief is told to ask you again.
+
+The task's text stays on your card: the chief that asked is given your answer and its own
+question without it. An agent can still read the task again while it works, so an edit
+made after the start reaches it.
+
 **A card expires with its hold.** A dispatch card (a host, model, repository,
 clone or approval card) can be answered for **24 hours**. When its hold lapses
 unanswered, muster withdraws the card — it leaves your Attention list and your
@@ -1118,6 +1138,14 @@ that reaches a card whose hold has just lapsed records nothing: it answers
 the hold lapsed after 15 minutes while its card stayed open, so a later tap
 approved nothing.) `dispatch_request` holds from your own sessions still lapse
 after 15 minutes: no card waits on them.
+
+When the card was about a task **assigned** to you and you had not answered it, the task
+is not lost with it: it comes back, with no second notification, as
+[a card that stays](attention.md#a-tasks-card-stays) until the task is dealt with, and the
+chief's note tells it not to ask again itself. A late tap then reads *"This request
+expired, so nothing was started. Its task comes back as a new card in a moment."* A task
+that does not come back (you once dismissed its card, say) is not promised: the chief's note
+then says to ask you again, and a late tap reads as above.
 
 **Which clone a host start uses.** When the target host has **several clones**
 of the repository under its roots, muster asks the host for its own list of
@@ -1811,6 +1839,17 @@ click anything"*):
    hold, which starts nothing and lapses after 15 minutes.
 2. `dispatch_approve {hold_id}` starts **exactly** what was held, once, within 15
    minutes. Any of your mirrored sessions may approve, on any of your hosts.
+
+**On a task, you approve the task you were shown.** The agent is given the task's text
+too, so `dispatch_request` answers with it (`task_shown`: the title, the text, the
+repository) for the session to show you, and the confirmation card, where you get one,
+shows it as far as it fits. If the title, the text or the repository changed before the
+approval, or the branch where you named none, **nothing starts**:
+`dispatch_approve` is refused, and the same start is held again under a new `hold_id`
+(`held_again`) with the task as it is now. A new status, label or comment changes
+nothing. Neither does another model on the task: the one held at the request is what runs.
+Only a task that had no model then, and has one now, is shown again. Where you confirm on a card, approving the new hold asks you again, with its
+own notification.
 
 Both are listed only on the mirrored sessions' MCP door, and only while the
 chief's dispatch is on for you (`MUSTER_TASK_ROUTING=1`, which needs the plugin
@@ -2784,7 +2823,42 @@ anyway, told that no handover was written.
 rolled while a turn is running on the chief, a plugin message is queued for
 it, another fresh primary is being made, you typed into that chat in the last
 15 minutes, or the chat is open on one of your pages; it is tried again at the
-next sweep. **Never in a loop:** a primary under an hour old is never rolled,
+next sweep.
+
+**Past the hard limit it does not wait for idle.** A chief that is busy, or
+has a delivery queued, at every sweep is never idle, so its primary could grow
+until the provider refused every turn of it. So past a **hard limit** of 1.5 ×
+`MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS` (225,000 tokens at the default; derived,
+not a setting of its own) the primary is rolled at the **next gap between
+turns**, even with a delivery queued, even if you typed into it a moment ago,
+and even with it open on a page. A running turn is still never cut off: the
+rollover waits for it to end. The gap is caught at two points:
+
+- **Before each plugin delivery's turn.** A plugin delivery to the chief holds
+  the chief's delivery claim from picking its chat to the end of its turn; once it
+  has the claim (so the turn before it has ended) and before it picks the chat,
+  a primary past the hard limit is rolled, and that delivery's turn runs in the
+  new primary. A chief working through a queue is rolled between two of its
+  messages, never in the middle of one.
+- **The 10-minute sweep**, which takes the same claim for the switch (a claim
+  it cannot take means a turn is under way, and the rollover is left to the
+  next delivery or sweep), then hands the queued messages on, to the new
+  primary.
+
+A queued message belongs to its owner, not to a chat: the chat it goes to is
+picked when it is delivered. So every queued message is delivered once, into
+the new primary, and none is lost or sent to the retired chat. One that finds
+the chief busy writing its handover stays queued, and is delivered when the
+handover ends. What else reaches the chief looks again once it is its turn: your
+answer to a card, a session's question, an officer's hand-off, a session's
+answer, and a message you send the chief from your phone or from a session's
+view all go to the new primary if the chat they were meant for was replaced
+while they waited. Still never
+rolled past the hard limit: a primary under an hour old, a chief that is not
+running, or a primary another fresh primary is already replacing. A line you
+then send from a page still showing the old chat is refused, as below.
+
+**Never in a loop:** a primary under an hour old is never rolled,
 so at most one rollover per chief per hour can happen. The switch itself is
 exactly the button's: one transaction, so every delivery lands in exactly one
 of the two chats, and every one after the switch in the new primary. It names
@@ -2800,15 +2874,17 @@ page, counted in its badge, and still in the old chat
 
 **A line typed into the old chat is not sent there.** A page left open on the
 old primary still has its message box; a line sent from it is refused with
-"this chat was replaced by a fresh primary chat … reload the page", shown as
-the chat's reply, and never reaches the old conversation. (This holds until
+"this chat was replaced by a fresh primary chat … reload the page", stays with
+you on the page to send again, and never reaches the old conversation. (This holds until
 the server restarts; afterwards a line typed into an old primary runs there,
 as it always did.)
 
 Each rollover is logged with the chief, the old and new chat, the size that
 triggered it and whether the old chat wrote a handover, and counted in
-`muster_chief_primary_rollovers_total{result}` (`rolled`, `not_idle`,
-`failed`).
+`muster_chief_primary_rollovers_total{result}`: `rolled` (the chief was idle),
+`hard_limit` (rolled past the hard limit at a gap between turns, its log line
+saying "past the hard limit … without waiting for idle"), `not_idle` (something
+was in the way; tried again later) or `failed`.
 
 **A primary on an OpenRouter model** runs in opencode, which compacts its own
 conversation at 128,000 tokens, below the default threshold; so the rollover

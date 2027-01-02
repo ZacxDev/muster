@@ -324,6 +324,14 @@ func (s *Server) startChiefTurnOnce(ctx context.Context, chief agents.Agent, ses
 		release()
 		return false
 	}
+	// sess was picked before the claim: a fresh primary may have taken its
+	// place since.
+	if sess, err = s.afterFreshPrimary(ctx, sess); err != nil {
+		s.logger.Printf("%s: open the chief's new primary chat: %v", t.what, err)
+		s.turns.leave(chief.ID)
+		release()
+		return false
+	}
 	if marked, err := t.mark(ctx); err != nil || !marked {
 		s.turns.leave(chief.ID)
 		release()

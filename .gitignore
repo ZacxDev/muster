@@ -30,3 +30,7 @@ __pycache__/
 # Editor / OS droppings.
 *.swp
 .DS_Store
+
+# Crash dumps: the `core.<pid>` a crashed process leaves in its working
+# directory. Digits only, so a source file named core.go is never ignored.
+core.[0-9]*

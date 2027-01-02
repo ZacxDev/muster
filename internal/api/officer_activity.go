@@ -764,8 +764,16 @@ func humanKind(kind string) string {
 
 // itemHint is an item row's one line: the first line of what it needs from
 // its owner, else of what it proposes, else of what it did; "" for none.
-// Never the summary.
+// Never the summary — but an item that ended with nobody acting on it says
+// that, over what it needed: one that expired held back on a trial run, and
+// one its owner closed after it was handed back.
 func itemHint(it builtin.ActivityItem) string {
+	if builtin.ExpiredHeldBack(it.Summary) {
+		return builtin.HeldBackExpiredSummary
+	}
+	if line := builtin.ClosedByOwner(it.Summary); line != "" {
+		return line
+	}
 	for _, v := range []string{it.NeedsYou, it.Proposes, it.Did} {
 		if v = strings.TrimSpace(v); v != "" {
 			line, _, _ := strings.Cut(v, "\n")

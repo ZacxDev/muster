@@ -241,6 +241,9 @@ type approvalRequest struct {
 	// officer's hand-off that named its target (officer_task_handoff.go): no
 	// chief asked for it, the brief is muster's, and the card shows the task's text.
 	handoff string
+	// again: the card takes the place of one whose task changed (start_as_shown.go).
+	// It is the sentence that says so (startAgainOpen, startAgainApproved).
+	again string
 }
 
 // repoChangeable reports whether the request's repository is the chief's to
@@ -249,8 +252,9 @@ func (r approvalRequest) repoChangeable() bool {
 	return !r.onTask || strings.TrimSpace(r.task.Repo) == ""
 }
 
-// handoffCardBodyRunes bounds the task text a hand-off's card shows: the
-// task is on the owner's board whole, and the card binds all of it.
+// handoffCardBodyRunes bounds the task text an approval card shows
+// (taskTextOnCard): the task is on the owner's board whole, and the card binds
+// all of it.
 const handoffCardBodyRunes = 1500
 
 // approvalQuestionFor is the card's text: the request in full, the brief last
@@ -261,6 +265,9 @@ const handoffCardBodyRunes = 1500
 func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string, string) {
 	one := func(v string) string { return fence.Sanitize(strings.TrimSpace(v)) }
 	var b strings.Builder
+	if r.again == startAgainApproved {
+		b.WriteString(r.again + "\n") // first: its notification shows the first line
+	}
 	switch {
 	case r.typed:
 		b.WriteString("Which clone should this agent start in? You asked your chief for it in its chat, and the repository has " +
@@ -270,6 +277,9 @@ func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string,
 			"it should run. Nothing starts unless you approve it here.\n")
 	default:
 		b.WriteString(approvalCardLead + "\n")
+	}
+	if r.again == startAgainOpen {
+		b.WriteString(r.again + "\n")
 	}
 	if r.trigger != "" && r.handoff == "" {
 		b.WriteString("Your chief asked for this while handling " + r.trigger + ".\n")
@@ -306,21 +316,6 @@ func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string,
 			title, _, _ = strings.Cut(strings.TrimSpace(r.task.Body), "\n")
 		}
 		b.WriteString("Task: #" + strconv.FormatInt(r.task.ID, 10) + " " + one(fence.Cut(title, 120)) + "\n")
-		if r.handoff != "" {
-			// A hand-off's card: the task's own text, which the agent is given
-			// after the brief — the card binds it (handoffCard.TaskHash).
-			body := strings.TrimSpace(r.task.Body)
-			if utf8.RuneCountInString(body) > handoffCardBodyRunes {
-				body = fence.Cut(body, handoffCardBodyRunes) + "\n(cut here: the whole task is on your board)"
-			}
-			if body != "" {
-				lines := strings.Split(body, "\n")
-				for i, l := range lines {
-					lines[i] = fence.Sanitize(l)
-				}
-				b.WriteString("Task text:\n" + strings.Join(lines, "\n") + "\n")
-			}
-		}
 	} else {
 		b.WriteString("Task: none\n")
 	}
@@ -332,6 +327,8 @@ func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string,
 	default:
 		b.WriteString("\nThe chief's brief — what the agent is told, exactly as shown:\n" + r.prompt)
 	}
+	// The task's own text is NOT here: the card shows it from its hold
+	// (heldDetail.TaskText, withTaskText), which binds all of it (shownStart, handoffCard).
 	q := b.String()
 	if n := utf8.RuneCountInString(q); n > attention.MaxQuestionRunes {
 		return "", fmt.Sprintf(agentDispatchApproveTooLong, attention.MaxQuestionRunes, n)

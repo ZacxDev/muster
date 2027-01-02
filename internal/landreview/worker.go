@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -53,7 +54,9 @@ const maxPerPass = 20
 // server handed out a review must be known, to give it back.
 const callLimit = 30 * time.Second
 
-// Run does every review that is due, the reviewers side by side, and returns.
+// Run does every review that is due, the reviewers side by side, and returns when none
+// of them has one. One that failed or has nothing due asks again while another works
+// (again.go).
 func Run(ctx context.Context, q Queue, g Git, reviewers []Reviewer) Result {
 	var (
 		res Result
@@ -82,6 +85,7 @@ func Run(ctx context.Context, q Queue, g Git, reviewers []Reviewer) Result {
 		defer cancel()
 		return q.Claim(cctx, vendor)
 	}
+	var ready []Reviewer
 	for _, r := range reviewers {
 		// Asked before anything is claimed: a machine that cannot review
 		// leaves the review to one that can.
@@ -89,11 +93,23 @@ func Run(ctx context.Context, q Queue, g Git, reviewers []Reviewer) Result {
 			note(func() { res.NotReady = append(res.NotReady, err.Error()) })
 			continue
 		}
+		ready = append(ready, r)
+	}
+	sh := newShift(len(ready))
+	for _, r := range ready {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for range maxPerPass {
-				if ctx.Err() != nil {
+			failed := 0 // in a row
+			failure := func(trouble string) (again bool) {
+				failed++
+				return sh.rest(ctx, failPause(failed, trouble))
+			}
+			for claims := 0; ; {
+				if claims == maxPerPass {
+					sh.end() // for all: the next run goes on with what is left
+				}
+				if ctx.Err() != nil || sh.ended() {
 					return
 				}
 				c, ok, err := claim(r.Vendor)
@@ -101,11 +117,18 @@ func Run(ctx context.Context, q Queue, g Git, reviewers []Reviewer) Result {
 					note(func() {
 						res.Problems = append(res.Problems, fmt.Sprintf("%s: ask for a review: %v", Name(r), err))
 					})
-					return
+					if !failure("") {
+						return
+					}
+					continue
 				}
 				if !ok {
-					return
+					if !sh.rest(ctx, askEvery) {
+						return
+					}
+					continue
 				}
+				claims++
 				v, err := one(ctx, g, r, c)
 				var cannot *landverdict.Cannot
 				if errors.As(err, &cannot) {
@@ -113,8 +136,12 @@ func Run(ctx context.Context, q Queue, g Git, reviewers []Reviewer) Result {
 					// and the next change is looked at.
 					taken, ok := finish(r, "say that a change cannot be reviewed", c, landverdict.Answer{Cannot: cannot})
 					if !ok {
-						return
+						if !failure("") {
+							return
+						}
+						continue
 					}
+					failed = 0
 					if taken {
 						note(func() { res.Refused++ })
 					}
@@ -140,21 +167,29 @@ func Run(ctx context.Context, q Queue, g Git, reviewers []Reviewer) Result {
 					trouble := troubleOf(err)
 					note(func() {
 						if trouble == landverdict.Allowance {
-							res.Waiting = append(res.Waiting, Name(r))
+							if !slices.Contains(res.Waiting, Name(r)) {
+								res.Waiting = append(res.Waiting, Name(r))
+							}
 							return
 						}
 						res.Problems = append(res.Problems, fmt.Sprintf("%s: %v", Name(r), err))
 					})
 					// 🔴 NO VERDICT IS SAID AS THAT.
 					finish(r, "say why it has no verdict", c, landverdict.Answer{Why: err.Error(), Trouble: trouble})
-					// The next one would most likely end the same way (no
-					// allowance left, signed out): leave it for later.
-					return
+					// The next one may well end the same way: not at once.
+					if !failure(trouble) {
+						return
+					}
+					continue
 				}
 				taken, ok := finish(r, "give its verdict", c, landverdict.Answer{Verdict: &v})
 				if !ok {
-					return
+					if !failure("") {
+						return
+					}
+					continue
 				}
+				failed = 0
 				if taken {
 					note(func() { res.Reviewed++ })
 				}

@@ -285,6 +285,13 @@ func (s *Server) retryDispatch(ctx context.Context, st agents.SleepStore, w agen
 	}
 	var got struct {
 		Error string `json:"error"`
+		// Changed: the task is not as its card showed, and the owner was asked again
+		// (start_as_shown.go).
+		Changed bool `json:"task_changed"`
+	}
+	if json.Unmarshal([]byte(out), &got) == nil && got.Changed {
+		s.endWaitingStart(ctx, st, w, false, startAskedAgain)
+		return false
 	}
 	if err := json.Unmarshal([]byte(out), &got); err != nil || got.Error != "" {
 		s.endWaitingStart(ctx, st, w, false, firstNonBlank(got.Error, "it was refused"))

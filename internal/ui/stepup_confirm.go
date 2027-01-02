@@ -2,6 +2,7 @@ package ui
 
 import (
 	"strconv"
+	"strings"
 	"time"
 
 	g "maragu.dev/gomponents"
@@ -613,8 +614,23 @@ function mpkFresh(p) { return p && (Date.now() - p.at) < mpkMaxAge; }
 // session now stays fresh. stepUpScript reads it.
 const StepUpFreshForHeader = "X-Muster-Fresh-For"
 
-func stepUpScript() g.Node {
-	return Script(g.Raw(PasskeyJS + PasskeyPrefetchJS + `
+func stepUpScript() g.Node { return Script(g.Raw(stepUpJS())) }
+
+// StepUpParts is StepUpDialog in two pieces, for a document that runs scripts
+// under a nonce (a page's shell, internal/pages): the dialog's markup, with no
+// script in it, and the script. Single sign-on is not offered there: its form
+// leaves the page, which that document's policy refuses.
+func StepUpParts(s StepUpView) (dialog, script string, err error) {
+	s.SSOPath, s.SSOLabel = "", ""
+	var b strings.Builder
+	if err := confirmDialog(&s).Render(&b); err != nil {
+		return "", "", err
+	}
+	return b.String(), stepUpJS(), nil
+}
+
+func stepUpJS() string {
+	return PasskeyJS + PasskeyPrefetchJS + `
 window.musterStepUp = (function () {
 ` + pageLeaveJS + `
   var dlg = document.getElementById('term-confirm');
@@ -1076,5 +1092,5 @@ window.musterStepUp = (function () {
     framedAsk: true
   };
 })();
-`))
+`
 }

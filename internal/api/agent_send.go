@@ -178,6 +178,14 @@ func (s *Server) handleAgentSend(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusConflict, ErrAgentBeingReplaced.Error(), noticeNotRunning)
 		return
 	}
+	// The page may still show a primary a fresh one replaced: refused here,
+	// where the page keeps the text, and never after "sent".
+	if err := s.refuseReplacedPrimary(ctx, session, ownerTypedBy(ctx)); err != nil {
+		s.turns.leave(a.ID)
+		finish(false)
+		refuse(http.StatusConflict, err.Error(), noticeReplaced)
+		return
+	}
 	// Accepted: from here the message is the turn's. The claim is kept whatever
 	// the turn then does — a repeat of this post must not start a second turn.
 	finish(true)
@@ -185,7 +193,7 @@ func (s *Server) handleAgentSend(w http.ResponseWriter, r *http.Request) {
 	// for a member on a team agent, once the turn passes its fresh role check
 	// and the runtime takes it (addressAsker).
 	ctx = s.addressAsker(ctx, a, text, ownerCardParam(r.PostFormValue(ui.OwnerCardField)))
-	s.startAgentTurn(ctx, a, session, text, ownerTypedBy(ctx), nil)
+	s.startAgentTurn(withChatAdmitted(ctx), a, session, text, ownerTypedBy(ctx), nil)
 	s.logger.Printf("agents: sent a message to %s (session %d)", a.Name, session.ID)
 	sent()
 }

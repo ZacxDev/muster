@@ -193,7 +193,8 @@ func dispatchRequestToolDef() agents.ToolDef {
 func dispatchApproveToolDef() agents.ToolDef {
 	return agents.ToolDef{Type: "function", Name: dispatchApproveTool,
 		Description: "Start the agent a dispatch_request held, exactly as it was held — only on your owner's say-so. A hold starts " +
-			"one agent, once, within 15 minutes of the request; a hold already approved or expired is refused. Your owner gets a " +
+			"one agent, once, within 15 minutes of the request; a hold already approved or expired is refused. When its task changed since, " +
+			"nothing starts and the answer holds the same start again, with the task as it is now. Your owner gets a " +
 			"notification naming the agent.",
 		Parameters: objSchema(map[string]any{
 			"hold_id": strProp("The hold_id dispatch_request returned."),
@@ -258,21 +259,14 @@ type dispatchRequestIn struct {
 	// caller's arguments), is the task's title-and-text hash the start must
 	// still match: checked under the reservation's lock (heldTaskChanged).
 	TaskHash string `json:"-"`
+	// PageItem, set only by muster (page_start.go), is the page's item whose
+	// Approve this is: one item starts one agent (pageItemTaken).
+	PageItem string `json:"-"`
 }
 
 // heldTaskChangedSentence is the refusal of a held start whose task changed
 // since the card that asked for it was raised.
 const heldTaskChangedSentence = "the task changed since the card was raised"
-
-// heldTaskChanged is heldTaskChangedSentence when hold h binds a task hash
-// that task n no longer has, nil otherwise: the ONE check, read under the
-// reservation's lock (the read the agent's first message is built from).
-func heldTaskChanged(h heldDispatch, n notes.Note) error {
-	if h.TaskHash != "" && handoffTaskHash(n) != h.TaskHash {
-		return errTaskDispatch(heldTaskChangedSentence)
-	}
-	return nil
-}
 
 // heldDispatch is a hold's detail: the request exactly as it will start, and
 // who asked for it. It is the hold's audit row too.
@@ -304,6 +298,10 @@ type heldDispatch struct {
 	PromptBytes  int    `json:"prompt_bytes"`
 	// TaskHash binds the start to the task's text (dispatchRequestIn.TaskHash).
 	TaskHash string `json:"task_hash,omitempty"`
+	// Shown is the task as a session's hold was given it to show (hold_as_shown.go).
+	Shown *shownStart `json:"shown,omitempty"`
+	// PageItem is the page's item it starts (dispatchRequestIn.PageItem).
+	PageItem string `json:"page_item,omitempty"`
 }
 
 // heldDoorMCP is a hold's door: the owner's session over MCP. #487's card
@@ -331,6 +329,9 @@ type dispatchDoor struct {
 	// an officer's hand-off (owner_start_card.go) — an owner's card, so an
 	// officer's task may start from it (chiefDispatchTaskBlock's viaCard).
 	officerCard bool
+	// lands: what it starts may ask the Lander to land its pull request
+	// (pageStartRules).
+	lands bool
 }
 
 // mcpDispatchDoor is caller c's door: a mirrored session of the owner's.
@@ -371,6 +372,9 @@ func (d dispatchDoor) relay(text string, h heldDispatch, onTask bool) string {
 	if d.door == heldDoorOwnerCard {
 		return renderApprovedBrief(text, onTask, briefApproval{handoff: true})
 	}
+	if d.door == heldDoorPage {
+		return renderPageBrief(text)
+	}
 	return renderSessionRelay(text, "a session on host "+h.Host, onTask)
 }
 
@@ -382,13 +386,15 @@ func (h heldDispatch) requestedFrom() string {
 		return "task page"
 	case heldDoorOwnerCard:
 		return "owner card"
+	case heldDoorPage:
+		return h.PageItem
 	}
 	return h.Host + "/" + h.Session
 }
 
 // approver is where an approval came from, as the audit rows name it.
 func (d dispatchDoor) approver() string {
-	if d.door == heldDoorBrowser || d.door == heldDoorOwnerCard {
+	if d.door == heldDoorBrowser || d.door == heldDoorOwnerCard || d.door == heldDoorPage {
 		return d.door
 	}
 	return d.host + "/" + d.session
@@ -635,8 +641,10 @@ func (s *Server) requestHold(ctx context.Context, d dispatchDoor, owner int64, i
 	}
 	effective := in.Repo
 	fromTask := false
+	var task notes.Note
 	if in.TaskID > 0 {
 		n, why, err := s.holdTask(ctx, owner, in.TaskID, d.officerCard)
+		task = n
 		switch {
 		case err != nil:
 			s.logger.Printf("dispatch_request: read task %d: %v", in.TaskID, err)
@@ -681,17 +689,18 @@ func (s *Server) requestHold(ctx context.Context, d dispatchDoor, owner int64, i
 		h.ModelInput = mr.Input // the value as given, beside the id it resolved to
 	}
 	h.ModelFromTask = fromTask
+	h.Shown = s.heldShown(ctx, h, task)
 	hold, err := s.ext.ChiefDispatch.FileDispatchHold(ctx, h.detail())
 	if err != nil {
 		s.logger.Printf("dispatch_request: file the hold: %v", err)
 		return refuse("the request could not be held; try again later")
 	}
 	s.logger.Printf("dispatch: %s held %s (%s) by %s", hold.ID, h.Target, h.Kind, d.approver())
-	return s.holdAnswer(ctx, hold, h)
+	return s.holdAnswer(ctx, hold, h, task)
 }
 
-// holdAnswer is dispatch_request's answer for hold.
-func (s *Server) holdAnswer(ctx context.Context, hold plugins.DispatchHold, h heldDispatch) string {
+// holdAnswer is dispatch_request's answer for hold, on task n when it has one.
+func (s *Server) holdAnswer(ctx context.Context, hold plugins.DispatchHold, h heldDispatch, n notes.Note) string {
 	out := map[string]any{"hold_id": hold.ID, "summary": holdSummary(h), "expires_at": hold.ExpiresAt.UTC().Format(time.RFC3339),
 		"target": h.Target, "next": "Nothing has started. Call dispatch_approve{hold_id: " + strconv.Quote(hold.ID) +
 			"} to start exactly this, once, before expires_at."}
@@ -703,6 +712,11 @@ func (s *Server) holdAnswer(ctx context.Context, hold plugins.DispatchHold, h he
 	}
 	if h.TaskID > 0 {
 		out["task_id"] = h.TaskID
+	}
+	if h.Shown != nil {
+		out["task_shown"] = heldTaskShown(n, h.Shown.Place)
+		out["next"] = "Nothing has started. Show your owner the task (task_shown), which the agent is given too, and call dispatch_approve{hold_id: " +
+			strconv.Quote(hold.ID) + "} to start exactly this, once, before expires_at. If the task changes first, nothing starts and you are given it again."
 	}
 	addPlacement(out, h)
 	if b := s.chiefBudgetNow(ctx); b != nil {
@@ -859,8 +873,8 @@ func (s *Server) approveHold(ctx context.Context, d dispatchDoor, owner int64, i
 	}
 	addPlacement(detail, h)
 	var (
-		task      notes.Note
-		taskModel string
+		task notes.Note
+		run  startPlace // where it runs, as it was shown (startPlaceOf)
 	)
 	// 🔴 UNDER THE OWNER'S RESERVATION LOCK: the hold is still open (single use,
 	// expiry — the decision, not the sentence above), and the task still takes
@@ -895,10 +909,10 @@ func (s *Server) approveHold(ctx context.Context, d dispatchDoor, owner int64, i
 			if tm.Refusal != "" {
 				return errTaskDispatch(fmt.Sprintf(dispatchApproveChanged, id, "the task's model: "+tm.Refusal))
 			}
-			taskModel = tm.Model
 			recordDispatchModel(detail, tm)
 		}
-		if err := heldTaskChanged(h, n); err != nil {
+		run = s.heldPlace(ctx, h, n)
+		if err := heldTaskChanged(h, now, n, run); err != nil {
 			return err
 		}
 		task = n
@@ -923,6 +937,8 @@ func (s *Server) approveHold(ctx context.Context, d dispatchDoor, owner int64, i
 	var refusal errTaskDispatch
 	switch {
 	case err == nil:
+	case errors.Is(err, errTaskNotAsShown):
+		return s.holdAgain(ctx, d, owner, h)
 	case errors.As(err, &refusal):
 		return refuse(string(refusal))
 	case reservationBusy(err):
@@ -953,16 +969,7 @@ func (s *Server) approveHold(ctx context.Context, d dispatchDoor, owner int64, i
 	p := dispatchParams{Kind: kind, Repo: h.Repo, RepoBranch: h.Base, Model: h.Model, Kickoff: true, TrackOutcome: true,
 		DispatchedBy: s.ownersChiefID(ctx), WorkerPool: h.WorkerPool, CCAccount: h.CCAccount}
 	if onTask {
-		if task.Repo == "" {
-			task.Repo = h.Repo
-		}
-		p.Repo, p.RepoBranch = task.Repo, task.RepoBranch
-		if h.Base != "" {
-			p.RepoBranch = h.Base
-		}
-		if h.Model == "" {
-			p.Model = taskModel
-		}
+		p.Repo, p.RepoBranch, p.Model = run.Repo, run.Branch, run.Model
 		// The task's text through the one rule (task_kickoff.go).
 		p.NoteText = taskKickoffText(task) + d.taskRules()
 		if h.Prompt != "" {

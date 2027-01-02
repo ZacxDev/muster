@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"net/http"
 
@@ -158,18 +157,7 @@ func cleanChiefText(raw string, max int) (string, bool) {
 	if len(raw) > max {
 		return "", false
 	}
-	out := strings.Map(func(r rune) rune {
-		switch {
-		case r == '\n':
-			return r
-		case r == '\t':
-			return ' '
-		case r == utf8.RuneError, fence.Unsafe(r):
-			return -1
-		}
-		return r
-	}, raw)
-	return strings.TrimSpace(out), true
+	return fence.CleanText(raw), true
 }
 
 // renderChiefInstructions is the block the chief's instructions become at the
@@ -337,6 +325,11 @@ func cleanNote(s string) string {
 
 // toolTaskRouteAttention files an ask, as the chief, naming the task.
 func (s *Server) toolTaskRouteAttention(ctx context.Context, a agents.Agent, taskID int64, note, question string) string {
+	return s.taskRouteAttention(ctx, a, taskID, note, question, false)
+}
+
+// taskRouteAttention is toolTaskRouteAttention; quiet sends no notification.
+func (s *Server) taskRouteAttention(ctx context.Context, a agents.Agent, taskID int64, note, question string, quiet bool) string {
 	if s.ext.Attention == nil {
 		return toolErr("the attention queue is not available on this deployment")
 	}
@@ -384,7 +377,7 @@ func (s *Server) toolTaskRouteAttention(ctx context.Context, a agents.Agent, tas
 			return toolErr("the task could not be put in front of your owner")
 		}
 		for _, x := range open {
-			if x.Asker.AgentID == a.ID {
+			if x.Asker.AgentID == a.ID || x.StaysOpen() {
 				s.recordTaskRouted(ctx, n, taskRouteAttentionTool)
 				return toolJSON(map[string]any{"id": x.ID, "task_id": n.ID, "status": "pending", "already_open": true,
 					"next": "Your owner already has this task in front of them (ask " + strconv.FormatInt(x.ID, 10) +
@@ -413,7 +406,7 @@ func (s *Server) toolTaskRouteAttention(ctx context.Context, a agents.Agent, tas
 		options = append(options, x.Label)
 	}
 	offered := offeredActions(acts)
-	ask, err := s.askOwnerAboutTask(ctx, callerOfAgent(a).asker, n, addendum, options...)
+	ask, err := s.askOwnerAboutTask(ctx, callerOfAgent(a).asker, n, taskCard{stays: s.taskCardStays(ctx, n, a.ID), quiet: quiet}, addendum, options...)
 	switch {
 	case err == nil:
 	case errors.Is(err, attention.ErrInvalid), errors.Is(err, attention.ErrTooMany):
@@ -450,10 +443,14 @@ func taskRouteNext(id int64) string {
 		strconv.FormatInt(id, 10) + "} to block on it."
 }
 
+// taskCard is how a card about a task is filed: whether it stays until the task is dealt
+// with (taskCardStays), and whether its owner's devices are left alone (quiet).
+type taskCard struct{ stays, quiet bool }
+
 // askOwnerAboutTask files an ask by asker naming task n ("Task #N needs you:
 // <title>", then addendum on its own paragraph) and notifies the owner. The ONE
 // path both task_route_attention and a mention's attention route use.
-func (s *Server) askOwnerAboutTask(ctx context.Context, asker attention.Asker, n notes.Note, addendum string, options ...string) (attention.Ask, error) {
+func (s *Server) askOwnerAboutTask(ctx context.Context, asker attention.Asker, n notes.Note, card taskCard, addendum string, options ...string) (attention.Ask, error) {
 	q := "Task #" + strconv.FormatInt(n.ID, 10) + " needs you: " + taskLabel(n)
 	if addendum != "" {
 		q += "\n\n" + addendum
@@ -462,12 +459,16 @@ func (s *Server) askOwnerAboutTask(ctx context.Context, asker attention.Asker, n
 	// trusts (ownerAnswer) — set here, on muster's own task path, only.
 	// The chief's task card names the chat it was asked in
 	// (chiefAskedSession); a mention's (asker muster) names none.
-	ask, err := s.ext.Attention.Create(ctx, attention.New{Asker: asker, Question: fence.Cut(q, attention.MaxQuestionRunes), Options: options, TaskID: n.ID,
+	ask, err := s.ext.Attention.Create(ctx, attention.New{Asker: asker, Question: fence.Cut(q, attention.MaxQuestionRunes), Options: options, TaskID: n.ID, StaysOpen: card.stays,
 		AskedSession: s.chiefAskedSession(ctx, asker.AgentID)})
 	if err != nil {
 		return attention.Ask{}, err
 	}
-	s.askFiled(ask)
+	if card.quiet {
+		s.attentionChanged(ask.Owner, attentionAskKey(ask.ID))
+	} else {
+		s.askFiled(ask)
+	}
 	return ask, nil
 }
 
@@ -672,6 +673,12 @@ func (s *Server) recordTaskRouted(ctx context.Context, n notes.Note, tool string
 		return
 	}
 	s.attentionChanged(n.OwnerID, "task-routed-"+strconv.FormatInt(n.ID, 10))
+	// Placed: its card closes now, not at the next sweep (task_cards.go).
+	if s.ext.Attention != nil && (tool == routeToSessionToolName || tool == taskForwardTool) {
+		if a, ok, err := s.openTaskCard(ctx, n.ID); err == nil && ok {
+			s.closeTaskCardIfOver(ctx, a)
+		}
+	}
 }
 
 // chiefDispatchInstructionsUnsourced is agent_dispatch's refusal of instructions
@@ -1014,7 +1021,7 @@ func (s *Server) actOnMention(ctx context.Context, n notes.Note, target *agents.
 		s.logger.Printf("task routing: a mention on task %d delivered to %s (turn started: %v)", n.ID, target.Name, started)
 		return nil
 	}
-	_, err := s.askOwnerAboutTask(ctx, s.mentionAsker(ctx, n.OwnerID), n, mentionAttentionNote)
+	_, err := s.askOwnerAboutTask(ctx, s.mentionAsker(ctx, n.OwnerID), n, taskCard{}, mentionAttentionNote)
 	return err
 }
 

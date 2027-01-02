@@ -72,6 +72,7 @@ type hostDispatchStore interface {
 	SettleHostDispatchDone(ctx context.Context, id int64, host, session, mark string) (bool, error)
 	RecordHostDispatchAgent(ctx context.Context, object string, hostDispatchID int64) error
 	HostDispatchObject(ctx context.Context, h plugins.HostDispatch) (string, error)
+	PageItemStart(ctx context.Context, item string) (plugins.HostDispatch, string, bool, error)
 	CardHoldByKey(ctx context.Context, key string) (plugins.DispatchHold, error)
 	CardHoldByAsk(ctx context.Context, askID int64) (plugins.DispatchHold, error)
 	KeyedReservationDetail(ctx context.Context, key string) (json.RawMessage, bool, error)
@@ -401,6 +402,9 @@ type heldDetail struct {
 	// Refile: the repo card a "Change repo" tap opened in an approval card's
 	// place — the same request, not counted again by the hourly cap.
 	Refile bool `json:"refile,omitempty"`
+	// TaskID is the task the request starts an agent on, 0 for none: what the
+	// attention sweep brings back when the hold lapses (start_card_return.go).
+	TaskID int64 `json:"task_id,omitempty"`
 	// CloneDecision is the host's clone list this request was decided from
 	// (clone_choice.go), nil while its host or repository is still a blank:
 	// every later call with the key takes the clone from here, never asking
@@ -421,6 +425,12 @@ type heldDetail struct {
 	// named its target (officer_task_handoff with target), with no chief turn;
 	// the owner's answer is completed by muster itself (completeHandoffCard).
 	Handoff *handoffCard `json:"handoff,omitempty"`
+	// Shown is the start an APPROVAL card on a task showed, and the task's text it
+	// binds (start_as_shown.go); nil for every other card.
+	Shown *shownStart `json:"shown,omitempty"`
+	// TaskText is the task's text as that card shows it to its owner, beside the
+	// question and never in it (taskTextOf).
+	TaskText string `json:"task_text,omitempty"`
 }
 
 // cardHoldDoor is the door a card hold is filed with (dispatch_request's are "mcp").
@@ -469,6 +479,21 @@ func (s *Server) fileHeldDispatch(ctx context.Context, a agents.Agent, in agentD
 			}
 		}
 		req.trigger = trigger
+	}
+	// A start on a task is shown, and kept, as what would run (startPlaceOf).
+	var shown *shownStart
+	if approval && req.onTask && !req.typed {
+		call := startPlace{Repo: in.Repo, Branch: in.Base, Model: in.Model}
+		if repoBlankOf(in.Repo) {
+			call.Repo = ""
+		}
+		shown = &shownStart{TaskID: req.task.ID, Target: req.target, TextHash: textHash(req.task), Call: call, TaskRepo: req.task.Repo,
+			RepoOpen: slices.Contains(blanks, blankRepo), Prompt: req.prompt, Clone: req.clone}
+		shown.Place = s.placeNow(ctx, *shown, req.task)
+		req.base, req.model = shown.Place.Branch, shown.Place.Model
+		if !shown.RepoOpen && !strings.EqualFold(req.repo, shown.Place.Repo) {
+			req.repo = shown.Place.Repo
+		}
 	}
 	if approval {
 		var c approvalCard
@@ -542,7 +567,7 @@ func (s *Server) fileHeldDispatch(ctx context.Context, a agents.Agent, in agentD
 	}
 	d := heldDetail{Door: cardHoldDoor, RequestKey: in.RequestKey, HeldHash: dispatchRequestHash(held, prompt), Target: held.Target,
 		Blanks: blanks, Options: values, OwnerMessage: ownerMsg, Approval: approval, Turn: turn, Trigger: req.trigger, Refile: req.refile,
-		CloneDecision: decision}
+		CloneDecision: decision, TaskID: in.TaskID}
 	if approval && req.onTask && isOfficerTask(req.task) {
 		d.OfficerTask, d.Officer = req.task.ID, notes.OfficerOf(req.task.CreatedBy)
 		d.Summary = officerCardSummary(req, origin, fromHandoff)
@@ -551,14 +576,10 @@ func (s *Server) fileHeldDispatch(ctx context.Context, a agents.Agent, in agentD
 		h := origin
 		d.Handoff = &h
 	}
-	hold := &attention.WithAudit{Action: plugins.ActionDispatchHeld, Object: holdID, Detail: func(askID int64) map[string]any {
-		d.AskID = askID
-		var detail map[string]any
-		raw, _ := json.Marshal(d)
-		_ = json.Unmarshal(raw, &detail)
-		return detail
-	}}
-	ask, err := s.raiseHeldCard(ctx, a, question, labels, approval, hold)
+	if d.Shown = shown; shown != nil {
+		d.TaskText = taskTextOnCard(req.task.Body)
+	}
+	ask, err := s.raiseHeldCard(ctx, a, question, labels, approval, holdAudit(holdID, d))
 	if err != nil {
 		return refuse(ownerCardRefusal(err))
 	}
@@ -1209,6 +1230,10 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 		} else if why != "" {
 			return errTaskDispatch(why)
 		}
+		if err := shownChanged(comp, n, startPlace{Repo: effective, Branch: in.Base, Model: in.Model}); err != nil {
+			task = n
+			return err
+		}
 		task = n
 		// The officer rule, decided from THIS read under the lock. Only the
 		// tap of an APPROVAL card counts (approved, the pod's approvedByTap):
@@ -1247,6 +1272,8 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 	case errors.Is(err, errApprovalNeeded):
 		// Every check passed and nothing was reserved: the owner is asked.
 		return s.fileHeldDispatch(ctx, a, in, &t, withCloneBlank(approvalBlanks(&t, repoBlank), cc.blank), prompt, 0, approval(t))
+	case errors.Is(err, errTaskNotAsShown):
+		return s.startAgainAnswer(ctx, comp, task)
 	case errors.As(err, &refusal):
 		return refuse(string(refusal))
 	case errors.Is(err, plugins.ErrRequestKeyReused):
@@ -1542,7 +1569,11 @@ func (s *Server) spawnReserved(ctx context.Context, owner int64, t hostTarget, h
 	default:
 		// Not sent (the host went offline between the check and the send): the
 		// row ends, and the start is released, as a refusal is.
-		s.applySpawnReply(ctx, owner, t.Host, mirror.Msg{Type: mirror.TypeAgentSpawned, Dispatch: hd.ID, Refusal: mirror.SpawnUnavailable, Error: "the host went offline"})
+		why := "the host went offline"
+		if !errors.Is(err, mirror.ErrHostOffline) && !errors.Is(err, mirror.ErrSpawnUnsupported) {
+			why = plugins.SpawnMaybeSent // it failed WHILE it was being sent
+		}
+		s.applySpawnReply(ctx, owner, t.Host, mirror.Msg{Type: mirror.TypeAgentSpawned, Dispatch: hd.ID, Refusal: mirror.SpawnUnavailable, Error: why})
 		return spawnRefusal(mirror.SpawnUnavailable, fmt.Sprintf(agentDispatchHostOff, t.Host), s.chiefBudgetNow(ctx))
 	}
 	if taskID > 0 {

@@ -330,6 +330,19 @@ func (h *hostDecisions) peek(id int64) (hostDecision, bool) {
 	return d, ok
 }
 
+// pendingOf is a copy of every pending decision of tool, by card id.
+func (h *hostDecisions) pendingOf(tool string) map[int64]hostDecision {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := map[int64]hostDecision{}
+	for id, d := range h.pending {
+		if d.tool == tool {
+			out[id] = d
+		}
+	}
+	return out
+}
+
 // answering is the confirmation cards (ids, sorted) whose pending decision is
 // owner's attention_answer naming ask id by its id. A call that named the ask
 // by task_id is not matched: which ask it answers is resolved only when it runs.
@@ -622,13 +635,17 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 		}
 	}
 	// A dispatch_approve card names what it starts, not only the hold's id.
-	held := ""
+	held, heldTask := "", ""
 	if name == dispatchApproveTool {
-		sum, ok := s.stepUpHoldSummary(ctx, args)
+		// A task that changed since it was held: held afresh, and nothing asked yet.
+		if again := s.heldTaskMoved(ctx, c, args); again != "" {
+			return again, true
+		}
+		sum, task, ok := s.stepUpHoldSummary(ctx, args)
 		if !ok {
 			return toolErr("%s: the held dispatch could not be read, so nothing was asked of your owner; check the hold_id dispatch_request returned", name), true
 		}
-		held = sum
+		held, heldTask = sum, task
 	}
 	// why is the reason the card gives: this machine's officers, that it
 	// starts agents for the chief, or — a remote caller — that this muster
@@ -653,16 +670,16 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	if covered {
 		say = stepUpDetails
 	}
-	return s.fileStepUp(ctx, host, c, stepUpCall{name: name, args: args, what: what, why: why, held: held, say: say,
+	return s.fileStepUp(ctx, host, c, stepUpCall{name: name, args: args, what: what, why: why, held: held, task: heldTask, say: say,
 		log: "host officer " + strings.Join(ids, ", ") + " on the machine; " + firstNonBlank(spawn, "no agent spawn")}), true
 }
 
 // stepUpCall is a call a confirmation card is filed for: what the card says it asks to
-// do and why it needs the owner, how its Details say so, a held start's summary, and
-// what the log adds.
+// do and why it needs the owner, how its Details say so, a held start's summary and its
+// task (stepUpHoldSummary), and what the log adds.
 type stepUpCall struct {
-	name, args, what, why, held, log string
-	say                              func(host, label, what, name, args, why string) string
+	name, args, what, why, held, task, log string
+	say                                    func(host, label, what, name, args, why string) string
 	// confirm runs a call that is no mirror door tool's (hostDecision.confirm).
 	confirm func(context.Context) string
 }
@@ -686,6 +703,7 @@ func (s *Server) fileStepUp(ctx context.Context, host string, c toolCaller, call
 		label = "not confirmed; it names " + label
 	}
 	card := s.stepUpCardFor(ctx, host, c, name, args, call.what, call.held, call.say(host, label, call.what, name, args, why))
+	card.TaskText = call.task
 	// The session the call came from, as muster bound it (never the call's
 	// arguments): it is told how the owner settles the card
 	// (session_wake_requests.go).
@@ -705,7 +723,7 @@ func (s *Server) fileStepUp(ctx context.Context, host string, c toolCaller, call
 		s.logger.Printf("step-up: file a card for %s from %s/%s: %v", name, host, c.asker.MirrorSession, err)
 		return toolErr("%s needs your owner's confirmation on their phone, and the confirmation could not be filed; try again", name)
 	}
-	s.hostDecisions.put(ask.ID, hostDecision{owner: p.UserID, host: host, caller: c, tool: name, args: args, question: ask.Question, confirm: call.confirm})
+	s.hostDecisions.put(ask.ID, hostDecision{owner: p.UserID, host: host, caller: c, tool: name, args: args, question: ask.StepUp.WholeText(), confirm: call.confirm})
 	s.askFiled(ask)
 	s.logger.Printf("step-up: %s from %s/%s waits for card %d (%s)", name, host, c.asker.MirrorSession, ask.ID, call.log)
 	where := "on their phone"
@@ -715,7 +733,38 @@ func (s *Server) fileStepUp(ctx context.Context, host string, c toolCaller, call
 	}
 	return toolJSON(map[string]any{"status": "awaiting_owner_confirmation", "card": ask.ID,
 		"next": "Nothing was done yet. Your owner confirms or refuses this " + where + "; it then runs once, exactly as asked. " +
-			"Do not call it again; read the outcome with the list tools later."})
+			"Do not call it again; " + s.stepUpOutcomeWhere(name, card)})
+}
+
+// stepUpOutcomeWhere is where the "next" line of a card's tool answer says
+// the session learns how the card was settled: the line muster pastes into
+// the session whose call raised it (session_wake_requests.go), when the card
+// names one and session wakes are on.
+//
+// 🔴 THAT LINE IS NOT FILED FOR EVERY ENDING, so the answer never promises
+// it is. A card that EXPIRES (expireAsks: ExpireDue files no wake), one whose
+// pending decision a RESTART lost (hostDecisionForAnswer withdraws it as
+// errHostDecisionLost, filing no wake; a lost route_reply card is not in the
+// pending set the route sweep reads, so its route's ending closes nothing
+// either), and an attention_answer card WITHDRAWN because its ask was settled
+// first (closeAnswerStepUps), lapse unannounced. Every other tool is pointed
+// at the list tools for that case; route_reply has no list tool that shows a
+// route's outcome, so it is told so rather than sent looking for one.
+func (s *Server) stepUpOutcomeWhere(name string, card *attention.StepUpCard) string {
+	route := name == routeReplyToolName
+	if card != nil && card.RaisedBySession != "" && s.wakesOn() {
+		if route {
+			return "muster pastes the outcome into this session when your owner decides it, or when muster closes it " +
+				"because its route stopped waiting for an answer. A card can also lapse unannounced, if it expires undecided " +
+				"or muster restarts before it is decided; no list tool shows a route's outcome."
+		}
+		return "muster pastes the outcome into this session when your owner decides it. A card can also lapse unannounced, " +
+			"if it expires undecided, muster restarts before it is decided, or the ask it would answer is settled first; if no line comes, read the outcome with the list tools."
+	}
+	if route {
+		return "no list tool shows a route's outcome, so this session is not told how it was settled."
+	}
+	return "read the outcome with the list tools later."
 }
 
 // errHostDecisionNeedsPhone refuses a confirmation card's answer from any door
@@ -759,7 +808,9 @@ func stepUpCardDecided(a attention.Ask) bool {
 // neither option is refused; otherwise the card is answered HERE — rec is the
 // recorded answer, and answerAskFrom records nothing more — and then
 // "Confirm" runs the decision once, as the session that asked, while
-// "Refuse" runs nothing.
+// "Refuse" runs nothing. A Confirm of a route_reply whose route is no longer
+// waiting runs nothing either: the card is closed, saying why
+// (stepup_route_cards.go).
 //
 // 🔴 THE CARD IS CLAIMED BEFORE ITS DECISION RUNS. The answer is recorded by
 // the store's update of an OPEN ask only (attention.Store.Answer), and only
@@ -844,6 +895,32 @@ func (s *Server) hostDecisionForAnswer(ctx context.Context, id int64, answer str
 	case card.Status != attention.Open:
 		s.hostDecisions.take(id)
 		return true, rec, errHostDecisionClosed
+	}
+	// 🔴 A ROUTE_REPLY WHOSE ROUTE STOPPED WAITING RUNS NOTHING (the route
+	// sweep's backstop, stepup_route_cards.go): its route is read again as the
+	// call would read it, and one that is no longer routed closes the card,
+	// saying why, instead of running a call route_reply can only refuse.
+	if answer == hostDecisionConfirm && pending.tool == routeReplyToolName && pending.confirm == nil {
+		if r, closed := s.routeReplyRouteClosed(s.stepUpPrincipal(ctx, pending.owner), pending.args); closed {
+			// 🔴 THE PHONE IS TOLD WHAT HAPPENED TO THE CARD, not what was
+			// meant to: closed here, or another door has it (deciding it now:
+			// retry; decided or closed it first: say so), or the store failed
+			// to record the close (returned as it is, the decision pending
+			// again: the owner's next Confirm closes it).
+			switch _, cerr := s.closeRouteReplyCard(ctx, pending.owner, id, r); {
+			case cerr == nil:
+				return true, rec, errStepUpRouteClosed(r)
+			case errors.Is(cerr, errHostDecisionBusy):
+				return true, rec, errHostDecisionBusy
+			case errors.Is(cerr, attention.ErrNotOpen), errors.Is(cerr, attention.ErrNotFound):
+				if cur, gerr := s.ext.Attention.Get(ctx, id); gerr == nil && stepUpCardDecided(cur) {
+					return true, rec, errHostDecisionDecided
+				}
+				return true, rec, errHostDecisionClosed
+			default:
+				return true, rec, cerr
+			}
+		}
 	}
 	// 🔴 THE SINGLE-EXECUTION GUARD: one door claims the decision; any other
 	// reaching the card now finds none (and isDeciding).
@@ -1203,35 +1280,6 @@ func (s *Server) routeReplyInternalDest(ctx context.Context, r plugins.Route) st
 		return routeDestOneWay
 	}
 	return ""
-}
-
-// stepUpHoldSummary is what a dispatch_approve card says it starts: the held
-// request itself (holdSummary, and the Claude account), read from the hold
-// args names — never only its id. "" and false when the hold cannot be read
-// (no card is filed then: the tool would refuse it too).
-func (s *Server) stepUpHoldSummary(ctx context.Context, args string) (string, bool) {
-	if s.ext.ChiefDispatch == nil {
-		return "", false
-	}
-	var in struct {
-		HoldID string `json:"hold_id"`
-	}
-	if err := json.Unmarshal([]byte(orEmptyJSON(args)), &in); err != nil || strings.TrimSpace(in.HoldID) == "" {
-		return "", false
-	}
-	hold, err := s.ext.ChiefDispatch.DispatchHold(ctx, strings.TrimSpace(in.HoldID))
-	if err != nil {
-		return "", false
-	}
-	var h heldDispatch
-	if err := json.Unmarshal(hold.Detail, &h); err != nil || h.Target == "" {
-		return "", false
-	}
-	sum := holdSummary(h)
-	if h.CCAccount == "" {
-		sum += " (muster chooses the Claude account)"
-	}
-	return sum + stepUpPromptBlock(h.Prompt), true
 }
 
 // stepUpPromptShown is how many characters of a held start's instructions a

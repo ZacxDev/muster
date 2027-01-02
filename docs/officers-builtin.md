@@ -149,6 +149,23 @@ mode by then (status `shadow`, nothing sent). Watch it, then **Switch to
 Live**: its escalations then ask you (and whoever you picked) at once, and
 its drafts follow the ordinary path.
 
+<a id="what-a-trial-run-holds-back"></a>**What a trial run holds back.** While
+it is on a trial run, its page says how many problems it recorded without
+asking you (*12 problems held back*). One that stays untouched for **14 days
+expires** (`builtin.HeldBackExpireAfter`, as long as an
+[unanswered question](#asks-nobody-answers-expired-at-14-days-asked-again-once)
+is kept), counted from when it was recorded, before this rule or after: it
+is closed (`done`, `no_action`), you are told nothing, and it
+does not count as new work of the officer's. Its row under Activity says
+*Expired after 14 days: this officer was on a trial run…*; what the officer
+reported stays on it, with the reason and the day at the head of the full
+report (a report at its 24,576-character limit loses its last words to them).
+Only an escalation that reached nobody is counted and expires: not one that
+comes from a question the officer put to you with `officer_ask_person`, which
+reaches you on a trial run too. And only while its officer is still on a trial
+run: once you switch it to live, nothing it escalated expires this way, the
+problems it held back before included.
+
 ### Host full context
 
 An officer that runs on one of your machines starts lean: muster's tools
@@ -2466,7 +2483,7 @@ token is never a fresh sign-in.
 | PUT / DELETE | `/api/officers/defs/{officer}` | PUT `{enabled?, mode?, escalate_to?}`; DELETE `?with_history=true` is 403, naming the page ([Deleting a retired officer](#deleting-a-retired-officer-with-its-history)) |
 | PUT | `/api/officers/defs/{officer}/ask-contract` | `{mode?: "warn" \| "refuse", no_answer_default?: "auto" \| "on" \| "off"}`: the [ask contract](#the-ask-contract)'s mode and the override of when no-answer defaults apply; a field not sent is kept; moving back to `warn` restarts the clean-day count |
 | GET / POST | `/api/officers/defs/{officer}/items` | GET `?status=&limit=`; POST `{kind, subject_key, payload?, tier?, priority?, not_before?}` |
-| POST | `/api/officers/defs/{officer}/items/{id}/resolve` | `{outcome, summary}` |
+| POST | `/api/officers/defs/{officer}/items/{id}/resolve` | `{outcome, summary}`: finishes an item by hand; 409 while an instance holds it, 410 once it is finished. An item **handed back to you** (`escalated`) takes outcome `done` or `no_action` and needs a `summary`, your reason: it heads the item's record with the day, what its officer reported stays on the item, and a question of it still open is withdrawn |
 | GET | `/api/officers/defs/{officer}/schedules` | |
 | GET | `/api/officers/defs/{officer}/scoreboard` | `?weeks=` (1 to 26, default 8): the progress scoreboard of the KPIs its type's `policy.kpis` declares ([Progress: the scoreboard](#progress-the-scoreboard)); 409 naming `kpis` for a stored policy whose `kpis` are not registry metrics |
 | POST | `/api/officers/defs/{officer}/scoreboard/baseline` | no body: re-baseline — per KPI a new baseline row from the next two qualifying weeks after the current one, `{officer, kpis: [{metric, reset, baseline}]}` ([Re-baselining](#progress-the-scoreboard)) |

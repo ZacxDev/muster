@@ -388,14 +388,19 @@ func newOfficerItemCmd(a *app) *cobra.Command {
 	res := &cobra.Command{
 		Use:   "resolve <officer> <item-id>",
 		Short: "POST " + officerResolveRoute + " — finish an item by hand (refused while an instance holds it)",
-		Args:  cobra.ExactArgs(2),
+		Long: `Finish an item by hand. Refused while an instance holds it.
+
+An item its officer handed back to you (status escalated) is finished too, with
+--outcome done or no_action and a --summary: your reason, recorded on the item
+above what its officer reported. A question of it still open is withdrawn.`,
+		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.officerCall(cmd, http.MethodPost, officerResolveRoute, map[string]string{"officer": args[0], "id": args[1]}, nil,
 				map[string]any{"outcome": outcome, "summary": summary})
 		},
 	}
 	res.Flags().StringVar(&outcome, "outcome", "no_action", "done, no_action or escalated")
-	res.Flags().StringVar(&summary, "summary", "", "why")
+	res.Flags().StringVar(&summary, "summary", "", "why (required for an item handed back to you)")
 	cmd.AddCommand(ls, enq, res)
 	return cmd
 }

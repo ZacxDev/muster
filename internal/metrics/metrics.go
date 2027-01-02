@@ -298,12 +298,14 @@ var (
 	// ChiefPrimaryRollovers counts the automatic primary rollover's decisions
 	// on a chief whose primary chat is over its threshold
 	// (internal/api chief_primary_rollover.go): rolled (a fresh primary was
-	// made), not_idle (a turn, a delivery or another fresh primary was in the
-	// way; tried again next sweep) or failed (the switch errored). A primary
-	// under its threshold is not counted.
+	// made, the chief idle), hard_limit (a fresh primary was made at a gap
+	// between turns, the primary past the hard limit — 1.5 × the threshold —
+	// without waiting for idle), not_idle (a turn, a delivery or another fresh
+	// primary was in the way; tried again later) or failed (the switch
+	// errored). A primary under its threshold is not counted.
 	ChiefPrimaryRollovers = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "muster_chief_primary_rollovers_total",
-		Help: "Automatic chief primary rollovers of a primary over its threshold, by result (rolled|not_idle|failed).",
+		Help: "Automatic chief primary rollovers of a primary over its threshold, by result (rolled|hard_limit|not_idle|failed).",
 	}, []string{"result"})
 
 	// TasksCreated counts tasks created through the HTTP API, by their derived
