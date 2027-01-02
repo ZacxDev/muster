@@ -496,6 +496,44 @@ yet — history, which can differ from the [open count](#what-is-in-it), and so
 is never worded "open". Rare outcomes fold into one *Other* row, explained by
 its ⓘ. With the ask log off there is no Log tab.
 
+### A task's card stays
+
+When a task is assigned to you and your chief cannot place it, you get one card:
+*"Task #N needs you"*. That card has **no deadline**. It notifies you once, and stays
+on this page until one of these happens:
+
+- you answer it or dismiss it;
+- the task is with somebody: a session has it, or an agent is working on it;
+- the task is finished, dismissed, or no longer assigned to you.
+
+In the last two cases muster closes the card itself, within a minute, and History's
+**Done** tab says *No longer needed*.
+
+- **Many at once.** The five newest are drawn as usual. Older ones sit behind one line,
+  *"12 more tasks need you"*, after your other questions. They all count in *N open*.
+  They do not use up the cap on open questions, so they never stop another question
+  from reaching you.
+- **An answer days later.** A button is checked when you tap it, against what your chief
+  can do at that moment. If it is no longer possible, nothing is done: the card says why
+  and stays open, so you can pick something else or write your own answer. An answer
+  given a day or more after the card was filed tells the chief how old its question is,
+  to read the task again first, and to ask you again rather than do something else
+  instead. If the chief is stopped, the answer waits for it ([Delivery](#delivery)).
+- **With your chief off**, muster's own card (**Start agent**, **Dismiss**) stays in the
+  same way. If the task changed meanwhile, **Start agent** starts nothing and a new card,
+  with no notification, shows the task as it is now.
+- **Cards that had already expired.** Before this, such a card expired after a day and
+  the task was forgotten. A card that expired **in the last 30 days** is opened again,
+  with no notification, when its task is still open and has nobody on it. Work assigned
+  within a month is likely still wanted; anything older is still on the board. A task
+  whose card you ever dismissed, or answered since, does not come back.
+- **An agent waiting on the card** with `attention_wait` is told that it has no deadline,
+  to stop waiting, and that the answer will reach it as a new message.
+
+One such card is open per task. These keep the ordinary 24 hours: a question your chief
+asks while that card is open, a card about a task somebody already has, a card about a
+task no plugin assigned to you, and a mention.
+
 ### Notices
 
 A **notice** is an item that points at a session and asks nothing. A live
@@ -2304,7 +2342,7 @@ words; dispatched agents and mirrored sessions keep answered-in-session.
 **The chief's own pool.** Since a chief's asks stay open until answered, they
 are counted apart: a chief has at most 50 open asks of its own (its next is
 refused, "you already have 50 open asks waiting on your owner"), and they never
-count toward your cap of 50 open questions, so a chief asking a lot can never
+count toward your cap of 50 open questions ([a task's card that stays](#a-tasks-card-stays) counts toward neither), so a chief asking a lot can never
 refuse another session's or agent's question. Which asks are a chief's is one
 rule: the chief, an agent with a reserved chief name, or any agent labelled
 "chief" (any case, spaces around it).

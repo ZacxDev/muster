@@ -3305,7 +3305,9 @@ instead of queueing it for a chief:
   task's hash is checked once, under the start's reservation lock, on the
   read the agent's first message is built from. When nothing starts, the card
   stays open and says why (a changed or gone task closes it: it could never
-  start). **Dismiss** closes the card; the task stays on the board.
+  start; for a changed one a new card takes its place, with no notification).
+  The card of an assigned task
+  [has no deadline](attention.md#a-tasks-card-stays). **Dismiss** closes the card; the task stays on the board.
 
 Such a task does not show as **Task to route**, and its event leaves the
 queue settled by muster (`settle_reason` *"muster: your chief is off — …"*):
@@ -5663,6 +5665,8 @@ once. It does so when the turn ends; for a chief on one of your machines, once i
 window is idle again, or after 30 minutes. A claimed task, one a session already
 has, and one that already has a card get none. While a confirmation for the route
 is still in front of you (a Codex chief's), the card waits for that to end.
+
+The card, whoever filed it, [stays open until the task is dealt with](attention.md#a-tasks-card-stays).
 
 A second event for a task a session still has not answered changes nothing: no
 chief turn and no card. The task comes back by itself if that session does not
