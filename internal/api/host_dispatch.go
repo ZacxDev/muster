@@ -383,17 +383,14 @@ func cardQuestion(blank string, t hostTarget) string {
 
 // heldDetail is a card hold's detail (plugins.ActionDispatchHeld, door "card").
 type heldDetail struct {
-	Door       string            `json:"door"`
-	RequestKey string            `json:"request_key"`
-	HeldHash   string            `json:"held_hash"`
-	Target     string            `json:"target"`
-	Blanks     []string          `json:"blanks"`
-	Options    map[string]string `json:"options"`
-	AskID      int64             `json:"ask_id"`
-	// TaskID is the task the request starts an agent on, 0 for none: what the
-	// attention sweep brings back when the hold lapses (start_card_return.go).
-	TaskID       int64 `json:"task_id,omitempty"`
-	OwnerMessage int64 `json:"owner_message,omitempty"`
+	Door         string            `json:"door"`
+	RequestKey   string            `json:"request_key"`
+	HeldHash     string            `json:"held_hash"`
+	Target       string            `json:"target"`
+	Blanks       []string          `json:"blanks"`
+	Options      map[string]string `json:"options"`
+	AskID        int64             `json:"ask_id"`
+	OwnerMessage int64             `json:"owner_message,omitempty"`
 	// Approval: the card is an approval card (dispatch_approval.go), the owner's
 	// say-so for the whole request. Turn is the chief turn it was raised in
 	// (chiefTurnRow; 0 unknown) and Trigger what started that turn, as the
@@ -404,6 +401,9 @@ type heldDetail struct {
 	// Refile: the repo card a "Change repo" tap opened in an approval card's
 	// place — the same request, not counted again by the hourly cap.
 	Refile bool `json:"refile,omitempty"`
+	// TaskID is the task the request starts an agent on, 0 for none: what the
+	// attention sweep brings back when the hold lapses (start_card_return.go).
+	TaskID int64 `json:"task_id,omitempty"`
 	// CloneDecision is the host's clone list this request was decided from
 	// (clone_choice.go), nil while its host or repository is still a blank:
 	// every later call with the key takes the clone from here, never asking
