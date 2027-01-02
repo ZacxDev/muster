@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -99,7 +100,11 @@ func TestADeadRunnersJobHoldsTheAgentUntilItIsReaped(t *testing.T) {
 
 	// Inside A's deadline: the boot pass runs nothing, and a new submission
 	// waits behind the orphan.
-	f.s.jobNow = func() time.Time { return started.Add(time.Minute) }
+	// The agent's queue reads the clock on its own goroutine, so the test moves it with an
+	// atomic and never replaces the function.
+	var since atomic.Int64
+	since.Store(int64(time.Minute))
+	f.s.jobNow = func() time.Time { return started.Add(time.Duration(since.Load())) }
 	f.s.reapJobsOnce(context.Background())
 	c := f.submit(t, map[string]any{"agent": "keen-wren", "prompt": "newer"})
 	time.Sleep(100 * time.Millisecond)
@@ -111,7 +116,7 @@ func TestADeadRunnersJobHoldsTheAgentUntilItIsReaped(t *testing.T) {
 	}
 
 	// Past A's deadline (60s + ReapSlack): the pass fails A, then runs B, then C.
-	f.s.jobNow = func() time.Time { return started.Add(60*time.Second + jobs.ReapSlack + time.Minute) }
+	since.Store(int64(60*time.Second + jobs.ReapSlack + time.Minute))
 	f.s.reapJobsOnce(context.Background())
 	if got := f.store.row(a.ID); got.Status != jobs.StatusFailed || got.Reason != jobs.ReasonInterrupted {
 		t.Fatalf("the dead runner's job = %s/%s, want failed/interrupted", got.Status, got.Reason)

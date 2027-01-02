@@ -55,7 +55,9 @@ func (f *taskRouteFixture) taskSweep() {
 	f.srv.reopenLapsedTaskCards(context.Background())
 }
 
-// pushesSent captures what is sent to the owner's devices from here on.
+// pushesSent captures what is sent to the owner's devices from here on. 🔴 CALL IT BEFORE
+// THE FIXTURE'S FIRST REQUEST: a push still on its way reads the sender this installs. A
+// test that counts from later on takes what was sent until then away.
 func (f *taskRouteFixture) pushesSent() func() (asks int) {
 	cp := &capturePush{}
 	f.srv.ext.Push = autoPush{cp}
@@ -210,19 +212,20 @@ func TestAnExpiredCardComesBackQuietly(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newJudgeFixture(t)
+			pushed := f.pushesSent()
 			id, card := f.unplaced(t)
 			f.lapse(t, card, c.ago)
 			if c.then != nil {
 				c.then(t, f, id)
 			}
-			pushed := f.pushesSent()
+			before := pushed()
 			f.taskSweep()
 			f.taskSweep()
 			a, err := f.srv.ext.Attention.Get(f.asOwner, card.ID)
 			if err != nil || (a.Status == attention.Open) != c.comes {
 				t.Fatalf("the card is %s (%v), want it back: %v", a.Status, err, c.comes)
 			}
-			if n := pushed(); n != 0 {
+			if n := pushed() - before; n != 0 {
 				t.Errorf("%d notifications, want none", n)
 			}
 			if !c.comes {
