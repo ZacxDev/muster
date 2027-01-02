@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/attention"
@@ -133,9 +132,15 @@ func TestTheConfirmationCardShowsTheTask(t *testing.T) {
 		t.Fatalf("a task changed before its card (%d cards): %+v", cards(), again)
 	}
 	c := card(again.Again.HoldID)
-	if p := c.StepUp.Preview; !strings.Contains(p, ": Buttons\n") || !strings.Contains(p, "> "+shownNew) || !strings.Contains(p, "AN EXCERPT of the instructions") ||
-		utf8.RuneCountInString(p) > attention.MaxStepUpPreviewRunes {
-		t.Fatalf("the card:\n%s", p)
+	if p, task := c.StepUp.Preview, c.StepUp.TaskText; !strings.Contains(task, ": Buttons\n") || !strings.Contains(task, "> "+shownNew) ||
+		!strings.Contains(p, "AN EXCERPT of the instructions") || strings.Contains(p, shownNew) {
+		t.Fatalf("the card:\n%s\n---\n%s", p, task)
+	}
+	for what, drawn := range map[string]string{"its page": stepUpCardHTML(c.StepUp), "the feed": stepUpFeedHTML(c.StepUp),
+		"the phone's prompt": h.srv.stepUpCardConfirms(authz.WithPrincipal(h.asOwner, authz.Principal{UserID: h.owner, Role: authz.RoleMember, Via: authz.ViaDevice}), strconv.FormatInt(c.ID, 10))} {
+		if !strings.Contains(drawn, shownNew) {
+			t.Errorf("%s does not show the task:\n%s", what, drawn)
+		}
 	}
 	h.rewrite(t, n.ID, shownOld)
 	out := h.srv.toolDispatchApprove(h.mirrorCtx(), h.mirrorCaller(focusSID), `{"hold_id":"`+again.Again.HoldID+`"}`) // what its Confirm runs
@@ -152,6 +157,8 @@ func TestTheConfirmationCardShowsTheTask(t *testing.T) {
 // and the owner has one new card, which then starts it.
 func TestAWaitingStartFindsItsTaskChanged(t *testing.T) {
 	f := newSleepFixture(t)
+	cp := &capturePush{}
+	f.srv.ext.Push = autoPush{cp} // before the first request: a push reads it
 	n := f.task(t, "waits for a slot")
 	args := map[string]any{"target": "pod/gateway", "task_id": n.ID, "prompt": "Be quick.", "request_key": "waits-1"}
 	card := func() (open []attention.Ask) {
@@ -181,8 +188,6 @@ func TestAWaitingStartFindsItsTaskChanged(t *testing.T) {
 	old := card()[0]
 	held := f.fill(t)
 	approve(old.ID)
-	cp := &capturePush{}
-	f.srv.ext.Push = autoPush{cp}
 	if out := f.callRaw(f.chief, agentDispatchTool, args); !startWaitsText(out) {
 		t.Fatalf("at the cap: %s", out)
 	}
@@ -196,14 +201,14 @@ func TestAWaitingStartFindsItsTaskChanged(t *testing.T) {
 	f.wake()
 	f.wake()
 	again := card()
-	if len(f.agentsOn(t, n.ID)) != 0 || len(again) != 1 || again[0].ID == old.ID || !strings.Contains(again[0].Question, "> "+shownNew) {
+	if len(f.agentsOn(t, n.ID)) != 0 || len(again) != 1 || again[0].ID == old.ID || !strings.Contains(f.srv.withTaskText(f.asOwner, again[0]).Question, "> "+shownNew) {
 		t.Fatalf("%d agents on the task, the cards %+v", len(f.agentsOn(t, n.ID)), again)
 	}
 	f.srv.WaitForPushes()
 	cp.mu.Lock()
 	pushed := 0
 	for _, p := range cp.got {
-		if p.Tag == attentionTag(attentionAskKey(again[0].ID)) && strings.Contains(p.Body, "Not started: the task changed after you approved it.") {
+		if p.Tag == attentionTag(attentionAskKey(again[0].ID)) && strings.Contains(p.Body, startAgainPush) {
 			pushed++
 		}
 	}

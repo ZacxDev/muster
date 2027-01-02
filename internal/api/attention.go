@@ -1243,6 +1243,9 @@ func (s *Server) withAskBoxes(ctx context.Context, items []attentionItem, links 
 				stepUps = append(stepUps, i)
 			}
 		}
+		if items[i].ownerCard && items[i].ask != nil {
+			items[i].Text = s.withTaskText(ctx, *items[i].ask).Question
+		}
 		if items[i].ownerCard && owner > 0 {
 			items[i].pageOpen = s.pageAskOpen(ctx, items[i].AskID)
 			if a, err := s.ext.Attention.Get(ctx, items[i].AskID); err == nil {

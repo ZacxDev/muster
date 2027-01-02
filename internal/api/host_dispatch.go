@@ -424,6 +424,9 @@ type heldDetail struct {
 	// Shown is the start an APPROVAL card on a task showed, and the task's text it
 	// binds (start_as_shown.go); nil for every other card.
 	Shown *shownStart `json:"shown,omitempty"`
+	// TaskText is the task's text as that card shows it to its owner, beside the
+	// question and never in it (taskTextOf).
+	TaskText string `json:"task_text,omitempty"`
 }
 
 // cardHoldDoor is the door a card hold is filed with (dispatch_request's are "mcp").
@@ -569,7 +572,9 @@ func (s *Server) fileHeldDispatch(ctx context.Context, a agents.Agent, in agentD
 		h := origin
 		d.Handoff = &h
 	}
-	d.Shown = shown
+	if d.Shown = shown; shown != nil {
+		d.TaskText = taskTextOnCard(req.task.Body)
+	}
 	ask, err := s.raiseHeldCard(ctx, a, question, labels, approval, holdAudit(holdID, d))
 	if err != nil {
 		return refuse(ownerCardRefusal(err))

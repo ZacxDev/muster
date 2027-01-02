@@ -114,6 +114,7 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 // was (handleAskPage): an equal hello then skips the live region's re-read
 // (ui.AttentionLiveScript).
 func (s *Server) renderAskPageAt(w http.ResponseWriter, r *http.Request, a attention.Ask, mark string) {
+	a = s.withTaskText(r.Context(), a)
 	it := s.askItemNow(r.Context(), a)
 	it.proposalCard = s.isProposalCard(r.Context(), a)
 	// A chief proposal's card: its body (the kickoff) from the proposal row;

@@ -1118,8 +1118,9 @@ where the agent runs: the repository and, in the cloud, the branch and model, wh
 the chief's call or the task names them. If any of those would differ, **nothing
 starts**, and a new card shows the start as it is now; only your answer to that one
 counts. This is checked when you tap, and again at the moment of the start. A change
-found as you tap sends no second notification. One made after you approved does, once,
-and the card says first that the work did not start. A new status, label or comment
+found as you tap the card in muster sends no second notification: you are looking at it.
+One made after you approved does, once, and so does one found as you approve from your
+phone's notification; that card says first that the work did not start. A new status, label or comment
 changes nothing. When no card could settle it (the task now names another repository
 than the chief's call, say) the chief is told to ask you again.
 
@@ -1834,11 +1835,12 @@ click anything"*):
 **On a task, you approve the task you were shown.** The agent is given the task's text
 too, so `dispatch_request` answers with it (`task_shown`: the title, the text, the
 repository) for the session to show you, and the confirmation card, where you get one,
-shows it as far as it fits. If the title, the text, the repository, or the branch or
-model the agent would take from the task changed before the approval, **nothing starts**:
+shows it as far as it fits. If the title, the text or the repository changed before the
+approval, or the branch where you named none, **nothing starts**:
 `dispatch_approve` is refused, and the same start is held again under a new `hold_id`
 (`held_again`) with the task as it is now. A new status, label or comment changes
-nothing. Where you confirm on a card, approving the new hold asks you again, with its
+nothing. Neither does another model on the task: the one held at the request is what runs.
+Only a task that had no model then, and has one now, is shown again. Where you confirm on a card, approving the new hold asks you again, with its
 own notification.
 
 Both are listed only on the mirrored sessions' MCP door, and only while the

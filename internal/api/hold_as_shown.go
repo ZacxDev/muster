@@ -6,7 +6,6 @@ import (
 	"errors"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -82,12 +81,12 @@ func heldPlaceLines(place startPlace) string {
 	return out
 }
 
-// heldTaskOnCard is task n on a confirmation card for a start at place, in at most room
-// characters.
-func heldTaskOnCard(n notes.Note, place startPlace, room int) string {
+// heldTaskOnCard is task n, for a start at place, on a confirmation card
+// (attention.StepUpCard.TaskText).
+func heldTaskOnCard(n notes.Note, place startPlace) string {
 	title := firstNonBlank(strings.TrimSpace(n.Title), firstLine(strings.TrimSpace(n.Body)))
-	head := "\n\nTask #" + strconv.FormatInt(n.ID, 10) + ": " + fence.Sanitize(fence.Cut(title, 120)) + "\n" + heldPlaceLines(place)
-	return strings.TrimSuffix(head+taskTextOnCard(n.Body, room-utf8.RuneCountInString(head)), "\n")
+	text := "Task #" + strconv.FormatInt(n.ID, 10) + ": " + fence.Sanitize(fence.Cut(title, 120)) + "\n" + heldPlaceLines(place) + taskTextOnCard(n.Body)
+	return fence.Cut(strings.TrimSuffix(text, "\n"), attention.MaxStepUpTaskRunes)
 }
 
 // holdAgain is dispatch_approve's answer when the task of held start h changed: nothing
@@ -167,31 +166,26 @@ func (s *Server) heldTaskMoved(ctx context.Context, c toolCaller, args string) s
 // stepUpHeldLead begins a dispatch_approve card's preview.
 const stepUpHeldLead = "The held start: "
 
-// stepUpTaskPromptShown is stepUpPromptShown for a start on a task, whose text the card
-// shows too.
-const stepUpTaskPromptShown = 1000
-
 // stepUpHoldSummary is what a dispatch_approve card says it starts: the held request
-// itself (holdSummary, and the Claude account) and its task, read from the hold args
-// names — never only its id. "" and false when they cannot be read, or the task is no
+// itself (holdSummary, and the Claude account), and the task it is on ("" for none), read
+// from the hold args names — never only its id. false when they cannot be read, or the task is no
 // longer the one held (no card is filed then: the tool would refuse it too).
-func (s *Server) stepUpHoldSummary(ctx context.Context, args string) (string, bool) {
+func (s *Server) stepUpHoldSummary(ctx context.Context, args string) (sum, task string, ok bool) {
 	hold, h, n, ok := s.readSessionHold(ctx, args)
 	if !ok {
-		return "", false
+		return "", "", false
 	}
-	sum := holdSummary(h)
+	sum = holdSummary(h)
 	if h.CCAccount == "" {
 		sum += " (muster chooses the Claude account)"
 	}
+	sum += stepUpPromptBlock(h.Prompt)
 	if n.ID <= 0 {
-		return sum + stepUpPromptBlock(h.Prompt, stepUpPromptShown), true
+		return sum, "", true
 	}
 	place := s.heldPlace(ctx, h, n)
 	if errors.Is(heldTaskChanged(h, hold, n, place), errTaskNotAsShown) {
-		return "", false
+		return "", "", false
 	}
-	prompt := stepUpPromptBlock(h.Prompt, stepUpTaskPromptShown)
-	room := attention.MaxStepUpPreviewRunes - utf8.RuneCountInString(stepUpHeldLead+sum+prompt)
-	return sum + heldTaskOnCard(n, place, room) + prompt, true
+	return sum, heldTaskOnCard(n, place), true
 }

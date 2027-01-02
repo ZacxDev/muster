@@ -622,17 +622,17 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 		}
 	}
 	// A dispatch_approve card names what it starts, not only the hold's id.
-	held := ""
+	held, heldTask := "", ""
 	if name == dispatchApproveTool {
 		// A task that changed since it was held: held afresh, and nothing asked yet.
 		if again := s.heldTaskMoved(ctx, c, args); again != "" {
 			return again, true
 		}
-		sum, ok := s.stepUpHoldSummary(ctx, args)
+		sum, task, ok := s.stepUpHoldSummary(ctx, args)
 		if !ok {
 			return toolErr("%s: the held dispatch could not be read, so nothing was asked of your owner; check the hold_id dispatch_request returned", name), true
 		}
-		held = sum
+		held, heldTask = sum, task
 	}
 	// why is the reason the card gives: this machine's officers, that it
 	// starts agents for the chief, or — a remote caller — that this muster
@@ -657,16 +657,16 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	if covered {
 		say = stepUpDetails
 	}
-	return s.fileStepUp(ctx, host, c, stepUpCall{name: name, args: args, what: what, why: why, held: held, say: say,
+	return s.fileStepUp(ctx, host, c, stepUpCall{name: name, args: args, what: what, why: why, held: held, task: heldTask, say: say,
 		log: "host officer " + strings.Join(ids, ", ") + " on the machine; " + firstNonBlank(spawn, "no agent spawn")}), true
 }
 
 // stepUpCall is a call a confirmation card is filed for: what the card says it asks to
-// do and why it needs the owner, how its Details say so, a held start's summary, and
-// what the log adds.
+// do and why it needs the owner, how its Details say so, a held start's summary and its
+// task (stepUpHoldSummary), and what the log adds.
 type stepUpCall struct {
-	name, args, what, why, held, log string
-	say                              func(host, label, what, name, args, why string) string
+	name, args, what, why, held, task, log string
+	say                                    func(host, label, what, name, args, why string) string
 	// confirm runs a call that is no mirror door tool's (hostDecision.confirm).
 	confirm func(context.Context) string
 }
@@ -690,6 +690,7 @@ func (s *Server) fileStepUp(ctx context.Context, host string, c toolCaller, call
 		label = "not confirmed; it names " + label
 	}
 	card := s.stepUpCardFor(ctx, host, c, name, args, call.what, call.held, call.say(host, label, call.what, name, args, why))
+	card.TaskText = call.task
 	// The session the call came from, as muster bound it (never the call's
 	// arguments): it is told how the owner settles the card
 	// (session_wake_requests.go).
@@ -709,7 +710,7 @@ func (s *Server) fileStepUp(ctx context.Context, host string, c toolCaller, call
 		s.logger.Printf("step-up: file a card for %s from %s/%s: %v", name, host, c.asker.MirrorSession, err)
 		return toolErr("%s needs your owner's confirmation on their phone, and the confirmation could not be filed; try again", name)
 	}
-	s.hostDecisions.put(ask.ID, hostDecision{owner: p.UserID, host: host, caller: c, tool: name, args: args, question: ask.Question, confirm: call.confirm})
+	s.hostDecisions.put(ask.ID, hostDecision{owner: p.UserID, host: host, caller: c, tool: name, args: args, question: ask.StepUp.WholeText(), confirm: call.confirm})
 	s.askFiled(ask)
 	s.logger.Printf("step-up: %s from %s/%s waits for card %d (%s)", name, host, c.asker.MirrorSession, ask.ID, call.log)
 	where := "on their phone"
@@ -1219,20 +1220,20 @@ const stepUpPromptShown = 1500
 
 // stepUpPromptBlock is the card's instructions block: their length and the
 // SHA-256 of the full text, then the text itself — in full when it fits, or
-// labelled as an excerpt of its first shown characters, with a
+// labelled as an excerpt of its first stepUpPromptShown characters, with a
 // plain warning that the rest is not on the card.
-func stepUpPromptBlock(prompt string, shown int) string {
+func stepUpPromptBlock(prompt string) string {
 	if prompt == "" {
 		return ""
 	}
 	r := []rune(prompt)
 	head := fmt.Sprintf("%d characters, SHA-256 %s", len(r), promptDigest(prompt))
-	if len(r) <= shown {
+	if len(r) <= stepUpPromptShown {
 		return "\n\nThe instructions in full (" + head + "):\n" + prompt
 	}
 	return fmt.Sprintf("\n\nAN EXCERPT of the instructions: the first %d of %s:\n%s…\n\n⚠ The other %d characters are NOT shown on this card. "+
 		"Confirm only if you know what the rest says; otherwise refuse, and read the full text in the session that asked.",
-		shown, head, string(r[:shown]), len(r)-shown)
+		stepUpPromptShown, head, string(r[:stepUpPromptShown]), len(r)-stepUpPromptShown)
 }
 
 // stepUpCardConfirms is what a paired phone's challenge for an action on ask

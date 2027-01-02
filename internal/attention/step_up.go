@@ -49,6 +49,7 @@ const (
 	MaxStepUpVenueRunes   = 64
 	MaxStepUpToolRunes    = 64
 	MaxStepUpPreviewRunes = 2600
+	MaxStepUpTaskRunes    = 2400
 	MaxStepUpDetailsRunes = 3000
 	MaxStepUpExcerptRunes = 300
 	MaxStepUpParts        = 1000
@@ -139,6 +140,12 @@ type StepUpCard struct {
 	// media SHA-256 differ, or it could not be read), so the card shows no
 	// preview and says to refuse.
 	Changed bool `json:"changed,omitempty"`
+	// TaskText is the task a dispatch_approve card's agent is given: its title,
+	// where it runs and its text, as far as it is shown. 🔴 NEVER PART OF Text, AND
+	// SO NEVER OF THE ASK'S QUESTION: a connected source may have written it, and
+	// whatever hands an agent a question hands it none of this. Only what draws the
+	// card for its owner reads it (internal/api's ledger names who does).
+	TaskText string `json:"task_text,omitempty"`
 	// Details is the boilerplate, on the record: the host, the session, the
 	// call and its arguments in words (never JSON, never a hash), and why the
 	// phone is needed.
@@ -243,6 +250,15 @@ func (c *StepUpCard) MediaLine() string {
 		parts = append(parts, count(vid, "video"))
 	}
 	return "With " + strings.Join(parts, " and ")
+}
+
+// WholeText is Text and the task's text: what the card's OWNER is shown where it is not
+// drawn in parts (the phone's prompt). Never for an agent.
+func (c *StepUpCard) WholeText() string {
+	if c == nil || c.TaskText == "" {
+		return c.Text()
+	}
+	return c.Text() + "\n\n" + c.TaskText
 }
 
 // Text is the card's question: its title, its why and its where line, then
@@ -369,6 +385,9 @@ func CleanStepUp(c *StepUpCard) (*StepUpCard, error) {
 	out.Project = stepUpLine(c.Project, MaxStepUpProjectRunes)
 	out.Projects = stepUpLine(c.Projects, MaxStepUpProjectsRunes)
 	if out.Preview, err = stepUpBlock("preview", c.Preview, MaxStepUpPreviewRunes); err != nil {
+		return nil, err
+	}
+	if out.TaskText, err = stepUpBlock("task text", c.TaskText, MaxStepUpTaskRunes); err != nil {
 		return nil, err
 	}
 	out.Excerpt = stepUpLine(c.Excerpt, MaxStepUpExcerptRunes)

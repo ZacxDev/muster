@@ -12,6 +12,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/attention"
+	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/fence"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/plugins"
@@ -30,7 +31,8 @@ import (
 // differ from it is not made:
 //
 //   - at the tap (shownStartRefusal): nothing is recorded, the card is withdrawn and a
-//     new one shows the task as it is now, WITHOUT A NOTIFICATION: they are looking at it;
+//     new one shows the task as it is now, WITHOUT A NOTIFICATION: they are looking at it
+//     (a tap on their phone's notification excepted);
 //   - at the chief's completing call, under the reservation's lock, on the read the
 //     agent's first message is built from (shownChanged): the same, for an edit made
 //     after the tap, but WITH a notification: the owner approved it and believes it runs.
@@ -184,7 +186,8 @@ func (s *Server) shownStartRefusal(ctx context.Context, id int64, answer string,
 	if err != nil || !d.Shown.differs(n, s.placeNow(octx, *d.Shown, n)) {
 		return nil
 	}
-	if _, ok := s.askStartAgain(octx, d, n); !ok {
+	p, _ := authz.From(ctx)
+	if _, ok := s.askStartAgain(octx, d, n, p.Via == authz.ViaDevice); !ok {
 		return nil
 	}
 	return errReleaseRefused(startTaskChanged)
@@ -194,7 +197,7 @@ func (s *Server) shownStartRefusal(ctx context.Context, id int64, answer string,
 // errTaskNotAsShown: the owner asked again, or the chief told to.
 func (s *Server) startAgainAnswer(ctx context.Context, c heldCompletion, n notes.Note) string {
 	if c.detail.Shown != nil {
-		if a, ok := s.askStartAgain(ctx, c.detail, n); ok {
+		if a, ok := s.askStartAgain(ctx, c.detail, n, true); ok {
 			return toolJSON(map[string]any{"held": true, "task_changed": true, ui.OwnerCardAskIDKey: a.ID, "blanks": c.detail.Blanks,
 				"options": a.Options, "next": startAskedAgain})
 		}
@@ -204,13 +207,16 @@ func (s *Server) startAgainAnswer(ctx context.Context, c heldCompletion, n notes
 
 // askStartAgain replaces approval card d.AskID, whose task changed, with one showing task
 // n as it is now: the same request under the same request_key and held hash, on a new
-// hold, so only the new card's answer can start it. It sends NO notification when the first
-// card is still open, and one when that was answered: its owner believes the work started.
-// ctx acts as the card's owner.
+// hold, so only the new card's answer can start it. ctx acts as the card's owner.
+//
+// away says that the owner approved and is not looking at the card: they had approved it
+// already, or approve it now from their phone's notification. They are then notified, once,
+// that it did not start. An owner tapping the card in muster sees the new one: no
+// notification.
 //
 // 🔴 ok IS FALSE, WITH NOTHING CHANGED, WHEN THE NEW CARD COULD NOT BE COMPLETED
 // (startAgainRefusal): the chief is then told to ask again, by its own call.
-func (s *Server) askStartAgain(ctx context.Context, d heldDetail, n notes.Note) (attention.Ask, bool) {
+func (s *Server) askStartAgain(ctx context.Context, d heldDetail, n notes.Note, away bool) (attention.Ask, bool) {
 	s.startAgainMu.Lock()
 	defer s.startAgainMu.Unlock()
 	fail := func(what string, err error) (attention.Ask, bool) {
@@ -243,13 +249,13 @@ func (s *Server) askStartAgain(ctx context.Context, d heldDetail, n notes.Note) 
 	if why := s.startAgainRefusal(ctx, was, n, place); why != "" {
 		return fail(why, nil)
 	}
-	approved := old.Status != attention.Open
+	away = away || old.Status != attention.Open
 	r := approvalRequest{target: was.Target, model: place.Model, repo: place.Repo, base: place.Branch, task: n, onTask: true, prompt: was.Prompt,
 		trigger: d.Trigger, clone: was.Clone, refile: true, again: startAgainOpen}
 	if was.RepoOpen {
 		r.repo = ""
 	}
-	if approved {
+	if away {
 		r.again = startAgainApproved
 	}
 	if d.CloneDecision != nil {
@@ -269,10 +275,10 @@ func (s *Server) askStartAgain(ctx context.Context, d heldDetail, n notes.Note) 
 	}
 	d.Options, d.Refile = c.values, true
 	was.TextHash, was.Place, was.TaskRepo = textHash(n), place, n.Repo
-	d.Shown = &was
+	d.Shown, d.TaskText = &was, taskTextOnCard(n.Body)
 	if d.OfficerTask > 0 {
 		d.Summary = officerCardSummary(r, handoffCard{}, false)
-		if approved {
+		if away {
 			d.Summary = push.CutClusters(startAgainPush+"\n"+d.Summary, push.MaxNativeBody)
 		}
 	}
@@ -285,7 +291,7 @@ func (s *Server) askStartAgain(ctx context.Context, d heldDetail, n notes.Note) 
 			s.logger.Printf("agent_dispatch: card %d: withdraw it: %v", old.ID, err)
 		}
 	}
-	if approved {
+	if away {
 		s.dispatchCardFiled(ctx, a, d)
 	} else {
 		s.noteChiefAsk(a)
@@ -295,12 +301,13 @@ func (s *Server) askStartAgain(ctx context.Context, d heldDetail, n notes.Note) 
 	return a, true
 }
 
-// What a card that replaces another says first, by whether that one was still unanswered
-// or already approved; startAgainPush is the latter on an officer's card's notification.
+// What a card that replaces another says first: startAgainOpen to an owner who is looking
+// at it, startAgainApproved to one who is not (askStartAgain's away); startAgainPush is the
+// latter on an officer's card's notification.
 const (
 	startAgainOpen     = "The task changed since you were first asked: this shows it as it is now."
-	startAgainApproved = "Not started: the task changed after you approved it. Approve it again if you still want it, as it is now."
-	startAgainPush     = "Not started: the task changed after you approved it."
+	startAgainApproved = "Not started: the task changed. Approve it again if you still want it, as it is now."
+	startAgainPush     = "Not started: the task changed."
 )
 
 // startAgainRefusal is why a new card for start v on task n, which would run at place,
@@ -352,22 +359,20 @@ func holdAudit(holdID string, d heldDetail) *attention.WithAudit {
 const (
 	taskTextLead = "Task text, which the agent is given too:\n"
 	taskTextCut  = "\n(cut here: read the whole task on its page before you approve)"
-	taskTextNone = "Task text: too long to show here. Read it on the task's page before you approve; the agent is given all of it.\n"
-	// taskTextNoneShort is taskTextNone where that has no room either.
-	taskTextNoneShort = "Task text: on the task's page.\n"
+	// taskTextUnread stands for it where the hold it is kept on could not be read.
+	taskTextUnread = "Task text: it could not be read now. Read it on the task's page before you approve; the agent is given it."
 )
 
-// taskTextOnCard is the card's section showing task body in at most room characters,
-// every line marked as the task's so that none can pass for a line of the card's. It
-// never takes more than room: with none, "", so that a long brief still gets its card.
-func taskTextOnCard(body string, room int) string {
-	body = strings.TrimSpace(body)
+// taskTextOnCard is the card's section showing task body, at most handoffCardBodyRunes
+// characters, every line marked as the task's so that none can pass for a line of the
+// card's.
+func taskTextOnCard(body string) string {
+	body = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\r", "\n"))
 	if body == "" {
 		return ""
 	}
 	var lines []string
-	left := min(room, handoffCardBodyRunes) - utf8.RuneCountInString(taskTextLead) - 1
-	cut := utf8.RuneCountInString(taskTextCut)
+	left, cut := handoffCardBodyRunes-utf8.RuneCountInString(taskTextLead), utf8.RuneCountInString(taskTextCut)
 	all := strings.Split(body, "\n")
 	for i, l := range all {
 		l = "> " + fence.Sanitize(l)
@@ -382,34 +387,52 @@ func taskTextOnCard(body string, room int) string {
 		if r := left - cut - 1; r > 20 {
 			lines = append(lines, string([]rune(l)[:min(r, utf8.RuneCountInString(l))]))
 		}
-		if len(lines) == 0 {
-			for _, none := range []string{taskTextNone, taskTextNoneShort} {
-				if utf8.RuneCountInString(none) <= room {
-					return none
-				}
-			}
-			return ""
-		}
-		return taskTextLead + strings.Join(lines, "\n") + taskTextCut + "\n"
+		return taskTextLead + strings.Join(lines, "\n") + taskTextCut
 	}
-	return taskTextLead + strings.Join(lines, "\n") + "\n"
+	return taskTextLead + strings.Join(lines, "\n")
 }
 
-// questionForAgents is ask a's question as an agent is given it (the chief that asked, or
-// a session listing the owner's queue): without the task's text a start card shows. A
-// connected source may have written that text, and it reaches an agent only inside the
-// plugin fence (task_kickoff.go); the agent reads the task with the task tools.
-func questionForAgents(a attention.Ask) string {
-	if !a.OwnerCard && a.StepUp == nil {
-		return a.Question
+// ---------------------------------------------------------------------------
+// 🔴 THE TASK'S TEXT IS NEVER IN AN ASK'S QUESTION. A question is given back to agents: to
+// the chief that asked (its delivered answer, attention_wait), and to any session that
+// lists the queue (attention_list). A connected source may have written the task, and its
+// words reach an agent only inside the plugin fence (task_kickoff.go). So the text has a
+// field of its own — an approval card's on its hold (heldDetail.TaskText), a confirmation
+// card's on the card (attention.StepUpCard.TaskText) — and is put beside the question
+// only where a card is drawn for its owner: withTaskText, and the step-up card's own
+// drawing. TestTheTasksTextIsReadOnlyForItsOwner holds the readers to that list.
+// ---------------------------------------------------------------------------
+
+// taskTextOf is the task's text approval card a shows its owner, "" for none.
+func (s *Server) taskTextOf(ctx context.Context, a attention.Ask) string {
+	st := s.hostDispatches()
+	if st == nil || !a.OwnerCard || !slices.Contains(a.Options, declineLabel) {
+		return ""
 	}
-	before, rest, ok := strings.Cut(a.Question, taskTextLead)
-	if !ok {
-		return a.Question
+	h, found, _ := cachedHold(ctx, a.ID)
+	if !found {
+		if requestOwner(ctx) != a.Owner {
+			ctx = s.attentionPrincipal(ctx, a.Owner) // a team's card, which its reader may read
+		}
+		var err error
+		if h, err = st.CardHoldByAsk(ctx, a.ID); errors.Is(err, plugins.ErrHoldNotFound) {
+			return ""
+		} else if err != nil {
+			return taskTextUnread
+		}
 	}
-	for strings.HasPrefix(rest, "> ") {
-		_, rest, _ = strings.Cut(rest, "\n")
+	var d heldDetail
+	if json.Unmarshal(h.Detail, &d) != nil {
+		return taskTextUnread
 	}
-	rest = strings.TrimPrefix(rest, strings.TrimPrefix(taskTextCut, "\n")+"\n")
-	return before + "Task text: shown to your owner here; read it with the task tools.\n" + rest
+	return d.TaskText
+}
+
+// withTaskText is ask a for a page that draws it for its owner: its question, and the
+// task's text after it. Never for an agent, and never stored.
+func (s *Server) withTaskText(ctx context.Context, a attention.Ask) attention.Ask {
+	if text := s.taskTextOf(ctx, a); text != "" {
+		a.Question += "\n\n" + text
+	}
+	return a
 }

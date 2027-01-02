@@ -392,10 +392,13 @@ func TestAHandOffWithATargetFilesTheCardWithNoChiefTurn(t *testing.T) {
 			}
 			for _, want := range []string{"Marketing officer (Example) filed this task and handed it off for an agent to do",
 				"needs a shell on a host with the capture tool", "Task: #" + strconv.FormatInt(n.ID, 10) + " officer-task-fixture direct",
-				"Task text, which the agent is given too:\n> take captures", "filed task #" + strconv.FormatInt(n.ID, 10) + " and handed it off for an agent to do"} {
+				"filed task #" + strconv.FormatInt(n.ID, 10) + " and handed it off for an agent to do"} {
 				if !strings.Contains(card.Question, want) {
 					t.Errorf("the card lacks %q:\n%s", want, card.Question)
 				}
+			}
+			if got := w.srv.withTaskText(w.asOwner, card).Question; !strings.Contains(got, "Task text, which the agent is given too:\n> take captures") {
+				t.Errorf("the card does not show its owner the task's text:\n%s", got)
 			}
 			if w.allReservations(t) != before || len(w.m.spawnCalls()) != 0 {
 				t.Fatal("the hand-off reserved or spawned before the owner's answer")

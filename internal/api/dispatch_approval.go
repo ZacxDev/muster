@@ -319,21 +319,16 @@ func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string,
 	} else {
 		b.WriteString("Task: none\n")
 	}
-	brief := ""
 	switch {
 	case strings.TrimSpace(r.prompt) == "":
-		brief = "\nBrief: none (the agent is given the task's text)."
+		b.WriteString("\nBrief: none (the agent is given the task's text).")
 	case r.handoff != "":
-		brief = "\nmuster's brief — what the agent is told first, exactly as shown; the task follows it:\n" + r.prompt
+		b.WriteString("\nmuster's brief — what the agent is told first, exactly as shown; the task follows it:\n" + r.prompt)
 	default:
-		brief = "\nThe chief's brief — what the agent is told, exactly as shown:\n" + r.prompt
+		b.WriteString("\nThe chief's brief — what the agent is told, exactly as shown:\n" + r.prompt)
 	}
-	// The task's own text, which the agent is given too: as much as the brief, which is
-	// never cut, leaves room for. The card binds all of it (shownStart, handoffCard).
-	if r.onTask && !r.typed {
-		b.WriteString(taskTextOnCard(r.task.Body, attention.MaxQuestionRunes-utf8.RuneCountInString(b.String())-utf8.RuneCountInString(brief)))
-	}
-	b.WriteString(brief)
+	// The task's own text is NOT here: the card shows it from its hold
+	// (heldDetail.TaskText, withTaskText), which binds all of it (shownStart, handoffCard).
 	q := b.String()
 	if n := utf8.RuneCountInString(q); n > attention.MaxQuestionRunes {
 		return "", fmt.Sprintf(agentDispatchApproveTooLong, attention.MaxQuestionRunes, n)
