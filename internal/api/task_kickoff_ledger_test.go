@@ -113,7 +113,7 @@ var expectedTaskTextReaders = map[string]string{
 	"stepUpTaskWhere":       "the confirmation card of a write to an outside tracker's task: its title, shown to the owner; the session is answered the card's id only",
 	"heldTaskShown":         kickoffViaHelper, // dispatch_request's answer: the task the agent would be given, for the session to show its owner
 	"heldTaskOnCard":        "a confirmation card on the owner's phone, shown to a person",
-	"hashOf":                "hashes a start's task (shownStart) to compare it with the one the card showed; the text is never sent",
+	"textHash":              "hashes a start's task (shownStart) to compare it with the one the card showed; the text is never sent",
 	"handoffTaskHash":       "hashes a hand-off card's task to compare it with the one the card showed; the text is never sent",
 }
 

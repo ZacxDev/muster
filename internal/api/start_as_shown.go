@@ -15,6 +15,7 @@ import (
 	"github.com/ZacxDev/muster/internal/fence"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/push"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -25,14 +26,18 @@ import (
 // is also given the TASK's text, read as it starts. The card showed the task's title
 // alone, and nothing bound the rest: a task edited after the card was raised started an
 // agent on words its owner never saw. Now the card shows the task's text
-// (taskTextOnCard), its hold keeps a hash of everything the agent is given from the
-// task (shownStart.hash), and a start whose task no longer matches is not made:
+// (taskTextOnCard), its hold keeps what was shown (shownStart), and a start that would
+// differ from it is not made:
 //
 //   - at the tap (shownStartRefusal): nothing is recorded, the card is withdrawn and a
-//     new one shows the task as it is now, WITHOUT A NOTIFICATION;
+//     new one shows the task as it is now, WITHOUT A NOTIFICATION: they are looking at it;
 //   - at the chief's completing call, under the reservation's lock, on the read the
 //     agent's first message is built from (shownChanged): the same, for an edit made
-//     after the tap.
+//     after the tap, but WITH a notification: the owner approved it and believes it runs.
+//
+// 🔴 ONE FUNCTION SAYS WHERE AN AGENT STARTS (startPlaceOf): the card prints its answer,
+// the start runs it, and the two are compared field by field. A card never works the
+// repository, branch or model out for itself.
 //
 // 🔴 WHAT COUNTS IS WHAT THE AGENT IS GIVEN OR THE CARD SHOWED: the title, the text and
 // the repository; for an agent in the cloud also the branch and model it would take from
@@ -41,48 +46,72 @@ import (
 // An officer's hand-off card had its own such check already (handoffCard.TaskHash).
 // ---------------------------------------------------------------------------
 
-// shownStart is the start an approval card on a task showed: kept on its hold, so that
-// muster can show it again when the task changes.
+// startPlace is where a start runs: its repository, branch and model.
+type startPlace struct {
+	Repo   string `json:"repo,omitempty"`
+	Branch string `json:"branch,omitempty"`
+	Model  string `json:"model,omitempty"`
+}
+
+// startPlaceOf is where a start on task n runs, for a call naming target, repo, base and
+// model ("" for what it does not name): THE one rule. An agent in the cloud takes from the
+// task what the call leaves out, its model by the catalogue's name for it; one on a host
+// takes the repository alone.
+func (s *Server) startPlaceOf(ctx context.Context, target, repo, base, model string, n notes.Note) startPlace {
+	p := startPlace{Repo: firstNonBlank(repo, n.Repo), Branch: base, Model: model}
+	if _, host := parseHostTarget(target); host {
+		return p
+	}
+	p.Branch = firstNonBlank(base, n.RepoBranch)
+	if target == "pod/gateway" && model == "" {
+		p.Model = n.Model
+		if r, ok := s.taskModelResolution(ctx, agents.KindGateway, "", n.Model); ok && r.Refusal == "" {
+			p.Model = r.Model
+		}
+	}
+	return p
+}
+
+// shownStart is the start an approval card on a task, or a session's hold, showed: kept on
+// its hold, so that the start can be held to it, and shown again when the task changes.
 type shownStart struct {
 	TaskID int64  `json:"task_id"`
-	Hash   string `json:"hash"`
 	Target string `json:"target"`
-	// Model and Base are the CALL's ("" when the task's are used).
-	Model string `json:"model,omitempty"`
-	Base  string `json:"base,omitempty"`
-	// Repo is the repository shown, TaskRepo the one the task named.
-	Repo     string `json:"repo,omitempty"`
+	// TextHash is the task's title and text; Place what was shown of the rest.
+	TextHash string     `json:"text_hash"`
+	Place    startPlace `json:"place"`
+	// Call is what the CALL named itself, "" where it left it to the task.
+	Call startPlace `json:"call"`
+	// TaskRepo is the repository the task named, and RepoOpen that the card asked its
+	// owner for one.
 	TaskRepo string `json:"task_repo,omitempty"`
+	RepoOpen bool   `json:"repo_open,omitempty"`
 	Prompt   string `json:"prompt,omitempty"`
 	Clone    string `json:"clone,omitempty"`
 }
 
-// taskStartPlace is the branch and model a start on target with the call's base and
-// model takes, n's own where the call names none: only a cloud agent takes n's.
-func taskStartPlace(target, base, model string, n notes.Note) (string, string) {
-	if _, host := parseHostTarget(target); host {
-		return base, model
-	}
-	if target == "pod/gateway" {
-		model = firstNonBlank(model, n.Model)
-	}
-	return firstNonBlank(base, n.RepoBranch), model
-}
-
-// hashOf is the hash of what an agent started as v is given from task n.
-func (v shownStart) hashOf(n notes.Note) string {
-	branch, model := taskStartPlace(v.Target, v.Base, v.Model, n)
-	raw, _ := json.Marshal([]string{n.Title, n.Body, strings.ToLower(strings.TrimSpace(n.Repo)), branch, model})
+// textHash is the hash of task n's title and text.
+func textHash(n notes.Note) string {
+	raw, _ := json.Marshal([]string{n.Title, n.Body})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
 
-// shownStartOf is request r, a start on a task, as its card shows it.
-func shownStartOf(in agentDispatchIn, r approvalRequest) *shownStart {
-	v := shownStart{TaskID: r.task.ID, Target: r.target, Model: in.Model, Base: in.Base, Repo: r.repo, TaskRepo: r.task.Repo,
-		Prompt: r.prompt, Clone: r.clone}
-	v.Hash = v.hashOf(r.task)
-	return &v
+// placeNow is where v's call would start on task n.
+func (s *Server) placeNow(ctx context.Context, v shownStart, n notes.Note) startPlace {
+	return s.startPlaceOf(ctx, v.Target, v.Call.Repo, v.Call.Branch, v.Call.Model, n)
+}
+
+// disagrees reports whether task n has come to name a repository that is not the one v's
+// call, or its owner's choice on the card, names: no card can settle that.
+func (v shownStart) disagrees(n notes.Note) bool {
+	return n.Repo != "" && !strings.EqualFold(n.Repo, v.TaskRepo) && (v.RepoOpen || (v.Call.Repo != "" && !strings.EqualFold(n.Repo, v.Call.Repo)))
+}
+
+// differs reports whether a start on task n, running at run, is not the one v showed.
+func (v shownStart) differs(n notes.Note, run startPlace) bool {
+	return textHash(n) != v.TextHash || v.disagrees(n) || run.Branch != v.Place.Branch || run.Model != v.Place.Model ||
+		(!v.RepoOpen && !strings.EqualFold(run.Repo, v.Place.Repo))
 }
 
 // errTaskNotAsShown: the task is not the one the approved card showed.
@@ -93,7 +122,9 @@ var errTaskNotAsShown = errors.New("the task changed since its start was approve
 //
 // A card raised before this was kept has nothing to compare: it holds only for a task
 // not touched since.
-func shownChanged(c heldCompletion, n notes.Note) error {
+//
+// run is where the start is about to run (startPlaceOf).
+func shownChanged(c heldCompletion, n notes.Note, run startPlace) error {
 	d := c.detail
 	switch {
 	case !c.approvedByTap():
@@ -108,7 +139,7 @@ func shownChanged(c heldCompletion, n notes.Note) error {
 			return errTaskNotAsShown
 		}
 		return nil
-	case d.Shown.hashOf(n) != d.Shown.Hash:
+	case d.Shown.differs(n, run):
 		return errTaskNotAsShown
 	}
 	return nil
@@ -145,9 +176,12 @@ func (s *Server) shownStartRefusal(ctx context.Context, id int64, answer string,
 	if heldDeclines(d, a.Options, answer) || want == changeRepoLabel || (!slices.Contains(a.Options, want) && d.Blanks[0] != blankRepo) {
 		return nil
 	}
-	octx := s.attentionPrincipal(ctx, a.Owner) // a team member may be the one answering
+	octx := ctx
+	if requestOwner(ctx) != a.Owner {
+		octx = s.attentionPrincipal(ctx, a.Owner) // a team's card, answered by a member
+	}
 	n, err := s.ext.Notes.Get(octx, d.Shown.TaskID)
-	if err != nil || d.Shown.hashOf(n) == d.Shown.Hash {
+	if err != nil || !d.Shown.differs(n, s.placeNow(octx, *d.Shown, n)) {
 		return nil
 	}
 	if _, ok := s.askStartAgain(octx, d, n); !ok {
@@ -170,11 +204,12 @@ func (s *Server) startAgainAnswer(ctx context.Context, c heldCompletion, n notes
 
 // askStartAgain replaces approval card d.AskID, whose task changed, with one showing task
 // n as it is now: the same request under the same request_key and held hash, on a new
-// hold, so only the new card's answer can start it. It sends NO notification: the first
-// card did. ctx acts as the card's owner.
+// hold, so only the new card's answer can start it. It sends NO notification when the first
+// card is still open, and one when that was answered: its owner believes the work started.
+// ctx acts as the card's owner.
 //
-// ok is false, with nothing changed, when the request itself would differ: the task now
-// names another repository than the one the host's clone, or the chief, was chosen for.
+// 🔴 ok IS FALSE, WITH NOTHING CHANGED, WHEN THE NEW CARD COULD NOT BE COMPLETED
+// (startAgainRefusal): the chief is then told to ask again, by its own call.
 func (s *Server) askStartAgain(ctx context.Context, d heldDetail, n notes.Note) (attention.Ask, bool) {
 	s.startAgainMu.Lock()
 	defer s.startAgainMu.Unlock()
@@ -204,15 +239,19 @@ func (s *Server) askStartAgain(ctx context.Context, d heldDetail, n notes.Note) 
 		return fail("read its chief", err)
 	}
 	was := *d.Shown
-	repo := was.Repo
-	if !strings.EqualFold(n.Repo, was.TaskRepo) {
-		if _, host := parseHostTarget(was.Target); host || d.Blanks[0] == blankRepo || !strings.EqualFold(was.Repo, was.TaskRepo) {
-			return fail("its repository changed", nil)
-		}
-		repo = n.Repo
+	place := s.placeNow(ctx, was, n)
+	if why := s.startAgainRefusal(ctx, was, n, place); why != "" {
+		return fail(why, nil)
 	}
-	r := approvalRequest{target: was.Target, model: was.Model, repo: repo, base: was.Base, task: n, onTask: true, prompt: was.Prompt,
-		trigger: d.Trigger, clone: was.Clone, refile: true, again: true}
+	approved := old.Status != attention.Open
+	r := approvalRequest{target: was.Target, model: place.Model, repo: place.Repo, base: place.Branch, task: n, onTask: true, prompt: was.Prompt,
+		trigger: d.Trigger, clone: was.Clone, refile: true, again: startAgainOpen}
+	if was.RepoOpen {
+		r.repo = ""
+	}
+	if approved {
+		r.again = startAgainApproved
+	}
 	if d.CloneDecision != nil {
 		r.decision = *d.CloneDecision
 	}
@@ -229,9 +268,13 @@ func (s *Server) askStartAgain(ctx context.Context, d heldDetail, n notes.Note) 
 		return fail("mint a hold", err)
 	}
 	d.Options, d.Refile = c.values, true
-	d.Shown = shownStartOf(agentDispatchIn{Model: was.Model, Base: was.Base}, r)
+	was.TextHash, was.Place, was.TaskRepo = textHash(n), place, n.Repo
+	d.Shown = &was
 	if d.OfficerTask > 0 {
 		d.Summary = officerCardSummary(r, handoffCard{}, false)
+		if approved {
+			d.Summary = push.CutClusters(startAgainPush+"\n"+d.Summary, push.MaxNativeBody)
+		}
 	}
 	a, err := s.fileHeldCard(ctx, chief, c.question, c.labels, old.AskedSession, holdID, d)
 	if err != nil {
@@ -242,10 +285,49 @@ func (s *Server) askStartAgain(ctx context.Context, d heldDetail, n notes.Note) 
 			s.logger.Printf("agent_dispatch: card %d: withdraw it: %v", old.ID, err)
 		}
 	}
-	s.noteChiefAsk(a)
-	s.attentionChanged(a.Owner, attentionAskKey(a.ID))
+	if approved {
+		s.dispatchCardFiled(ctx, a, d)
+	} else {
+		s.noteChiefAsk(a)
+		s.attentionChanged(a.Owner, attentionAskKey(a.ID))
+	}
 	s.logger.Printf("agent_dispatch: task %d changed: card %d replaced by %d", n.ID, old.ID, a.ID)
 	return a, true
+}
+
+// What a card that replaces another says first, by whether that one was still unanswered
+// or already approved; startAgainPush is the latter on an officer's card's notification.
+const (
+	startAgainOpen     = "The task changed since you were first asked: this shows it as it is now."
+	startAgainApproved = "Not started: the task changed after you approved it. Approve it again if you still want it, as it is now."
+	startAgainPush     = "Not started: the task changed after you approved it."
+)
+
+// startAgainRefusal is why a new card for start v on task n, which would run at place,
+// could not be completed, "" when it could: what agent_dispatch would refuse the approved
+// call for.
+func (s *Server) startAgainRefusal(ctx context.Context, v shownStart, n notes.Note, place startPlace) string {
+	t, host := parseHostTarget(v.Target)
+	switch {
+	case v.disagrees(n):
+		return "the task names another repository than the call"
+	case host && !v.RepoOpen && !strings.EqualFold(place.Repo, v.Place.Repo):
+		return "the clone on " + t.Host + " was settled for another repository"
+	case notes.IsGated(n.Tags):
+		return "the task is gated"
+	}
+	if why, err := s.chiefDispatchTaskRefusal(ctx, n.OwnerID, n, true); err != nil || why != "" {
+		return "the task takes no start: " + why
+	}
+	if v.Target == "pod/gateway" {
+		if r, ok := s.taskModelResolution(ctx, agents.KindGateway, v.Call.Model, n.Model); ok && r.Refusal != "" {
+			return "the task's model: " + r.Refusal
+		}
+	}
+	if place.Repo != "" && !v.RepoOpen {
+		return s.connectedRepo(ctx, place.Repo)
+	}
+	return ""
 }
 
 // fileHeldCard is raiseHeldCard for a card that takes another's place: in the chat that
@@ -271,10 +353,13 @@ const (
 	taskTextLead = "Task text, which the agent is given too:\n"
 	taskTextCut  = "\n(cut here: read the whole task on its page before you approve)"
 	taskTextNone = "Task text: too long to show here. Read it on the task's page before you approve; the agent is given all of it.\n"
+	// taskTextNoneShort is taskTextNone where that has no room either.
+	taskTextNoneShort = "Task text: on the task's page.\n"
 )
 
 // taskTextOnCard is the card's section showing task body in at most room characters,
-// every line marked as the task's so that none can pass for a line of the card's.
+// every line marked as the task's so that none can pass for a line of the card's. It
+// never takes more than room: with none, "", so that a long brief still gets its card.
 func taskTextOnCard(body string, room int) string {
 	body = strings.TrimSpace(body)
 	if body == "" {
@@ -298,9 +383,33 @@ func taskTextOnCard(body string, room int) string {
 			lines = append(lines, string([]rune(l)[:min(r, utf8.RuneCountInString(l))]))
 		}
 		if len(lines) == 0 {
-			return taskTextNone
+			for _, none := range []string{taskTextNone, taskTextNoneShort} {
+				if utf8.RuneCountInString(none) <= room {
+					return none
+				}
+			}
+			return ""
 		}
 		return taskTextLead + strings.Join(lines, "\n") + taskTextCut + "\n"
 	}
 	return taskTextLead + strings.Join(lines, "\n") + "\n"
+}
+
+// questionForAgents is ask a's question as an agent is given it (the chief that asked, or
+// a session listing the owner's queue): without the task's text a start card shows. A
+// connected source may have written that text, and it reaches an agent only inside the
+// plugin fence (task_kickoff.go); the agent reads the task with the task tools.
+func questionForAgents(a attention.Ask) string {
+	if !a.OwnerCard && a.StepUp == nil {
+		return a.Question
+	}
+	before, rest, ok := strings.Cut(a.Question, taskTextLead)
+	if !ok {
+		return a.Question
+	}
+	for strings.HasPrefix(rest, "> ") {
+		_, rest, _ = strings.Cut(rest, "\n")
+	}
+	rest = strings.TrimPrefix(rest, strings.TrimPrefix(taskTextCut, "\n")+"\n")
+	return before + "Task text: shown to your owner here; read it with the task tools.\n" + rest
 }

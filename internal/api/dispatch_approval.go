@@ -242,7 +242,8 @@ type approvalRequest struct {
 	// chief asked for it, the brief is muster's, and the card shows the task's text.
 	handoff string
 	// again: the card takes the place of one whose task changed (start_as_shown.go).
-	again bool
+	// It is the sentence that says so (startAgainOpen, startAgainApproved).
+	again string
 }
 
 // repoChangeable reports whether the request's repository is the chief's to
@@ -264,6 +265,9 @@ const handoffCardBodyRunes = 1500
 func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string, string) {
 	one := func(v string) string { return fence.Sanitize(strings.TrimSpace(v)) }
 	var b strings.Builder
+	if r.again == startAgainApproved {
+		b.WriteString(r.again + "\n") // first: its notification shows the first line
+	}
 	switch {
 	case r.typed:
 		b.WriteString("Which clone should this agent start in? You asked your chief for it in its chat, and the repository has " +
@@ -274,23 +278,18 @@ func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string,
 	default:
 		b.WriteString(approvalCardLead + "\n")
 	}
-	if r.again {
-		b.WriteString("The task changed since you were first asked: this shows it as it is now.\n")
+	if r.again == startAgainOpen {
+		b.WriteString(r.again + "\n")
 	}
 	if r.trigger != "" && r.handoff == "" {
 		b.WriteString("Your chief asked for this while handling " + r.trigger + ".\n")
-	}
-	// The branch and model the agent takes from the task are shown as the call's are.
-	base, model := r.base, r.model
-	if r.onTask {
-		base, model = taskStartPlace(r.target, base, model, r.task)
 	}
 	where := one(r.target)
 	if l := dispatchTargetLabel(r.target); l != r.target {
 		where = one(l) + " (" + where + ")"
 	}
 	b.WriteString("On: " + where)
-	if m := dispatchModelName(model); m != "" {
+	if m := dispatchModelName(r.model); m != "" {
 		b.WriteString(", model " + one(m))
 	}
 	b.WriteString("\n")
@@ -308,8 +307,8 @@ func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string,
 	case r.clone != "":
 		b.WriteString("Clone: " + one(r.clone) + "\n")
 	}
-	if base != "" {
-		b.WriteString("Base branch: " + one(base) + "\n")
+	if r.base != "" {
+		b.WriteString("Base branch: " + one(r.base) + "\n")
 	}
 	if r.onTask {
 		title := r.task.Title

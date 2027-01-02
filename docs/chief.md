@@ -1111,17 +1111,21 @@ and is not counted again; past either, the chief is told why and nothing is
 asked. What the card says started the turn is recorded when the turn begins, by
 the door that starts it, so it is always the turn the chief is in.
 
-**What you approve is the task the card showed.** The agent is given the task's
-text as well as the brief, so an approval holds only for the task as it was when the
-card was raised: its title, its whole text (the part the card had no room for
-included) and its repository, and, for an agent in the cloud, the branch and model it
-takes from the task. If any of those changed, **nothing starts**. The card is replaced
-by one that shows the task as it is now, with no second notification, and only your
-answer to that one counts. This is checked when you tap, and again at the moment of
-the start. A new status, label or comment changes nothing. If the task now names
-another repository, muster cannot always ask by itself: the chief is then told to ask
-you again. An agent can still read the task again while it works, so an edit made
-after the start reaches it.
+**What you approve is the start the card showed.** The agent is given the task's text
+as well as the brief, so an approval holds only for the task as it was when the card was
+raised: its title and its whole text (the part the card had no room for included), and
+where the agent runs: the repository and, in the cloud, the branch and model, whether
+the chief's call or the task names them. If any of those would differ, **nothing
+starts**, and a new card shows the start as it is now; only your answer to that one
+counts. This is checked when you tap, and again at the moment of the start. A change
+found as you tap sends no second notification. One made after you approved does, once,
+and the card says first that the work did not start. A new status, label or comment
+changes nothing. When no card could settle it (the task now names another repository
+than the chief's call, say) the chief is told to ask you again.
+
+The task's text stays on your card: the chief that asked is given your answer and its own
+question without it. An agent can still read the task again while it works, so an edit
+made after the start reaches it.
 
 **A card expires with its hold.** A dispatch card (a host, model, repository,
 clone or approval card) can be answered for **24 hours**. When its hold lapses

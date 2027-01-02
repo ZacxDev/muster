@@ -676,7 +676,7 @@ func (s *Server) requestHold(ctx context.Context, d dispatchDoor, owner int64, i
 		h.ModelInput = mr.Input // the value as given, beside the id it resolved to
 	}
 	h.ModelFromTask = fromTask
-	h.Shown = heldShown(h, task)
+	h.Shown = s.heldShown(ctx, h, task)
 	hold, err := s.ext.ChiefDispatch.FileDispatchHold(ctx, h.detail())
 	if err != nil {
 		s.logger.Printf("dispatch_request: file the hold: %v", err)
@@ -701,7 +701,7 @@ func (s *Server) holdAnswer(ctx context.Context, hold plugins.DispatchHold, h he
 		out["task_id"] = h.TaskID
 	}
 	if h.Shown != nil {
-		out["task_shown"] = heldTaskShown(h, n)
+		out["task_shown"] = heldTaskShown(n, h.Shown.Place)
 		out["next"] = "Nothing has started. Show your owner the task (task_shown), which the agent is given too, and call dispatch_approve{hold_id: " +
 			strconv.Quote(hold.ID) + "} to start exactly this, once, before expires_at. If the task changes first, nothing starts and you are given it again."
 	}
@@ -860,8 +860,8 @@ func (s *Server) approveHold(ctx context.Context, d dispatchDoor, owner int64, i
 	}
 	addPlacement(detail, h)
 	var (
-		task      notes.Note
-		taskModel string
+		task notes.Note
+		run  startPlace // where it runs, as it was shown (startPlaceOf)
 	)
 	// 🔴 UNDER THE OWNER'S RESERVATION LOCK: the hold is still open (single use,
 	// expiry — the decision, not the sentence above), and the task still takes
@@ -896,10 +896,10 @@ func (s *Server) approveHold(ctx context.Context, d dispatchDoor, owner int64, i
 			if tm.Refusal != "" {
 				return errTaskDispatch(fmt.Sprintf(dispatchApproveChanged, id, "the task's model: "+tm.Refusal))
 			}
-			taskModel = tm.Model
 			recordDispatchModel(detail, tm)
 		}
-		if err := heldTaskChanged(h, now, n); err != nil {
+		run = s.heldPlace(ctx, h, n)
+		if err := heldTaskChanged(h, now, n, run); err != nil {
 			return err
 		}
 		task = n
@@ -956,16 +956,7 @@ func (s *Server) approveHold(ctx context.Context, d dispatchDoor, owner int64, i
 	p := dispatchParams{Kind: kind, Repo: h.Repo, RepoBranch: h.Base, Model: h.Model, Kickoff: true, TrackOutcome: true,
 		DispatchedBy: s.ownersChiefID(ctx), WorkerPool: h.WorkerPool, CCAccount: h.CCAccount}
 	if onTask {
-		if task.Repo == "" {
-			task.Repo = h.Repo
-		}
-		p.Repo, p.RepoBranch = task.Repo, task.RepoBranch
-		if h.Base != "" {
-			p.RepoBranch = h.Base
-		}
-		if h.Model == "" {
-			p.Model = taskModel
-		}
+		p.Repo, p.RepoBranch, p.Model = run.Repo, run.Branch, run.Model
 		// The task's text through the one rule (task_kickoff.go).
 		p.NoteText = taskKickoffText(task) + d.taskRules()
 		if h.Prompt != "" {

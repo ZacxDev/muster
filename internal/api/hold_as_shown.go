@@ -28,22 +28,23 @@ import (
 // press.
 
 // heldShown is what hold h, on task n, binds: nil for a door that is not a session's.
-func heldShown(h heldDispatch, n notes.Note) *shownStart {
+func (s *Server) heldShown(ctx context.Context, h heldDispatch, n notes.Note) *shownStart {
 	if h.Door != heldDoorMCP || h.TaskID <= 0 {
 		return nil
 	}
-	return shownStartOf(agentDispatchIn{Model: h.Model, Base: h.Base}, approvalRequest{target: h.Target, task: n,
-		repo: firstNonBlank(h.Repo, n.Repo)})
+	v := &shownStart{TaskID: h.TaskID, Target: h.Target, TextHash: textHash(n), TaskRepo: n.Repo, Call: startPlace{Repo: h.Repo, Branch: h.Base, Model: h.Model}}
+	v.Place = s.placeNow(ctx, *v, n)
+	return v
 }
 
-// heldTaskChanged is the refusal of held start h (its hold row) when task n is not as it
-// was held, nil otherwise: the ONE check, read under the reservation's lock (the read
-// the agent's first message is built from).
-func heldTaskChanged(h heldDispatch, hold plugins.DispatchHold, n notes.Note) error {
+// heldTaskChanged is the refusal of held start h (its hold row), about to run at run, when
+// task n is not as it was held, nil otherwise: the ONE check, read under the
+// reservation's lock (the read the agent's first message is built from).
+func heldTaskChanged(h heldDispatch, hold plugins.DispatchHold, n notes.Note, run startPlace) error {
 	switch {
 	case h.TaskHash != "" && handoffTaskHash(n) != h.TaskHash:
 		return errTaskDispatch(heldTaskChangedSentence)
-	case h.Shown != nil && h.Shown.hashOf(n) != h.Shown.Hash,
+	case h.Shown != nil && h.Shown.differs(n, run),
 		// Held before this was recorded: it holds only for a task not touched since.
 		h.Shown == nil && h.Door == heldDoorMCP && n.UpdatedAt.After(hold.At):
 		return errTaskNotAsShown
@@ -51,36 +52,41 @@ func heldTaskChanged(h heldDispatch, hold plugins.DispatchHold, n notes.Note) er
 	return nil
 }
 
+// heldPlace is where held start h runs on task n.
+func (s *Server) heldPlace(ctx context.Context, h heldDispatch, n notes.Note) startPlace {
+	return s.startPlaceOf(ctx, h.Target, h.Repo, h.Base, h.Model, n)
+}
+
 // heldTaskShownMax bounds the task text dispatch_request hands back.
 const heldTaskShownMax = 8 << 10
 
-// heldTaskShown is task n as dispatch_request hands it to the session, to show its owner:
+// heldTaskShown is task n, for a start at place, as dispatch_request hands it to the session, to show its owner:
 // its text through the one rule (a plugin's fenced).
-func heldTaskShown(h heldDispatch, n notes.Note) string {
+func heldTaskShown(n notes.Note, place startPlace) string {
 	head := "Task #" + strconv.FormatInt(n.ID, 10)
 	if _, plugin := pluginTaskOrigin(n); !plugin && n.Title != "" {
 		head += ": " + fence.Sanitize(fence.Cut(n.Title, 200))
 	}
-	return taskKickoffTextWithin(n, head+"\n"+heldPlaceLines(h, n)+"\n", heldTaskShownMax, "\n[cut: the task is longer; the agent is given all of it]")
+	return taskKickoffTextWithin(n, head+"\n"+heldPlaceLines(place)+"\n", heldTaskShownMax, "\n[cut: the task is longer; the agent is given all of it]")
 }
 
-// heldPlaceLines is the repository and branch held start h works in, one line each.
-func heldPlaceLines(h heldDispatch, n notes.Note) string {
+// heldPlaceLines is the repository and branch of place, one line each.
+func heldPlaceLines(place startPlace) string {
 	out := ""
-	if repo := firstNonBlank(h.Repo, n.Repo); repo != "" {
-		out += "Repository: " + fence.Sanitize(repo) + "\n"
+	if place.Repo != "" {
+		out += "Repository: " + fence.Sanitize(place.Repo) + "\n"
 	}
-	if branch, _ := taskStartPlace(h.Target, h.Base, h.Model, n); branch != "" {
-		out += "Base branch: " + fence.Sanitize(branch) + "\n"
+	if place.Branch != "" {
+		out += "Base branch: " + fence.Sanitize(place.Branch) + "\n"
 	}
 	return out
 }
 
-// heldTaskOnCard is task n on a confirmation card for held start h, in at most room
+// heldTaskOnCard is task n on a confirmation card for a start at place, in at most room
 // characters.
-func heldTaskOnCard(h heldDispatch, n notes.Note, room int) string {
+func heldTaskOnCard(n notes.Note, place startPlace, room int) string {
 	title := firstNonBlank(strings.TrimSpace(n.Title), firstLine(strings.TrimSpace(n.Body)))
-	head := "\n\nTask #" + strconv.FormatInt(n.ID, 10) + ": " + fence.Sanitize(fence.Cut(title, 120)) + "\n" + heldPlaceLines(h, n)
+	head := "\n\nTask #" + strconv.FormatInt(n.ID, 10) + ": " + fence.Sanitize(fence.Cut(title, 120)) + "\n" + heldPlaceLines(place)
 	return strings.TrimSuffix(head+taskTextOnCard(n.Body, room-utf8.RuneCountInString(head)), "\n")
 }
 
@@ -144,12 +150,16 @@ func (s *Server) readSessionHold(ctx context.Context, args string) (hold plugins
 // confirmation card never shows a task other than the one that was held.
 func (s *Server) heldTaskMoved(ctx context.Context, c toolCaller, args string) string {
 	hold, h, n, ok := s.readSessionHold(ctx, args)
-	if !ok || !hold.Open() || h.Door != heldDoorMCP || n.ID <= 0 || heldTaskChanged(h, hold, n) == nil {
+	if !ok || !hold.Open() || h.Door != heldDoorMCP || n.ID <= 0 || heldTaskChanged(h, hold, n, s.heldPlace(ctx, h, n)) == nil {
 		return ""
 	}
 	owner, bad := s.dispatchHoldCaller(ctx, c, dispatchApproveTool)
 	if bad != "" {
 		return bad
+	}
+	// A session that owes a route's answer holds nothing, as with both verbs.
+	if why := s.sessionMidRoute(ctx, c); why != "" {
+		return why
 	}
 	return s.holdAgain(ctx, mcpDispatchDoor(c), owner, h)
 }
@@ -177,10 +187,11 @@ func (s *Server) stepUpHoldSummary(ctx context.Context, args string) (string, bo
 	if n.ID <= 0 {
 		return sum + stepUpPromptBlock(h.Prompt, stepUpPromptShown), true
 	}
-	if errors.Is(heldTaskChanged(h, hold, n), errTaskNotAsShown) {
+	place := s.heldPlace(ctx, h, n)
+	if errors.Is(heldTaskChanged(h, hold, n, place), errTaskNotAsShown) {
 		return "", false
 	}
 	prompt := stepUpPromptBlock(h.Prompt, stepUpTaskPromptShown)
 	room := attention.MaxStepUpPreviewRunes - utf8.RuneCountInString(stepUpHeldLead+sum+prompt)
-	return sum + heldTaskOnCard(h, n, room) + prompt, true
+	return sum + heldTaskOnCard(n, place, room) + prompt, true
 }

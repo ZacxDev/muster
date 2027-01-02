@@ -135,7 +135,7 @@ func renderAttentionAnswer(a attention.Ask) string {
 		"answer, relayed by muster: act on the answer now. It is delivered once; you do not need to call attention_wait for it." +
 		proposalDeliveryLine(a)
 	lines := []string{"question:"}
-	for _, l := range strings.Split(a.Question, "\n") {
+	for _, l := range strings.Split(questionForAgents(a), "\n") {
 		lines = append(lines, "  "+fence.Sanitize(l))
 	}
 	lines = append(lines, "answer:")

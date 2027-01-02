@@ -473,6 +473,21 @@ func (s *Server) fileHeldDispatch(ctx context.Context, a agents.Agent, in agentD
 		}
 		req.trigger = trigger
 	}
+	// A start on a task is shown, and kept, as what would run (startPlaceOf).
+	var shown *shownStart
+	if approval && req.onTask && !req.typed {
+		call := startPlace{Repo: in.Repo, Branch: in.Base, Model: in.Model}
+		if repoBlankOf(in.Repo) {
+			call.Repo = ""
+		}
+		shown = &shownStart{TaskID: req.task.ID, Target: req.target, TextHash: textHash(req.task), Call: call, TaskRepo: req.task.Repo,
+			RepoOpen: slices.Contains(blanks, blankRepo), Prompt: req.prompt, Clone: req.clone}
+		shown.Place = s.placeNow(ctx, *shown, req.task)
+		req.base, req.model = shown.Place.Branch, shown.Place.Model
+		if !shown.RepoOpen && !strings.EqualFold(req.repo, shown.Place.Repo) {
+			req.repo = shown.Place.Repo
+		}
+	}
 	if approval {
 		var c approvalCard
 		c, why = s.approvalCardFor(ctx, a, blanks[0], hostName, req)
@@ -554,9 +569,7 @@ func (s *Server) fileHeldDispatch(ctx context.Context, a agents.Agent, in agentD
 		h := origin
 		d.Handoff = &h
 	}
-	if approval && req.onTask && !req.typed {
-		d.Shown = shownStartOf(in, req)
-	}
+	d.Shown = shown
 	ask, err := s.raiseHeldCard(ctx, a, question, labels, approval, holdAudit(holdID, d))
 	if err != nil {
 		return refuse(ownerCardRefusal(err))
@@ -1208,7 +1221,7 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 		} else if why != "" {
 			return errTaskDispatch(why)
 		}
-		if err := shownChanged(comp, n); err != nil {
+		if err := shownChanged(comp, n, startPlace{Repo: effective, Branch: in.Base, Model: in.Model}); err != nil {
 			task = n
 			return err
 		}

@@ -181,6 +181,8 @@ func TestAWaitingStartFindsItsTaskChanged(t *testing.T) {
 	old := card()[0]
 	held := f.fill(t)
 	approve(old.ID)
+	cp := &capturePush{}
+	f.srv.ext.Push = autoPush{cp}
 	if out := f.callRaw(f.chief, agentDispatchTool, args); !startWaitsText(out) {
 		t.Fatalf("at the cap: %s", out)
 	}
@@ -196,6 +198,18 @@ func TestAWaitingStartFindsItsTaskChanged(t *testing.T) {
 	again := card()
 	if len(f.agentsOn(t, n.ID)) != 0 || len(again) != 1 || again[0].ID == old.ID || !strings.Contains(again[0].Question, "> "+shownNew) {
 		t.Fatalf("%d agents on the task, the cards %+v", len(f.agentsOn(t, n.ID)), again)
+	}
+	f.srv.WaitForPushes()
+	cp.mu.Lock()
+	pushed := 0
+	for _, p := range cp.got {
+		if p.Tag == attentionTag(attentionAskKey(again[0].ID)) && strings.Contains(p.Body, "Not started: the task changed after you approved it.") {
+			pushed++
+		}
+	}
+	cp.mu.Unlock()
+	if pushed != 1 {
+		t.Errorf("its owner was told %d time(s) that it did not start, want once: %+v", pushed, cp.got)
 	}
 	waiting, err := f.store.WaitingWakes(f.asOwner)
 	if err != nil {
