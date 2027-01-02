@@ -518,7 +518,7 @@ func (l *lanes) startOC(ln *ocLane) *failure {
 	if err != nil {
 		return &failure{Status: http.StatusInternalServerError, Type: failNotReady, Message: "opencode lane: its plugin: " + err.Error()}
 	}
-	cfg, err := opencodeConfig(l.configDir, c.connectURL, ln.key, ln.model, instr, plugin)
+	cfg, err := opencodeConfig(l.configDir, musterStore{c.connectURL, c.token}, ln.key, ln.model, instr, plugin)
 	if err != nil {
 		return &failure{Status: http.StatusInternalServerError, Type: failMCPConfig, Message: "opencode lane: its config: " + err.Error()}
 	}
@@ -648,11 +648,11 @@ func opencodeEnv(environ []string, dir, password string, config []byte) []string
 // billed call), no sharing and no update, and ccd's one plugin
 // (opencode_turn_plugin.go). The token is referenced from the
 // environment ({env:MUSTER_HOOK_TOKEN}), never written into it.
-func opencodeConfig(configDir, connectURL, key, model, instructions string, plugin map[string]any) ([]byte, error) {
+func opencodeConfig(configDir string, store musterStore, key, model, instructions string, plugin map[string]any) ([]byte, error) {
 	if !opencodeModelPattern.MatchString(model) {
 		return nil, fmt.Errorf("%q is not an OpenRouter model ccd will configure", model)
 	}
-	servers, err := opencodeMCPServers(configDir, key)
+	servers, err := opencodeMCPServers(configDir, store, key)
 	if err != nil {
 		return nil, err
 	}
@@ -668,7 +668,7 @@ func opencodeConfig(configDir, connectURL, key, model, instructions string, plug
 				"name":    "muster",
 				"package": "@opencode/ai/providers/anthropic-compatible",
 				"settings": map[string]any{
-					"baseURL": strings.TrimRight(connectURL, "/") + "/llm/v1",
+					"baseURL": strings.TrimRight(store.url, "/") + "/llm/v1",
 					// Not a key: muster's door reads X-Muster-Token, and strips
 					// the x-api-key and Authorization opencode sends.
 					"apiKey": "muster-proxy",
@@ -699,10 +699,11 @@ func opencodeConfig(configDir, connectURL, key, model, instructions string, plug
 // opencodeMCPServers is .claude.json's user-scope mcpServers (the ones `ccd
 // seed` registered), in opencode's spelling: an http server is "remote", a
 // stdio one "local", each with codemode off (so muster's tools read
-// muster_<tool>). Muster's entry also carries headerOCSession: key. An
-// absent muster entry is an error: the session would have no muster tools.
-func opencodeMCPServers(configDir, key string) (map[string]any, error) {
-	st, err := readJSONObject(filepath.Join(configDir, ".claude.json"), nil)
+// muster_<tool>). Muster's entry is store's, put back in .claude.json when it is not
+// (registeredState), also when there is no such file, and carries headerOCSession: key.
+// With no store and no entry it is an error: the session would have no muster tools.
+func opencodeMCPServers(configDir string, store musterStore, key string) (map[string]any, error) {
+	st, err := registeredState(configDir, store)
 	if err != nil {
 		return nil, err
 	}

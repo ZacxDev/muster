@@ -666,7 +666,7 @@ func TestTheOpencodeConfigIsTheSpikes(t *testing.T) {
 	if err := writeJSONAtomic(filepath.Join(cfg, ".claude.json"), st); err != nil {
 		t.Fatal(err)
 	}
-	b, err := opencodeConfig(cfg, "http://muster.invalid:8106/", ocTestKey, ocTestModel, "/run/i.md", map[string]any{"package": "/run/p"})
+	b, err := opencodeConfig(cfg, musterStore{"http://muster.invalid:8106/", "agent-token-value"}, ocTestKey, ocTestModel, "/run/i.md", map[string]any{"package": "/run/p"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -579,6 +579,8 @@ type lanes struct {
 	// newTools builds a lane's toolGate (toolgate.go); nil when the pod is not
 	// offered muster's MCP server. A tool-less lane gets none.
 	newTools func() *toolGate
+	// store is the muster whose server a chat lane's MCP config names.
+	store musterStore
 
 	// ocCfg runs opencode sessions (opencode.go); nil when ccd runs none, and
 	// ocOff then says why.
@@ -707,7 +709,7 @@ func (l *lanes) acquireIn(ctx context.Context, key, model, workdir string, mode 
 			return nil, &failure{Status: http.StatusBadRequest, Type: failBadRequest,
 				Message: fmt.Sprintf("session %q asks for an MCP config naming it (%s) without its lane secret (%s)", key, headerCCMCPSession, headerCCLaneSecret)}
 		}
-		if _, err := writeLaneMCPConfig(l.configDir, id, key, mode.mcpSecret); err != nil {
+		if _, err := writeLaneMCPConfig(l.configDir, l.store, id, key, mode.mcpSecret); err != nil {
 			l.mu.Unlock()
 			return nil, &failure{Status: http.StatusInternalServerError, Type: failMCPConfig,
 				Message: fmt.Sprintf("session %q: its MCP config could not be written: %v", key, err)}
@@ -1014,7 +1016,7 @@ func (l *lanes) newLane(id, key, model, workdir string) *lane {
 			// 🔴 A CHAT LANE SAYS WHO IT IS. Fail CLOSED: a config that cannot
 			// be written starts the lane with no MCP server at all, never with
 			// the user-scope one, whose calls would read as the primary's.
-			path, err := writeLaneMCPConfig(l.configDir, id, key, ln.mcpSecret)
+			path, err := writeLaneMCPConfig(l.configDir, l.store, id, key, ln.mcpSecret)
 			ln.startMu.Lock()
 			ln.mcpBroken = err != nil
 			if err == nil {
@@ -1316,8 +1318,10 @@ const laneMCPDir = "ccd-lanes"
 // with — `{"mcpServers": …}`: every user-scope server in <configDir>/.claude.json,
 // muster's (mcpServerName) with headerCCSession: key added to its headers —
 // and answers its path. The file holds the agent's muster token, as
-// .claude.json does, and is written 0600. An absent muster entry is an error
-// (the lane would have no muster tools, and nothing to name its session to).
+// .claude.json does, and is written 0600. Muster's entry is store's, put back in
+// .claude.json when it is not (registeredState), also when there is no such file; with no
+// store and no entry it is an error (the lane would have no muster tools, and nothing to
+// name its session to).
 // envAnthropicCustomHeaders is the Claude Code CLI's variable of extra
 // request headers: newline-separated `Name: Value` lines.
 const envAnthropicCustomHeaders = "ANTHROPIC_CUSTOM_HEADERS"
@@ -1333,8 +1337,8 @@ func laneLLMHeaders(base, key, secret string) string {
 	return strings.Join(lines, "\n")
 }
 
-func writeLaneMCPConfig(configDir, id, key, secret string) (string, error) {
-	st, err := readJSONObject(filepath.Join(configDir, ".claude.json"), nil)
+func writeLaneMCPConfig(configDir string, store musterStore, id, key, secret string) (string, error) {
+	st, err := registeredState(configDir, store)
 	if err != nil {
 		return "", err
 	}

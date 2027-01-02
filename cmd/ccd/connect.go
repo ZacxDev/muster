@@ -5,8 +5,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log"
 	"net/url"
 	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
@@ -73,6 +76,44 @@ func seedMCP(st map[string]any, connectURL, token string) {
 		"headers": map[string]any{"X-Muster-Token": token, headerCCStart: cliStartRef, headerCCLane: laneRef},
 	}
 	st["mcpServers"] = servers
+}
+
+// musterStore is the muster that a pod's sessions are offered: its address and the agent's
+// token. Zero when they are offered none.
+type musterStore struct{ url, token string }
+
+// registeredState is .claude.json with muster's entry as seedMCP writes it for store, put
+// back in the file first when it is missing or another one. With no store the file is read
+// as it is.
+//
+// 🔴 THE CALLER SAYS WHICH MUSTER, FROM WHAT ITS SESSION RUNS ON, AND NEVER THE
+// ENVIRONMENT: `ccd opencode-check` runs its sessions on a fake, also in a pod whose
+// environment names the real one.
+//
+// 🔴 `ccd seed` WRITING THE ENTRY DOES NOT MEAN IT IS THERE. The CLI saves this file by
+// reading all of it and writing it back, also as it exits, and on Kubernetes the pod
+// before this one can still be closing on the same volume: what it read before the seed
+// then replaces it, with no entry or with that pod's token and address. A CLI started
+// on that never gets muster's tools, and each of its turns is refused (toolgate.go). So
+// whoever starts a CLI, or takes the entry from the file, reads it here. That a save
+// lands between this and the CLI's own read is what the toolGate's restart is for.
+func registeredState(configDir string, store musterStore) (map[string]any, error) {
+	path := filepath.Join(configDir, ".claude.json")
+	st, err := readJSONObject(path, nil)
+	if err != nil || store.url == "" || store.token == "" {
+		return st, err
+	}
+	servers, _ := st["mcpServers"].(map[string]any)
+	was := servers[mcpServerName]
+	seedMCP(st, store.url, store.token)
+	if reflect.DeepEqual(was, st["mcpServers"].(map[string]any)[mcpServerName]) {
+		return st, nil // not written: that could undo a running CLI's own save
+	}
+	if err := writeJSONAtomic(path, st); err != nil {
+		return nil, err
+	}
+	log.Printf("ccd: muster's MCP server in .claude.json was missing or not this pod's (found one: %v); put back", was != nil)
+	return st, nil
 }
 
 // exitNotApproved is connect-git's exit when the agent holds no approved grant:

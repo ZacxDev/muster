@@ -57,7 +57,8 @@ import (
 // stripSettingsFile): the entrypoint's `ccd seed` runs once per POD, and the
 // in-pod restarts here are where a key written into settings.json since then (an
 // operator's /config, the session editing its own config) would otherwise reach
-// the next CLI.
+// the next CLI. muster's entry in .claude.json is checked at the same moment
+// (registeredState).
 type cliPane interface {
 	// Start creates the session running argv in dir, with the pane kept (dead)
 	// after its process exits, and returns the pane's ref.
@@ -229,6 +230,22 @@ func (s *supervisor) argv() ([]string, string) {
 	return []string{s.bin}, modeFresh
 }
 
+// prepareConfig has the CLI's configuration be what the seed wrote, where something may
+// have changed it since. Before every start.
+func (s *supervisor) prepareConfig() error {
+	if err := stripSettingsFile(s.configDir, log.Writer()); err != nil {
+		return err
+	}
+	if s.tools == nil {
+		return nil // this CLI is offered no muster
+	}
+	// Not a reason to start no CLI: the toolGate finds out whether it has the tools.
+	if _, err := registeredState(s.configDir, s.tools.store); err != nil {
+		log.Printf("ccd: muster's MCP server could not be checked before the CLI starts: %v", err)
+	}
+	return nil
+}
+
 // nextStart is argv for the start about to happen, carrying its name in the
 // CLI's environment when turns are held for its tools (toolGate.begin).
 func (s *supervisor) nextStart(ctx context.Context) (argv []string, mode string, err error) {
@@ -397,7 +414,7 @@ func (s *supervisor) recordExit(e paneExit) (delay time.Duration, crash bool) {
 // run starts the CLI and keeps it running until ctx ends, it crash-loops, or the
 // terminal is lost. Its error is a CLI that could not be started at all.
 func (s *supervisor) run(ctx context.Context) error {
-	if err := stripSettingsFile(s.configDir, log.Writer()); err != nil {
+	if err := s.prepareConfig(); err != nil {
 		return fmt.Errorf("before starting the CLI: %w", err)
 	}
 	if s.tools != nil {
@@ -492,7 +509,7 @@ func (s *supervisor) run(ctx context.Context) error {
 		// The pane stays dead after either failure below, so the next poll counts
 		// it as another exit: a restart that keeps failing ends in crash_loop like
 		// a CLI that does.
-		if err := stripSettingsFile(s.configDir, log.Writer()); err != nil {
+		if err := s.prepareConfig(); err != nil {
 			s.restartFailed("before restarting the CLI: " + err.Error())
 			continue
 		}

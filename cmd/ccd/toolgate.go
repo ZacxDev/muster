@@ -79,6 +79,8 @@ const (
 
 // toolGate is what one supervised CLI knows about its muster tools.
 type toolGate struct {
+	// store is the muster the tools are of.
+	store musterStore
 	// ask asks muster about a start, waiting there for up to toolPollWait.
 	ask           func(ctx context.Context, start string) toolAnswer
 	settle, bound time.Duration
@@ -109,7 +111,7 @@ type toolAnswer struct {
 }
 
 func newToolGate(base, token string) *toolGate {
-	return &toolGate{ask: askMusterTools(base, token), settle: toolSettle, bound: toolWait, retry: toolRetry,
+	return &toolGate{store: musterStore{base, token}, ask: askMusterTools(base, token), settle: toolSettle, bound: toolWait, retry: toolRetry,
 		now: time.Now, changed: make(chan struct{})}
 }
 
