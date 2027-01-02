@@ -1129,6 +1129,9 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 			return errTaskDispatch(why)
 		}
 		task = n
+		if err := shownChanged(comp, n); err != nil {
+			return err
+		}
 		// The officer rule, decided from THIS read under the lock: the card
 		// unless this is the owner's tap on one (officerStartRule).
 		if err := officerStartRule(n, byTap, in.RequestKey); err != nil {
@@ -1161,6 +1164,8 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 		}
 		return s.fileHeldDispatch(ctx, a, in, nil, []string{blankApprove}, prompt, 0, approvalRequest{target: in.Target,
 			model: in.Model, repo: effective, base: in.Base, task: cardTask, onTask: onTask, prompt: prompt})
+	case errors.Is(err, errTaskNotAsShown):
+		return s.startAgainAnswer(ctx, comp, task)
 	case errors.As(err, &refusal):
 		return refuse(string(refusal))
 	case errors.Is(err, plugins.ErrRequestKeyReused):

@@ -576,6 +576,7 @@ var agentReadCallers = map[string]string{
 	"Get Server.toolAgentReportDone":          "machine: an agent's tool",
 	"Get Server.toolConnectorRequestDecide":   "machine: a mirrored session's tool (no team memberships); refused to a team token (teamHostTools)",
 	"Get Server.toolConnectorRequestsList":    "machine: a mirrored session's tool (no team memberships); refused to a team token (teamHostTools)",
+	"Get Server.askStartAgain":                "machine: the chief whose approval card is replaced, read as the card's owner; chief.OwnerID == old.Owner",
 	"Get Server.withdrawLapsedCard":           "machine: the hold-lapse sweep, as the card's owner; chief.OwnerID == a.Owner",
 	"Get Server.waitsAgain":                   "machine: a waiting message's agent, read as the row's owner (deliverWaiting); it returns whether it is being woken",
 	"Get Server.startWanted":                  "machine: the wake sweep, as the agent's owner (reapPrincipal), on the row that sweep read",

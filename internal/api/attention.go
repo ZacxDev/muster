@@ -2882,6 +2882,11 @@ func (s *Server) answerAskFrom(ctx context.Context, id int64, answer string, src
 	if err := s.handoffCardRefusal(ctx, id, answer); err != nil {
 		return a, err
 	}
+	// Any other approval card whose task is not as it showed (start_as_shown.go):
+	// refused, and a new card shows the task as it is now.
+	if err := s.shownStartRefusal(ctx, id, answer, src); err != nil {
+		return a, err
+	}
 	// The approving answer to a card that proposed a route
 	// (ask_answer_authority.go): only from the card itself, by the owner —
 	// refused before anything is recorded; the card stays open.

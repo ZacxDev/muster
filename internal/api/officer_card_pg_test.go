@@ -392,7 +392,7 @@ func TestAHandOffWithATargetFilesTheCardWithNoChiefTurn(t *testing.T) {
 			}
 			for _, want := range []string{"Marketing officer (Example) filed this task and handed it off for an agent to do",
 				"needs a shell on a host with the capture tool", "Task: #" + strconv.FormatInt(n.ID, 10) + " officer-task-fixture direct",
-				"Task text:\ntake captures", "filed task #" + strconv.FormatInt(n.ID, 10) + " and handed it off for an agent to do"} {
+				"Task text, which the agent is given too:\n> take captures", "filed task #" + strconv.FormatInt(n.ID, 10) + " and handed it off for an agent to do"} {
 				if !strings.Contains(card.Question, want) {
 					t.Errorf("the card lacks %q:\n%s", want, card.Question)
 				}

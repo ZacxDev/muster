@@ -307,6 +307,8 @@ type Server struct {
 	pluginRetrying sync.Map
 	// taskTurnMu files one unanswered task's card at a time (task_turn_ended.go).
 	taskTurnMu sync.Mutex
+	// startAgainMu replaces one start card at a time (start_as_shown.go).
+	startAgainMu sync.Mutex
 	draftWake  draftSignal
 	// pluginPlacing holds the ids of the new plugin messages
 	// dispatchPluginMessage is placing now, which the retry of queued messages

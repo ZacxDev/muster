@@ -421,6 +421,9 @@ type heldDetail struct {
 	// named its target (officer_task_handoff with target), with no chief turn;
 	// the owner's answer is completed by muster itself (completeHandoffCard).
 	Handoff *handoffCard `json:"handoff,omitempty"`
+	// Shown is the start an APPROVAL card on a task showed, and the task's text it
+	// binds (start_as_shown.go); nil for every other card.
+	Shown *shownStart `json:"shown,omitempty"`
 }
 
 // cardHoldDoor is the door a card hold is filed with (dispatch_request's are "mcp").
@@ -551,14 +554,10 @@ func (s *Server) fileHeldDispatch(ctx context.Context, a agents.Agent, in agentD
 		h := origin
 		d.Handoff = &h
 	}
-	hold := &attention.WithAudit{Action: plugins.ActionDispatchHeld, Object: holdID, Detail: func(askID int64) map[string]any {
-		d.AskID = askID
-		var detail map[string]any
-		raw, _ := json.Marshal(d)
-		_ = json.Unmarshal(raw, &detail)
-		return detail
-	}}
-	ask, err := s.raiseHeldCard(ctx, a, question, labels, approval, hold)
+	if approval && req.onTask && !req.typed {
+		d.Shown = shownStartOf(in, req)
+	}
+	ask, err := s.raiseHeldCard(ctx, a, question, labels, approval, holdAudit(holdID, d))
 	if err != nil {
 		return refuse(ownerCardRefusal(err))
 	}
@@ -1209,6 +1208,10 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 		} else if why != "" {
 			return errTaskDispatch(why)
 		}
+		if err := shownChanged(comp, n); err != nil {
+			task = n
+			return err
+		}
 		task = n
 		// The officer rule, decided from THIS read under the lock. Only the
 		// tap of an APPROVAL card counts (approved, the pod's approvedByTap):
@@ -1247,6 +1250,8 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 	case errors.Is(err, errApprovalNeeded):
 		// Every check passed and nothing was reserved: the owner is asked.
 		return s.fileHeldDispatch(ctx, a, in, &t, withCloneBlank(approvalBlanks(&t, repoBlank), cc.blank), prompt, 0, approval(t))
+	case errors.Is(err, errTaskNotAsShown):
+		return s.startAgainAnswer(ctx, comp, task)
 	case errors.As(err, &refusal):
 		return refuse(string(refusal))
 	case errors.Is(err, plugins.ErrRequestKeyReused):

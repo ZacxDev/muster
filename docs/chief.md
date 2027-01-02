@@ -1061,8 +1061,11 @@ not type) with a `request_key`, it is no longer just refused. muster puts an
 
 - the card shows exactly what would start: where (the pod kind, or
   `host/<host>/<runtime>` and the model), the repository, the base branch, the
-  task, and the chief's brief **whole** — a brief too long for the card is
-  refused, never cut, because the brief is what the agent is told;
+  task with **its text**, and the chief's brief **whole** — a brief too long for
+  the card is refused, never cut, because the brief is what the agent is told.
+  The task's text is shown as far as it fits (at most 1500 characters); when it is
+  cut, the card says so, and to read the whole task on its page before you
+  approve;
 - its first line says the chief asked in a turn muster **could not confirm
   you typed** — not that you did not type it: a message you typed whose turn
   muster could not confirm (the chief's session never confirmed taking the
@@ -1107,6 +1110,18 @@ an hour — the repository picker a **Change repo** tap opens is the same reques
 and is not counted again; past either, the chief is told why and nothing is
 asked. What the card says started the turn is recorded when the turn begins, by
 the door that starts it, so it is always the turn the chief is in.
+
+**What you approve is the task the card showed.** The agent is given the task's
+text as well as the brief, so an approval holds only for the task as it was when the
+card was raised: its title, its whole text (the part the card had no room for
+included) and its repository, and, for an agent in the cloud, the branch and model it
+takes from the task. If any of those changed, **nothing starts**. The card is replaced
+by one that shows the task as it is now, with no second notification, and only your
+answer to that one counts. This is checked when you tap, and again at the moment of
+the start. A new status, label or comment changes nothing. If the task now names
+another repository, muster cannot always ask by itself: the chief is then told to ask
+you again. An agent can still read the task again while it works, so an edit made
+after the start reaches it.
 
 **A card expires with its hold.** A dispatch card (a host, model, repository,
 clone or approval card) can be answered for **24 hours**. When its hold lapses

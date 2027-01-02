@@ -241,6 +241,8 @@ type approvalRequest struct {
 	// officer's hand-off that named its target (officer_task_handoff.go): no
 	// chief asked for it, the brief is muster's, and the card shows the task's text.
 	handoff string
+	// again: the card takes the place of one whose task changed (start_as_shown.go).
+	again bool
 }
 
 // repoChangeable reports whether the request's repository is the chief's to
@@ -249,8 +251,9 @@ func (r approvalRequest) repoChangeable() bool {
 	return !r.onTask || strings.TrimSpace(r.task.Repo) == ""
 }
 
-// handoffCardBodyRunes bounds the task text a hand-off's card shows: the
-// task is on the owner's board whole, and the card binds all of it.
+// handoffCardBodyRunes bounds the task text an approval card shows
+// (taskTextOnCard): the task is on the owner's board whole, and the card binds
+// all of it.
 const handoffCardBodyRunes = 1500
 
 // approvalQuestionFor is the card's text: the request in full, the brief last
@@ -271,15 +274,23 @@ func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string,
 	default:
 		b.WriteString(approvalCardLead + "\n")
 	}
+	if r.again {
+		b.WriteString("The task changed since you were first asked: this shows it as it is now.\n")
+	}
 	if r.trigger != "" && r.handoff == "" {
 		b.WriteString("Your chief asked for this while handling " + r.trigger + ".\n")
+	}
+	// The branch and model the agent takes from the task are shown as the call's are.
+	base, model := r.base, r.model
+	if r.onTask {
+		base, model = taskStartPlace(r.target, base, model, r.task)
 	}
 	where := one(r.target)
 	if l := dispatchTargetLabel(r.target); l != r.target {
 		where = one(l) + " (" + where + ")"
 	}
 	b.WriteString("On: " + where)
-	if m := dispatchModelName(r.model); m != "" {
+	if m := dispatchModelName(model); m != "" {
 		b.WriteString(", model " + one(m))
 	}
 	b.WriteString("\n")
@@ -297,8 +308,8 @@ func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string,
 	case r.clone != "":
 		b.WriteString("Clone: " + one(r.clone) + "\n")
 	}
-	if r.base != "" {
-		b.WriteString("Base branch: " + one(r.base) + "\n")
+	if base != "" {
+		b.WriteString("Base branch: " + one(base) + "\n")
 	}
 	if r.onTask {
 		title := r.task.Title
@@ -306,32 +317,24 @@ func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string,
 			title, _, _ = strings.Cut(strings.TrimSpace(r.task.Body), "\n")
 		}
 		b.WriteString("Task: #" + strconv.FormatInt(r.task.ID, 10) + " " + one(fence.Cut(title, 120)) + "\n")
-		if r.handoff != "" {
-			// A hand-off's card: the task's own text, which the agent is given
-			// after the brief — the card binds it (handoffCard.TaskHash).
-			body := strings.TrimSpace(r.task.Body)
-			if utf8.RuneCountInString(body) > handoffCardBodyRunes {
-				body = fence.Cut(body, handoffCardBodyRunes) + "\n(cut here: the whole task is on your board)"
-			}
-			if body != "" {
-				lines := strings.Split(body, "\n")
-				for i, l := range lines {
-					lines[i] = fence.Sanitize(l)
-				}
-				b.WriteString("Task text:\n" + strings.Join(lines, "\n") + "\n")
-			}
-		}
 	} else {
 		b.WriteString("Task: none\n")
 	}
+	brief := ""
 	switch {
 	case strings.TrimSpace(r.prompt) == "":
-		b.WriteString("\nBrief: none (the agent is given the task's text).")
+		brief = "\nBrief: none (the agent is given the task's text)."
 	case r.handoff != "":
-		b.WriteString("\nmuster's brief — what the agent is told first, exactly as shown; the task follows it:\n" + r.prompt)
+		brief = "\nmuster's brief — what the agent is told first, exactly as shown; the task follows it:\n" + r.prompt
 	default:
-		b.WriteString("\nThe chief's brief — what the agent is told, exactly as shown:\n" + r.prompt)
+		brief = "\nThe chief's brief — what the agent is told, exactly as shown:\n" + r.prompt
 	}
+	// The task's own text, which the agent is given too: as much as the brief, which is
+	// never cut, leaves room for. The card binds all of it (shownStart, handoffCard).
+	if r.onTask && !r.typed {
+		b.WriteString(taskTextOnCard(r.task.Body, attention.MaxQuestionRunes-utf8.RuneCountInString(b.String())-utf8.RuneCountInString(brief)))
+	}
+	b.WriteString(brief)
 	q := b.String()
 	if n := utf8.RuneCountInString(q); n > attention.MaxQuestionRunes {
 		return "", fmt.Sprintf(agentDispatchApproveTooLong, attention.MaxQuestionRunes, n)
