@@ -325,6 +325,11 @@ func cleanNote(s string) string {
 
 // toolTaskRouteAttention files an ask, as the chief, naming the task.
 func (s *Server) toolTaskRouteAttention(ctx context.Context, a agents.Agent, taskID int64, note, question string) string {
+	return s.taskRouteAttention(ctx, a, taskID, note, question, false)
+}
+
+// taskRouteAttention is toolTaskRouteAttention; quiet sends no notification.
+func (s *Server) taskRouteAttention(ctx context.Context, a agents.Agent, taskID int64, note, question string, quiet bool) string {
 	if s.ext.Attention == nil {
 		return toolErr("the attention queue is not available on this deployment")
 	}
@@ -401,7 +406,7 @@ func (s *Server) toolTaskRouteAttention(ctx context.Context, a agents.Agent, tas
 		options = append(options, x.Label)
 	}
 	offered := offeredActions(acts)
-	ask, err := s.askOwnerAboutTask(ctx, callerOfAgent(a).asker, n, taskCard{stays: s.taskCardStays(ctx, n, a.ID)}, addendum, options...)
+	ask, err := s.askOwnerAboutTask(ctx, callerOfAgent(a).asker, n, taskCard{stays: s.taskCardStays(ctx, n, a.ID), quiet: quiet}, addendum, options...)
 	switch {
 	case err == nil:
 	case errors.Is(err, attention.ErrInvalid), errors.Is(err, attention.ErrTooMany):

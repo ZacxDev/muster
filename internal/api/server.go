@@ -361,6 +361,9 @@ type Server struct {
 	// poolNoFailoverLog rate-limits a pool's "no worker failed over" line per
 	// (owner, pool) (jobs.go failoverBlockedWorker).
 	poolNoFailoverLog repeatlog.Limiter
+	// startReturnNext is when a task whose start card lapsed, and that could not be
+	// put back in front of its owner, is tried again (start_card_return.go).
+	startReturnNext sync.Map
 	// unroutedNow is the unrouted-message sweep's clock (nil: time.Now;
 	// unrouted.go).
 	unroutedNow func() time.Time

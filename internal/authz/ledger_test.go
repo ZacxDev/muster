@@ -370,6 +370,11 @@ var (
 		// and task ids), each then reopened as THAT owner (internal/api
 		// task_cards.go).
 		"internal/plugins.(*PGStore).LapsedTaskCards",
+		// …and every owner's assigned task whose card asking to approve a start
+		// lapsed (the same ids), each then put in front of THAT owner
+		// (internal/api start_card_return.go); and the same read for one task of
+		// the principal's own, so what they are told is what the sweep does.
+		"internal/plugins.(*PGStore).lapsedTaskStarts",
 		// …and its held-dispatch half: every owner's CARD hold that lapsed unused
 		// while its card is still open (owners, hold and ask ids, request keys;
 		// no detail), each card then withdrawn — and its chief told — as THAT

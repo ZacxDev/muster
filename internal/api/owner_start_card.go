@@ -313,7 +313,8 @@ func (s *Server) replaceOwnerStartCard(ctx context.Context, a attention.Ask, car
 	if err != nil {
 		return false
 	}
-	if _, err := s.raiseOwnerStartCardAs(ctx, n, plugins.OwnerStartCard{Source: card.Source}, true, ownerStartAddendum("This task changed since you were first asked.")); err != nil {
+	if _, err := s.raiseOwnerStartCardAs(ctx, n, plugins.OwnerStartCard{Source: card.Source}, true,
+		ownerStartAddendumOf("This task changed since you were first asked.", s.chiefOffFor(ctx, n.OwnerID))); err != nil {
 		s.logger.Printf("owner start card: task %d: replace ask %d: %v", n.ID, a.ID, err)
 		return false
 	}
@@ -363,11 +364,14 @@ func (s *Server) ownerMayStart(ctx context.Context, owner int64) bool {
 // ownerNoStartAddendum is a card's text for an owner who may not start an
 // agent from muster: the task stays on the board, for one of their sessions.
 func ownerNoStartAddendum(addendum string) string {
-	const lead = " Your chief is off, so nothing will route it"
-	if i := strings.Index(addendum, lead); i >= 0 {
-		addendum = addendum[:i]
+	lead := ownerCardChiefOff
+	for _, l := range []string{ownerCardChiefOff, ownerCardChiefOn} {
+		if i := strings.Index(addendum, l); i >= 0 {
+			addendum, lead = addendum[:i], l
+			break
+		}
 	}
-	return addendum + " Your chief is off, so nothing will route it: it stays on your board, where one of your own sessions can pick it up. Dismiss closes this card."
+	return addendum + lead + "it stays on your board, where one of your own sessions can pick it up. Dismiss closes this card."
 }
 
 // ownerStartWhere is where the card's Start agent starts one, in plain words.
@@ -396,9 +400,24 @@ func ownerStartTargetLabel(target string) string {
 	return target
 }
 
-// ownerStartAddendum is the card's second paragraph for source (muster's words).
-func ownerStartAddendum(what string) string {
-	return what + " Your chief is off, so nothing will route it: Start agent starts one on it now, or Dismiss leaves it on the board."
+// Why the card is muster's own and not the chief's.
+const (
+	ownerCardChiefOff = " Your chief is off, so nothing will route it: "
+	ownerCardChiefOn  = " Your chief is not handling this one: "
+)
+
+// ownerStartAddendum is the card's second paragraph for an owner whose chief is off
+// (muster's words): what, then what the buttons do.
+func ownerStartAddendum(what string) string { return ownerStartAddendumOf(what, true) }
+
+// ownerStartAddendumOf is ownerStartAddendum, off saying whether the owner's chief is off:
+// a card raised while it is on never says it is not.
+func ownerStartAddendumOf(what string, off bool) string {
+	lead := ownerCardChiefOn
+	if off {
+		lead = ownerCardChiefOff
+	}
+	return what + lead + "Start agent starts one on it now, or Dismiss leaves it on the board."
 }
 
 // itoa64s is id in decimal.

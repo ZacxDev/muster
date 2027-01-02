@@ -36,6 +36,8 @@ import (
 type taskCardStore interface {
 	TaskAssigned(ctx context.Context, taskID int64) (bool, error)
 	LapsedTaskCards(ctx context.Context, limit int) ([]plugins.LapsedTaskCard, error)
+	LapsedTaskStarts(ctx context.Context, limit int) ([]plugins.LapsedTaskCard, error)
+	LapsedStartReturns(ctx context.Context, askID, taskID int64) (bool, error)
 }
 
 // lapsedTaskCardBatch is how many one sweep reads.

@@ -402,6 +402,9 @@ type heldDetail struct {
 	// Refile: the repo card a "Change repo" tap opened in an approval card's
 	// place — the same request, not counted again by the hourly cap.
 	Refile bool `json:"refile,omitempty"`
+	// TaskID is the task the request starts an agent on, 0 for none: what the
+	// attention sweep brings back when the hold lapses (start_card_return.go).
+	TaskID int64 `json:"task_id,omitempty"`
 	// CloneDecision is the host's clone list this request was decided from
 	// (clone_choice.go), nil while its host or repository is still a blank:
 	// every later call with the key takes the clone from here, never asking
@@ -543,7 +546,7 @@ func (s *Server) fileHeldDispatch(ctx context.Context, a agents.Agent, in agentD
 	}
 	d := heldDetail{Door: cardHoldDoor, RequestKey: in.RequestKey, HeldHash: dispatchRequestHash(held, prompt), Target: held.Target,
 		Blanks: blanks, Options: values, OwnerMessage: ownerMsg, Approval: approval, Turn: turn, Trigger: req.trigger, Refile: req.refile,
-		CloneDecision: decision}
+		CloneDecision: decision, TaskID: in.TaskID}
 	if approval && req.onTask && isOfficerTask(req.task) {
 		d.OfficerTask, d.Officer = req.task.ID, notes.OfficerOf(req.task.CreatedBy)
 		d.Summary = officerCardSummary(req, origin, fromHandoff)
