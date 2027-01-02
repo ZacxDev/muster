@@ -111,33 +111,69 @@ function el(attrs = {}, kids = {}) {
   };
 }
 
-test('an Approve that started nothing is made again with one press', () => {
+// review runs the script on one item that starts an agent, drawn as lands says,
+// with kept what the shell kept of it; answers answer its Saves in turn.
+function review({ lands, kept = null, answers }) {
   assert.ok(rm, 'revOne was not found in review.go');
   const approve = el({ 'data-muster-decide': 'approve' });
   const body = el();
-  const item = el({ 'data-muster-id': 'p1', 'data-muster-start': '' }, { '.mp-review-toggle': [el()], '.mp-review-body': [body], '[data-muster-decide]': [approve] });
+  const item = el({ 'data-muster-id': 'p1', 'data-muster-start': '', ...(lands ? { 'data-muster-lands': lands } : {}) },
+    { '.mp-review-toggle': [el()], '.mp-review-body': [body], '[data-muster-decide]': [approve] });
   const status = el();
   const save = el();
   const bar = el({}, { '[data-muster-save]': [save], '[data-muster-status]': [status] });
   const sec = el({ 'data-muster-component': 'work', 'data-muster-decisions': 'approve drop' }, { 'li[data-muster-item]': [item], '.mp-review-bar': [bar] });
-  const sent = [];
-  const answers = [{ note: 'asked' }, { note: 'again', again: ['p1'] }, { note: 'started' }];
+  const w = { approve, save, status, item, sent: [], kept };
   const send = (op, id, v, done) => {
-    if (op === 'recall') return done(true, null);
-    if (op === 'keep') return done(true);
-    sent.push(v.decisions[0].new === true);
+    if (op === 'recall') return done(true, w.kept);
+    if (op === 'keep') { w.kept = JSON.parse(JSON.stringify(v)); return done(true); }
+    w.sent.push(JSON.parse(JSON.stringify(v.decisions[0])));
     done(true, answers.shift());
   };
   vm.runInNewContext(rm[0].slice(0, -1).replace(/` \+ [^`]+ \+ `/g, '500') + '\nrevOne(SEC);', {
     SEC: sec, send, revs: [], RVER: 1, RLAB: {}, RHAS: Object.prototype.hasOwnProperty, RNONE: '', landEl: null, landAt: 0, next() {}, R() {}, ST: null, W: null,
   });
-  approve.on.click();
-  save.on.click();
-  save.on.click();
-  assert.equal(status.textContent, 'again');
-  approve.on.click();
-  assert.equal(status.textContent, 'Approved again: Save to start it.');
-  save.on.click();
-  assert.equal(status.textContent, 'started');
-  assert.deepEqual(sent, [true, false, true]);
+  return w;
+}
+
+test('an Approve that started nothing is made again with one press', () => {
+  const w = review({ lands: 'no', answers: [{ note: 'asked' }, { note: 'again', again: ['p1'] }, { note: 'started' }] });
+  w.approve.on.click();
+  w.save.on.click();
+  w.save.on.click();
+  assert.equal(w.status.textContent, 'again');
+  w.approve.on.click();
+  assert.equal(w.status.textContent, 'Approved again: Save to start it.');
+  w.save.on.click();
+  assert.equal(w.status.textContent, 'started');
+  assert.deepEqual(w.sent.map((d) => d.new === true), [true, false, true]);
+});
+
+test('a new Approve says what the page said of the finished work, and only a new one', () => {
+  for (const [lands, want] of [['yes', true], ['no', false]]) {
+    const w = review({ lands, answers: [{ note: 'a' }, { note: 'b' }] });
+    w.approve.on.click();
+    w.save.on.click();
+    w.save.on.click();
+    assert.deepEqual(w.sent, [{ id: 'p1', decision: 'approve', new: true, lands: want }, { id: 'p1', decision: 'approve' }]);
+  }
+});
+
+test('an Approve pressed beside one sentence and not saved is gone when the page says the other', () => {
+  const before = review({ lands: 'no', answers: [] });
+  before.approve.on.click();
+  const same = review({ lands: 'no', kept: before.kept, answers: [] });
+  assert.equal(same.item.getAttribute('data-muster-decision'), 'approve', 'a reload that changes nothing keeps it');
+  const other = review({ lands: 'yes', kept: before.kept, answers: [] });
+  assert.equal(other.item.getAttribute('data-muster-decision'), '', 'it stands beside a sentence it was not pressed under');
+  // One kept by the release before this one, which did not say.
+  const { l, ...old } = before.kept;
+  assert.equal(review({ lands: 'no', kept: old, answers: [] }).item.getAttribute('data-muster-decision'), '');
+});
+
+test('a saved Approve is kept, whatever the page says now', () => {
+  const w = review({ lands: 'no', answers: [{ note: 'started' }] });
+  w.approve.on.click();
+  w.save.on.click();
+  assert.equal(review({ lands: 'yes', kept: w.kept, answers: [] }).item.getAttribute('data-muster-decision'), 'approve');
 });

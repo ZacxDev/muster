@@ -167,7 +167,8 @@ func ApprovedStarts(blocks []Block, component string, data []byte) []ReviewItem 
 
 // WithStarts is data (CheckSubmit's) as it is stored: started recorded on the
 // decisions it names, without the decisions in left (approvals that were to
-// start something and did not), and without what only the Save needed (New).
+// start something and did not), and without what only the Save needed (New,
+// Lands).
 // Where one left out was ranked, its group's ranks close up, in their order: a
 // stored group's are always 1 to k.
 func WithStarts(b Block, data []byte, started map[string]ReviewStarted, left map[string]bool) (json.RawMessage, error) {
@@ -178,7 +179,7 @@ func WithStarts(b Block, data []byte, started map[string]ReviewStarted, left map
 		if left[d.ID] {
 			continue
 		}
-		d.New = false
+		d.New, d.Lands = false, nil
 		if s, ok := started[d.ID]; ok {
 			d.Start = &s
 		}
@@ -220,6 +221,18 @@ func NewApprovals(data []byte) map[string]bool {
 	out := map[string]bool{}
 	for _, d := range decisionsOf(data) {
 		out[d.ID] = d.New && d.Decision == DecisionApprove
+	}
+	return out
+}
+
+// ReadLands is what the page said beside each new Approve in data when it was
+// pressed (ReviewDecision.Lands), for those that say.
+func ReadLands(data []byte) map[string]bool {
+	out := map[string]bool{}
+	for _, d := range decisionsOf(data) {
+		if d.New && d.Lands != nil {
+			out[d.ID] = *d.Lands
+		}
 	}
 	return out
 }

@@ -343,6 +343,12 @@ notification about the start.
   access token are refused. Whoever has a share link can read the brief.
 - **Only the page's current version.** If it changed since you opened it, Save
   says so, and saves and starts nothing.
+- **What you read about the finished work has to hold.** If the Lander began or
+  stopped serving that repository since you opened the page, Save says that who
+  decides on the merge changed, and saves and starts nothing: open the page
+  again and read it. An Approve you had pressed but not saved is then no longer
+  pressed. The same happens once with a page that was open while muster was
+  updated to this version.
 - **No `html` block on such a page**: publishing both is refused, so no script
   of the page's author can press a button.
 - **One item starts one agent, once**: a second press, another tab, the page's

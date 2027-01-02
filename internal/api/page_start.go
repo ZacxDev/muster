@@ -38,6 +38,11 @@ import (
 // read from the stored version the Save names, never from the request, and only
 // while that version is still the page's current one.
 //
+// 🔴 AND WHAT HOLDS IS WHAT WAS READ: beside the brief the page says whether the
+// owner decides on the merge or the Lander can land the work. The Approve sends
+// back which (pages.ReadLands); it is compared with this server's own rule, read
+// once (landsNow), and that same reading gives the agent its rules.
+//
 // 🔴 ONE ITEM STARTS ONE AGENT, EVER (PageItemStart, read under the owner's
 // reservation lock): a second press, a second tab, or a Save sent again after a
 // crash finds the first. Only a start KNOWN to have started nothing
@@ -61,6 +66,7 @@ const (
 	pageStartNotOwner    = "Only the person this page belongs to can approve work that starts an agent. Nothing was saved."
 	pageStartNotSession  = "Open this page in muster, signed in, to approve work that starts an agent. Nothing was saved."
 	pageStartChanged     = "This page changed since you opened it. Open it again, read it, then save. Nothing was saved."
+	pageStartMoved       = "What happens to the finished work changed since you opened this page: who decides whether it is merged. Open the page again, read it, then save. Nothing was saved."
 	pageStartNotAllowed  = "Starting agents isn't turned on for your account. Ask your muster admin. Nothing was saved."
 	pageStartScript      = "This page runs its own script, so nothing on it can start an agent. Nothing was saved."
 	pageStartUnsaved     = "The work was started, but your answer couldn't be saved. Save again: nothing is started twice."
@@ -102,8 +108,9 @@ type pageStarts struct {
 // pageStartRefusal is why this request may not approve a starting item of
 // version v of responder p's page, as a refusal; the zero value when it may.
 // Whose page it is is asked of every such Approve; the rest only when the Save
-// is to start something (asked).
-func (s *Server) pageStartRefusal(ctx context.Context, p pageResponder, v pages.Version, asked bool) pageStarts {
+// is to start something (asked). moved: what the page said of the finished work
+// no longer holds.
+func (s *Server) pageStartRefusal(ctx context.Context, p pageResponder, v pages.Version, asked, moved bool) pageStarts {
 	who, ok := authz.From(ctx)
 	if !p.owner || !ok || who.UserID <= 0 {
 		// A share link's viewer, whoever they are signed in as.
@@ -125,6 +132,8 @@ func (s *Server) pageStartRefusal(ctx context.Context, p pageResponder, v pages.
 		return pageStarts{status: http.StatusForbidden, problem: pageStartScript}
 	case pg.CurrentVersion != v.Version:
 		return pageStarts{status: http.StatusConflict, problem: pageStartChanged}
+	case moved:
+		return pageStarts{status: http.StatusConflict, problem: pageStartMoved}
 	case !s.taskStartAllowed(ctx, who.UserID):
 		return pageStarts{status: http.StatusForbidden, problem: pageStartNotAllowed}
 	case !stepup.Admit(ctx, s.stepUpNow()):
@@ -139,10 +148,21 @@ func (s *Server) pageStartRefusal(ctx context.Context, p pageResponder, v pages.
 // are then still to be recorded. With none of them started nothing is.
 func (s *Server) startFromPage(ctx context.Context, p pageResponder, v pages.Version, component string, data []byte, items []pages.ReviewItem) pageStarts {
 	fresh, asked := pages.NewApprovals(data), false
+	// landsNow is, per new Approve, whether its agent may ask the Lander. It is
+	// read here and nowhere after: compared with what the owner read, then
+	// given to the agent. A page that does not say (one the release before this
+	// drew) has moved too.
+	read, landsNow, moved := pages.ReadLands(data), map[string]bool{}, false
 	for _, it := range items {
-		asked = asked || fresh[it.ID]
+		if !fresh[it.ID] {
+			continue
+		}
+		asked = true
+		landsNow[it.ID] = s.landerLands(requestOwner(ctx), it.Start.Repo)
+		said, says := read[it.ID]
+		moved = moved || !says || said != landsNow[it.ID]
 	}
-	if no := s.pageStartRefusal(ctx, p, v, asked); no.status != 0 {
+	if no := s.pageStartRefusal(ctx, p, v, asked, moved); no.status != 0 {
 		return no
 	}
 	started, left := map[string]pages.ReviewStarted{}, map[string]bool{}
@@ -173,7 +193,7 @@ func (s *Server) startFromPage(ctx context.Context, p pageResponder, v pages.Ver
 				got   pages.ReviewStarted
 				began bool
 			)
-			if got, began, why = s.startPageItem(ctx, requestOwner(ctx), key, *it.Start); why == "" {
+			if got, began, why = s.startPageItem(ctx, requestOwner(ctx), key, *it.Start, landsNow[it.ID]); why == "" {
 				started[it.ID] = got
 				stand++
 				if began {
@@ -256,8 +276,8 @@ func (s *Server) pageItemStarted(ctx context.Context, item string, st pages.Revi
 }
 
 // startPageItem starts the one agent of item, or answers with the one it
-// started before (began false); why is what a person reads when there is none.
-func (s *Server) startPageItem(ctx context.Context, owner int64, item string, st pages.ReviewStart) (got pages.ReviewStarted, began bool, why string) {
+// started before (began false); lands is pageDispatchDoor's. why is what a person reads when there is none.
+func (s *Server) startPageItem(ctx context.Context, owner int64, item string, st pages.ReviewStart, lands bool) (got pages.ReviewStarted, began bool, why string) {
 	if s.hostDispatches() == nil || s.ext.ChiefDispatch == nil {
 		return got, false, taskStartNoServer
 	}
@@ -279,7 +299,7 @@ func (s *Server) startPageItem(ctx context.Context, owner int64, item string, st
 		return got, false, why
 	}
 	target := hostTarget{Host: st.Host, Runtime: mirror.SpawnRuntimeClaude}.String()
-	problem, detail, _ := s.startTaskAgentThrough(ctx, pageDispatchDoor(s.landerLands(owner, st.Repo)), owner, notes.Note{},
+	problem, detail, _ := s.startTaskAgentThrough(ctx, pageDispatchDoor(lands), owner, notes.Note{},
 		dispatchRequestIn{Target: target, Repo: st.Repo, Prompt: st.Brief, PageItem: item})
 	// The row says what happened, whoever started it: this request, or another
 	// that took the item first.

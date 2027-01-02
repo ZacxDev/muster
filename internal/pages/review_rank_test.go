@@ -345,7 +345,8 @@ func TestARankedReviewIsDrawn(t *testing.T) {
 }
 
 // TestARankedReviewsKeepFitsItsBound: the shell keeps a review's unsaved
-// state as {d, n, r, s, h} (decisions, notes, ranks, saved starts, the saved hash), refused
+// state as {d, n, r, s, l, h} (decisions, notes, ranks, saved starts, what an
+// unsaved start was read beside, the saved hash), refused
 // past MaxReviewSubmitBytes characters of JSON. The largest a page keeps
 // of printable text with ranks — 200 items with 64-character ids, every one
 // a Change ranked in one group (1 to 200) with a 2000-character note of the
@@ -355,15 +356,15 @@ func TestARankedReviewIsDrawn(t *testing.T) {
 // field added there fails here until this bound is measured again.
 func TestARankedReviewsKeepFitsItsBound(t *testing.T) {
 	doc := Content(Version{Title: "x", Version: 1, Blocks: mustRank(t)}, RenderOptions{})
-	if !strings.Contains(doc, `send("keep",key,{d:d,n:m,r:r,s:v,h:savedSig},`) {
-		t.Fatal("the review's keep is not {d, n, r, s, h}: measure its bound again for its new shape")
+	if !strings.Contains(doc, `send("keep",key,{d:d,n:m,r:r,s:v,l:l,h:savedSig},`) {
+		t.Fatal("the review's keep is not {d, n, r, s, l, h}: measure its bound again for its new shape")
 	}
 	d, n, r := map[string]string{}, map[string]string{}, map[string]int{}
 	for i := range MaxReviewItems {
 		id := fmt.Sprintf("i%063d", i)
 		d[id], n[id], r[id] = DecisionChange, strings.Repeat(`"`, MaxReviewNoteRunes), MaxReviewItems-i
 	}
-	kept, err := json.Marshal(map[string]any{"d": d, "n": n, "r": r, "s": r, "h": "4294967295"})
+	kept, err := json.Marshal(map[string]any{"d": d, "n": n, "r": r, "s": r, "l": d, "h": "4294967295"})
 	if err != nil {
 		t.Fatal(err)
 	}
