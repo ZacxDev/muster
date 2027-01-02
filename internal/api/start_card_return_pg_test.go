@@ -2,8 +2,11 @@ package api
 
 import (
 	"context"
+	"errors"
+	"log"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -236,6 +239,11 @@ func TestNobodyIsToldATaskComesBackThatDoesNot(t *testing.T) {
 			}
 			f.srv.WaitForAttentionDeliveries()
 		}, false},
+		{"the owner said no to a newer request", nil, func(t *testing.T, f *hostFixture, id int64) {
+			newer := f.startCardOn(t, id, "told-2")
+			f.tap(t, newer.ID, newer.Options[len(newer.Options)-1], authz.ViaSession)
+			f.srv.WaitForAttentionDeliveries()
+		}, false},
 		{"an agent had it since and is gone", nil, func(t *testing.T, f *hostFixture, id int64) {
 			name := "gone" + strconv.FormatInt(time.Now().UnixNano(), 36)
 			exec(`INSERT INTO agents (owner_id, note_id, name, namespace, hooks_token, status) VALUES ($2, $1, $3, $3, $3, 'stopped')`, f.owner, name)(t, f, id)
@@ -286,5 +294,64 @@ func TestNobodyIsToldATaskComesBackThatDoesNot(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestATaskComesBackWhenItsChiefIsNoLongerTheChief: another agent is the chief now, so the
+// one that raised the request cannot take the answer: the task is on muster's own card, once.
+func TestATaskComesBackWhenItsChiefIsNoLongerTheChief(t *testing.T) {
+	f := newApprovalFixture(t)
+	id, _ := f.taskStartCard(t, noticeAssigned, "was-1")
+	if _, err := f.pool.Exec(f.asOwner, `UPDATE agents SET name = CASE id WHEN $1 THEN 'was-' || id ELSE name END,
+		display_name = CASE id WHEN $1 THEN 'Was' ELSE 'Chief' END WHERE id IN ($1, $2)`, f.chief.ID, f.worker.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.ageHold(t, "was-1", "24 hours 1 minute")
+	f.sweepOnce()
+	f.sweepOnce()
+	if asks := f.asksAbout(t, id); len(asks) != 1 || !asks[0].Asker.System || !asks[0].StaysOpen() {
+		t.Fatalf("the task's cards: %+v, want muster's own", asks)
+	}
+}
+
+// unfiledAsks refuses every new ask while down.
+type unfiledAsks struct {
+	attention.Store
+	down bool
+}
+
+func (u *unfiledAsks) Create(ctx context.Context, n attention.New) (attention.Ask, error) {
+	if u.down {
+		return attention.Ask{}, errors.New("no room")
+	}
+	return u.Store.Create(ctx, n)
+}
+
+// TestATaskThatCannotComeBackIsTriedAgainLater: one failure, one line, not one a sweep; and
+// the task comes back at the next try that works.
+func TestATaskThatCannotComeBackIsTriedAgainLater(t *testing.T) {
+	f := newApprovalFixture(t)
+	store := &unfiledAsks{Store: f.srv.ext.Attention}
+	f.srv.ext.Attention = store
+	logs := &lockedBuffer{}
+	f.srv.logger = log.New(logs, "", 0)
+	var later atomic.Int64
+	f.srv.now = func() time.Time { return time.Now().Add(time.Duration(later.Load())) }
+	id, _ := f.taskStartCard(t, noticeAssigned, "retry-1")
+	f.ageHold(t, "retry-1", "24 hours 1 minute")
+	store.down = true
+	for range 3 {
+		f.sweepOnce()
+	}
+	for _, line := range []string{"task cards: task " + strconv.FormatInt(id, 10) + ", whose start card", "no room"} {
+		if n := strings.Count(logs.String(), line); n != 1 {
+			t.Errorf("%q is logged %d times in three sweeps, want once:\n%s", line, n, logs.String())
+		}
+	}
+	store.down = false
+	later.Store(int64(11 * time.Minute))
+	f.sweepOnce()
+	if asks := f.asksAbout(t, id); len(asks) != 1 {
+		t.Fatalf("the task's cards: %+v", asks)
 	}
 }

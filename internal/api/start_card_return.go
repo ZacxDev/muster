@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/plugins"
@@ -45,8 +46,13 @@ func (s *Server) startTaskReturns(ctx context.Context, askID, taskID, chiefID in
 	return err == nil && n.Status != notes.StatusComplete && s.taskCardStays(ctx, n, chiefID)
 }
 
+// startReturnRetry is how long after a failed try a task is tried again. A failure may last
+// (the sweep runs twice a minute, for up to a month), and each try logs.
+const startReturnRetry = 10 * time.Minute
+
 // returnLapsedStarts puts every task plugins.LapsedTaskStarts names in front of its
-// owner: as its chief, or, with the chief off, as muster's own start card.
+// owner: as its chief, or, with the chief off or another agent the chief now, as muster's
+// own start card.
 func (s *Server) returnLapsedStarts(ctx context.Context) {
 	st, ok := s.ext.Plugins.(taskCardStore)
 	if !ok || s.ext.Attention == nil || s.ext.Notes == nil || s.ext.Agents == nil || !taskRoutingOn(s.ext) {
@@ -58,30 +64,37 @@ func (s *Server) returnLapsedStarts(ctx context.Context) {
 		return
 	}
 	for _, c := range lapsed {
+		if at, waits := s.startReturnNext.Load(c.TaskID); waits && s.now().Before(at.(time.Time)) {
+			continue
+		}
 		octx := s.attentionPrincipal(ctx, c.Owner)
 		a, err := s.ext.Attention.Get(octx, c.AskID)
 		if err != nil || !s.startTaskReturns(octx, c.AskID, c.TaskID, a.Asker.AgentID) {
 			continue
 		}
 		if err := s.returnLapsedStart(octx, c, a.Asker.AgentID); err != nil {
-			s.logger.Printf("task cards: task %d, whose start card %d lapsed: %v", c.TaskID, c.AskID, err)
+			s.startReturnNext.Store(c.TaskID, s.now().Add(startReturnRetry))
+			s.logger.Printf("task cards: task %d, whose start card %d lapsed: %v (tried again in %s)", c.TaskID, c.AskID, err, startReturnRetry)
 			continue
 		}
+		s.startReturnNext.Delete(c.TaskID)
 		s.logger.Printf("task cards: task %d is in front of its owner again: its start card %d lapsed", c.TaskID, c.AskID)
 	}
 }
 
 func (s *Server) returnLapsedStart(ctx context.Context, c plugins.LapsedTaskCard, chiefID int64) error {
-	if s.chiefOffFor(ctx, c.Owner) {
+	// An answer goes to the agent that asked, so one that is no longer the chief (or is
+	// gone) does not ask.
+	chief, isChief, err := s.agentIsChief(ctx, chiefID)
+	if err != nil {
+		return err
+	}
+	if !isChief || s.chiefOffFor(ctx, c.Owner) {
 		n, err := s.ext.Notes.Get(ctx, c.TaskID)
 		if err == nil {
 			_, err = s.raiseOwnerStartCardAs(ctx, n, plugins.OwnerStartCard{Source: "lapsed-start"}, true,
 				ownerStartAddendum("Your chief asked to start an agent on this, and that request expired."))
 		}
-		return err
-	}
-	chief, err := s.ext.Agents.Get(ctx, chiefID)
-	if err != nil {
 		return err
 	}
 	if out := s.taskRouteAttention(ctx, chief, c.TaskID, startLapsedNote, "", true); toolRefused(out) {
