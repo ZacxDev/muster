@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -378,20 +379,45 @@ func TestRunJobCommandCapturesAndBounds(t *testing.T) {
 			t.Fatalf("ran in %q; want %q", got, dir)
 		}
 	}
-	tctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	o = runJobCommand(tctx, JobSpec{HostJob: mirror.HostJob{Command: []string{sh, "-c", "echo slow >&2; sleep 30 & sleep 30"}}})
-	if took := time.Since(start); took > 10*time.Second {
-		t.Fatalf("a timed-out job took %s to stop; its process group was not killed", took)
+	// A timeout: marked as one, soon, with the command's own stderr kept whole and
+	// first. The kill can reach a shell's child before the shell, which then reports
+	// it on stderr ("…: line 1: 4093 Killed: 9  sleep 30", seen on macOS): that line
+	// is the job's output too, so it is kept, and nothing else may follow. The second
+	// case prints such a line itself, so that it is tested on every run.
+	for _, script := range []string{
+		"echo slow >&2; sleep 30 & sleep 30",
+		"echo slow >&2; echo '/bin/sh: line 1:  4093 Killed: 9               sleep 30' >&2; sleep 30",
+	} {
+		o = timedOutJob(t, sh, script)
+		if !regexp.MustCompile(`^slow\n(.*\bKilled\b.*\n)*$`).Match(o.Stderr) {
+			t.Fatalf("%s: stderr %q; want its own line, then at most a shell's word of the kill", script, o.Stderr)
+		}
 	}
-	if !o.TimedOut || string(o.Stderr) != "slow\n" {
-		t.Fatalf("timed out %t, stderr %q; want a timeout with its stderr", o.TimedOut, o.Stderr)
+	// Bounded on a timeout as on an exit.
+	if o = timedOutJob(t, sh, "head -c 3000 /dev/zero | tr '\\0' e >&2; sleep 30"); len(o.Stderr) != mirror.MaxJobStderrTail {
+		t.Fatalf("a timed-out job's stderr of 3000 bytes kept %d; want the last %d", len(o.Stderr), mirror.MaxJobStderrTail)
 	}
 	o = runJobCommand(ctx, JobSpec{HostJob: mirror.HostJob{Command: []string{filepath.Join(dir, "missing")}}})
 	if o.StartErr == nil || o.ExitCode != -1 {
 		t.Fatalf("a missing program: %+v; want a start error", o)
 	}
+}
+
+// timedOutJob runs script, which outlasts its deadline, and fails the test unless it is
+// marked as timed out and its whole process group was stopped soon after.
+func timedOutJob(t *testing.T, sh, script string) JobOutcome {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	start := time.Now()
+	o := runJobCommand(ctx, JobSpec{HostJob: mirror.HostJob{Command: []string{sh, "-c", script}}})
+	if took := time.Since(start); took > 10*time.Second {
+		t.Fatalf("a timed-out job took %s to stop; its process group was not killed", took)
+	}
+	if !o.TimedOut {
+		t.Fatalf("%s: not marked as timed out: %+v", script, o)
+	}
+	return o
 }
 
 // TestLoadJobsValidatesTheWholeFile: a valid file loads as written; each of
