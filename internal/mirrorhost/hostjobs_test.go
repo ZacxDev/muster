@@ -383,14 +383,16 @@ func TestRunJobCommandCapturesAndBounds(t *testing.T) {
 	// first. The kill can reach a shell's child before the shell, which then reports
 	// it on stderr ("…: line 1: 4093 Killed: 9  sleep 30", seen on macOS): that line
 	// is the job's output too, so it is kept, and nothing else may follow. The second
-	// case prints such a line itself, so that it is tested on every run.
-	for _, script := range []string{
-		"echo slow >&2; sleep 30 & sleep 30",
-		"echo slow >&2; echo '/bin/sh: line 1:  4093 Killed: 9               sleep 30' >&2; sleep 30",
+	// script prints such a line itself, so there it MUST be kept, on every run.
+	const killed = "/bin/sh: line 1:  4093 Killed: 9               sleep 30\n"
+	for _, c := range []struct{ script, own string }{
+		{"echo slow >&2; sleep 30 & sleep 30", "slow\n"},
+		{"echo slow >&2; echo '" + strings.TrimSuffix(killed, "\n") + "' >&2; sleep 30", "slow\n" + killed},
 	} {
-		o = timedOutJob(t, sh, script)
-		if !regexp.MustCompile(`^slow\n(.*\bKilled\b.*\n)*$`).Match(o.Stderr) {
-			t.Fatalf("%s: stderr %q; want its own line, then at most a shell's word of the kill", script, o.Stderr)
+		o = timedOutJob(t, sh, c.script)
+		more, kept := strings.CutPrefix(string(o.Stderr), c.own)
+		if !kept || !regexp.MustCompile(`^(.*\bKilled\b.*\n)*$`).MatchString(more) {
+			t.Fatalf("%s: stderr %q; want %q, then at most a shell's word of the kill", c.script, o.Stderr, c.own)
 		}
 	}
 	// Bounded on a timeout as on an exit.
@@ -404,15 +406,20 @@ func TestRunJobCommandCapturesAndBounds(t *testing.T) {
 }
 
 // timedOutJob runs script, which outlasts its deadline, and fails the test unless it is
-// marked as timed out and its whole process group was stopped soon after.
+// marked as timed out and its whole process group was stopped.
+//
+// A process that outlived the kill would hold the job's output open, and the job would
+// then return only when runJobCommand's WaitDelay gives up, 5 s after the deadline. So
+// the limit is counted from the deadline, below those 5 s, and has 4 s to spare for a
+// slow machine.
 func timedOutJob(t *testing.T, sh, script string) JobOutcome {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	deadline := time.Now().Add(2 * time.Second)
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
-	start := time.Now()
 	o := runJobCommand(ctx, JobSpec{HostJob: mirror.HostJob{Command: []string{sh, "-c", script}}})
-	if took := time.Since(start); took > 10*time.Second {
-		t.Fatalf("a timed-out job took %s to stop; its process group was not killed", took)
+	if late := time.Since(deadline); late > 4*time.Second {
+		t.Fatalf("%s: a timed-out job returned %s after its deadline; its process group was not killed", script, late)
 	}
 	if !o.TimedOut {
 		t.Fatalf("%s: not marked as timed out: %+v", script, o)
