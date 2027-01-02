@@ -1303,6 +1303,9 @@ type ShellView struct {
 	// (Page details, Made by) open in a new tab (the panel's frame grants no
 	// top navigation, ui.SessionPageSandbox).
 	Embed bool
+	// StepUp is "Confirm it's you" for the owner's view of a version with an
+	// item that starts an agent (stepup_shell.go); nil draws none.
+	StepUp *StepUpChrome
 	// Keeps are the only keys the shell keeps a gallery's unsaved picks under
 	// for the frame (KeepKeys of the version it shows); none keeps nothing.
 	Keeps []string
@@ -1570,6 +1573,9 @@ func Shell(v ShellView) string {
 	if menuDrawn(v) {
 		css += "\n" + menuCSS
 	}
+	if shellAsks(v) {
+		css += "\n" + stepUpCSS
+	}
 	b.WriteString(`<style>` + contentThemeCSS + "\n" + themeBlock(v.ThemeCSS) + css + `</style></head>
 <body><header data-page-brand>`)
 	if menuDrawn(v) {
@@ -1646,6 +1652,10 @@ func Shell(v ShellView) string {
 		b.WriteString(`<div class="live-note" role="status" aria-live="polite" data-live-note hidden></div>
 `)
 		script += "\n" + liveJS(*v.Live)
+	}
+	if shellAsks(v) {
+		b.WriteString(v.StepUp.Dialog + "\n")
+		script += "\n" + v.StepUp.Script
 	}
 	// The page's own text boxes' microphones (field_dictate.go): the owner's
 	// view of a version with no html block only.
@@ -1905,12 +1915,7 @@ function summarise(v){
 }
 function bytes(s){return new TextEncoder().encode(s).length;}
 function size(n){return n<1024?n+" B":n<1048576?Math.round(n/1024)+" KB":(n/1048576).toFixed(1)+" MB";}
-function fetchJSON(path,opts,done){
- queue=queue.then(function(){return fetch(path,opts).then(function(r){
-  return r.json().catch(function(){return {error:"muster answered "+r.status};}).then(function(j){
-   if(r.ok)done(true,j);else done(false,(j&&j.error)||("muster answered "+r.status));});},
-  function(){done(false,"muster could not be reached");});});
-}
+` + shellFetchJS + `
 function opts(body,headers){var o={method:"POST",credentials:` + creds + `,cache:"no-store",referrerPolicy:` + refpol + `,body:body};if(headers)o.headers=headers;return o;}
 // The owner's confirm (owner only: its elements are in the owner's shell).
 var box=document.querySelector("[data-send-confirm]"),asking=null,openAt=0,armed=false,giveUp=0;

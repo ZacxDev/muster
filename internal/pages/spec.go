@@ -247,6 +247,9 @@ type GalleryItem struct {
 	// whether it is drawn open.
 	Text string `json:"text,omitempty"`
 	Open bool   `json:"open,omitempty"`
+	// Start, on a review's item, is the agent its Approve starts
+	// (review_start.go).
+	Start *ReviewStart `json:"start,omitempty"`
 }
 
 // ReviewItem is a review's item: a GalleryItem's review fields.
@@ -382,6 +385,9 @@ func Validate(blocks []Block) ([]Block, int, error) {
 		}
 	}
 	if err := validatePageVariants(blocks); err != nil {
+		return nil, 0, err
+	}
+	if err := validateStarts(blocks); err != nil {
 		return nil, 0, err
 	}
 	enc, err := json.Marshal(blocks)
@@ -629,6 +635,8 @@ func validateGallery(b *Block) error {
 		switch {
 		case it.ID != "" || it.Title != "" || it.Body != nil || it.Meta != "":
 			return invalid("item %d: a gallery's item takes asset, caption and group only (id, title, body and meta are a review's)", i+1)
+		case it.Start != nil:
+			return invalid("item %d: a gallery's item takes asset, caption and group only (start is a review item's)", i+1)
 		case displayItemField(*it) != "":
 			return invalid("item %d: a gallery's item takes asset, caption and group only (%s is a stats or sections item's)", i+1, displayItemField(*it))
 		case !galleryAssetPattern.MatchString(it.Asset):

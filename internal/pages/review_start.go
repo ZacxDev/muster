@@ -1,0 +1,189 @@
+package pages
+
+import (
+	"encoding/json"
+	"html"
+	"regexp"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/ZacxDev/muster/internal/fence"
+)
+
+// ---------------------------------------------------------------------------
+// A REVIEW ITEM WHOSE APPROVE STARTS AN AGENT (docs/pages.md "An item that
+// starts an agent"; internal/api/page_start.go starts it).
+//
+// 🔴 WHAT IS SHOWN IS WHAT STARTS. The item carries the start itself (the
+// host, the repository, the brief), and muster draws it from there, in its
+// own words and as plain text: the author's title and body can describe the
+// start but never stand in for it. A version never changes once published, so
+// the version answered names the exact text.
+//
+// 🔴 NEVER BESIDE AN AUTHOR'S SCRIPT. A version with such an item holds no
+// html block (validateStarts), so the only script in its frame is muster's,
+// and a Save is the owner's own press.
+// ---------------------------------------------------------------------------
+
+// ReviewStart is what an item's Approve starts: one Claude Code agent on Host,
+// in Repo, told Brief word for word.
+type ReviewStart struct {
+	Host  string `json:"host"`
+	Repo  string `json:"repo"`
+	Brief string `json:"brief"`
+}
+
+// ReviewStarted is what muster records on a decision whose Approve started an
+// agent. 🔴 THE SERVER'S ALONE: a submit that carries it is refused
+// (checkReviewDecisions takes no such field).
+type ReviewStarted struct {
+	// ConfirmedAt is when the owner's Save was taken, on a fresh sign-in.
+	ConfirmedAt time.Time `json:"confirmed_at"`
+	// State is StartStarted, or StartStarting while the host has not answered.
+	State string `json:"state"`
+	// Dispatch is the host dispatch's id; Host and Repo where it runs, and
+	// BriefSHA256 the SHA-256 of the brief it was given, in hex.
+	Dispatch    int64  `json:"dispatch_id"`
+	Host        string `json:"host"`
+	Repo        string `json:"repo"`
+	BriefSHA256 string `json:"brief_sha256"`
+}
+
+const (
+	StartStarted  = "started"
+	StartStarting = "starting"
+)
+
+// A brief's bounds: what fits a host's first message whole, beside muster's own
+// words (mirror.MaxSpawnPrompt), so it is never cut.
+const (
+	MaxStartBriefBytes = 4 << 10
+	MaxStartBriefLines = 200
+)
+
+var (
+	startHostPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
+	startRepoPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
+)
+
+// validateStart checks item i's start and writes its brief as it will be shown
+// and told: trimmed, its line ends \n, a tab one space.
+func validateStart(b *Block, i int, it *GalleryItem) error {
+	st := it.Start
+	if st == nil {
+		return nil
+	}
+	if !contains(b.ReviewDecisions(), DecisionApprove) {
+		return invalid("item %d (%s): start is what Approve starts, so the review's decisions must offer approve", i+1, it.ID)
+	}
+	st.Host, st.Repo = strings.TrimSpace(st.Host), strings.TrimSpace(st.Repo)
+	st.Brief = strings.TrimSpace(strings.NewReplacer("\r\n", "\n", "\t", " ").Replace(st.Brief))
+	switch {
+	case !startHostPattern.MatchString(st.Host):
+		return invalid("item %d (%s): start.host is the name of one of your machines", i+1, it.ID)
+	case !startRepoPattern.MatchString(st.Repo):
+		return invalid("item %d (%s): start.repo is owner/name", i+1, it.ID)
+	case st.Brief == "":
+		return invalid("item %d (%s): start.brief is what the agent is told, and it is empty", i+1, it.ID)
+	case len(st.Brief) > MaxStartBriefBytes:
+		return invalid("item %d (%s): start.brief holds at most %d KiB", i+1, it.ID, MaxStartBriefBytes>>10)
+	case strings.Count(st.Brief, "\n") >= MaxStartBriefLines:
+		return invalid("item %d (%s): start.brief has at most %d lines", i+1, it.ID, MaxStartBriefLines)
+	case !utf8.ValidString(st.Brief):
+		return invalid("item %d (%s): start.brief is not text", i+1, it.ID)
+	}
+	for _, l := range strings.Split(st.Brief, "\n") {
+		// What the agent reads goes through fence.Sanitize: a character that
+		// would change there, or that a person cannot see, is refused here.
+		if !plainLine(l) || fence.Sanitize(l) != l {
+			return invalid("item %d (%s): start.brief holds a control, invisible or text-direction character", i+1, it.ID)
+		}
+		if assetRefPattern.MatchString(l) {
+			return invalid("item %d (%s): start.brief holds an asset reference; it is plain words", i+1, it.ID)
+		}
+	}
+	return nil
+}
+
+// HasStarts reports whether blocks hold a review item that starts an agent.
+func HasStarts(blocks []Block) bool {
+	for _, b := range blocks {
+		if b.Type != BlockReview {
+			continue
+		}
+		for _, it := range b.Items {
+			if it.Start != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// validateStarts refuses a version that starts agents and holds an author's
+// script.
+func validateStarts(blocks []Block) error {
+	if HasStarts(blocks) && HasHTML(blocks) {
+		return invalid("a page with an item that starts an agent holds no html block: its script could press the buttons")
+	}
+	return nil
+}
+
+// ApprovedStarts is the items of component's review that data (CheckSubmit's)
+// approves and that start an agent, in the items' order.
+func ApprovedStarts(blocks []Block, component string, data []byte) []ReviewItem {
+	b, ok := Find(blocks, component)
+	if !ok || b.Type != BlockReview {
+		return nil
+	}
+	yes := map[string]bool{}
+	for _, d := range decisionsOf(data) {
+		yes[d.ID] = d.Decision == DecisionApprove
+	}
+	var out []ReviewItem
+	for _, it := range b.Items {
+		if it.Start != nil && yes[it.ID] {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// WithStarts is data (CheckSubmit's) with started recorded on the decisions it
+// names, and without the decisions in left: approvals that started nothing.
+func WithStarts(data []byte, started map[string]ReviewStarted, left map[string]bool) (json.RawMessage, error) {
+	out := struct {
+		Decisions []ReviewDecision `json:"decisions"`
+	}{Decisions: []ReviewDecision{}}
+	for _, d := range decisionsOf(data) {
+		if left[d.ID] {
+			continue
+		}
+		if s, ok := started[d.ID]; ok {
+			d.Start = &s
+		}
+		out.Decisions = append(out.Decisions, d)
+	}
+	return json.Marshal(out)
+}
+
+func decisionsOf(data []byte) []ReviewDecision {
+	var in struct {
+		Decisions []ReviewDecision `json:"decisions"`
+	}
+	_ = json.Unmarshal(data, &in)
+	return in.Decisions
+}
+
+// startLine is an item's start in one line, always drawn: also while the item
+// is folded.
+func startLine(st *ReviewStart) string {
+	return `<p class="mp-review-starts" data-muster-starts>Approve starts an agent on <strong>` + html.EscapeString(st.Host) + `</strong>, in <strong>` +
+		html.EscapeString(st.Repo) + `</strong>.</p>`
+}
+
+// startBrief is the brief as the agent is told it, as plain text.
+func startBrief(st *ReviewStart) string {
+	return `<p class="mp-review-told">The agent is told exactly this:</p><pre class="mp-review-brief" data-muster-brief>` + html.EscapeString(st.Brief) + `</pre>`
+}

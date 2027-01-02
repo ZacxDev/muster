@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import type { Browser, FrameLocator, Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures';
 import { signIn } from '../lib/signin';
-import { dsn, pagesReviewConnectPort, pagesReviewPort, repoRoot, versionA } from '../lib/env';
+import { dsn, password, pagesReviewConnectPort, pagesReviewPort, repoRoot, versionA } from '../lib/env';
 import { startServer, Running } from '../lib/server';
 
 // THE REVIEW BLOCK AND THE JUMP LIST (internal/pages review.go, render.go's
@@ -34,7 +34,14 @@ import { startServer, Running } from '../lib/server';
 //     badge, Space ranks and a second press at once is held; on a phone
 //     the badge is a 44px tap target.
 //
-// ⚠ WHAT THIS CANNOT SHOW: a real phone's keyboard, or a screen reader.
+//   - AN ITEM THAT STARTS AN AGENT (a third page, e2e/pagesfix starts): what
+//     would start is drawn as plain text; "Approve all remaining" leaves it
+//     alone; the first press on it folded unfolds it; in the owner's view a
+//     refusal for a stale sign-in opens "Confirm it's you" in muster's shell,
+//     a cancel sends nothing more, and a confirm sends the same Save again.
+//
+// ⚠ WHAT THIS CANNOT SHOW: a real phone's keyboard, or a screen reader; nor an
+// agent starting (no machine is connected: internal/api page_start_pg_test.go).
 
 const origin = `http://localhost:${pagesReviewPort}`;
 const KEY = Buffer.alloc(32, 0x6e).toString('base64');
@@ -44,7 +51,7 @@ let pageID = 0;
 let rankToken = '';
 let rankPageID = 0;
 
-const fix = (cmd: 'review' | 'review-clear' | 'rank' | 'rank-clear') =>
+const fix = (cmd: 'review' | 'review-clear' | 'rank' | 'rank-clear' | 'starts' | 'starts-clear') =>
   execFileSync('go', ['run', './e2e/pagesfix', cmd, '1'], {
     cwd: repoRoot,
     env: { ...process.env, DATABASE_URL: dsn, MUSTER_CONNECTOR_ENCRYPTION_KEY: KEY },
@@ -75,6 +82,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   if (server) fix('review-clear');
   if (server) fix('rank-clear');
+  if (server) fix('starts-clear');
   await server?.stop();
 });
 
@@ -512,4 +520,61 @@ test.describe('ranking on a phone', () => {
     await expect(rankCount(f, 1)).toBeVisible();
     await expect(f.locator('[data-muster-rank-clear="1"]')).toBeEnabled();
   });
+});
+
+test('an item that starts an agent is read, then approved, then confirmed in place', async ({ browser }) => {
+  const made = JSON.parse(fix('starts')) as { page: number; token: string };
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    const page = await ctx.newPage();
+    await signIn(page, origin);
+    // The server's answer to a stale sign-in, for the first two Saves; what
+    // comes after them is its own.
+    const sent: string[] = [];
+    await page.route(`**/pages/${made.page}/versions/1/submit`, async (route) => {
+      sent.push(route.request().postData() ?? '');
+      if (sent.length > 2) return route.continue();
+      await route.fulfill({ status: 403, headers: { 'X-Muster-Step-Up': 'required' }, json: { error: 'stale' } });
+    });
+    await page.goto(`${origin}/pages/${made.page}/view`);
+    const f = page.frameLocator('iframe#page');
+    const status = f.locator('.mp-review-bar [data-muster-status]');
+    await expect(item(f, 'start').locator('[data-muster-starts]'), 'said while the item is folded').toHaveText(
+      'Approve starts an agent on host-a, in example/widgets.',
+    );
+    await f.locator('[data-muster-approve-all]').click();
+    await expect(f.locator('.mp-review-bar [data-muster-progress]'), 'approve-all leaves the starting item alone').toHaveText('1 of 2 decided');
+    const brief = item(f, 'start').locator('[data-muster-brief]');
+    await expect(brief).toBeHidden();
+    await decide(f, 'start', 'approve').click();
+    await expect(brief, 'the first press unfolds it').toBeVisible();
+    await expect(brief).toHaveText('Fix the typo in the README.\n<b>Exactly</b> that.');
+    await expect(item(f, 'start')).toHaveAttribute('data-muster-decision', '');
+    await decide(f, 'start', 'approve').click();
+    await expect(item(f, 'start')).toHaveAttribute('data-muster-decision', 'approve');
+
+    const dialog = page.locator('#term-confirm');
+    await expect(dialog).toBeHidden();
+    await page.waitForTimeout(700); // the landing window on Save
+    await f.locator('[data-muster-save]').click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('Starting an agent needs a sign-in from the last');
+    await page.locator('#term-confirm-cancel').click();
+    await expect(dialog).toBeHidden();
+    await expect(status).toHaveText('Not confirmed. Nothing was saved and nothing was started.');
+    expect(sent.length, 'a cancel sends nothing more').toBe(1);
+
+    await f.locator('[data-muster-save]').click();
+    await expect(dialog).toBeVisible();
+    await page.locator('#term-confirm-password').fill(password);
+    await page.locator('#term-confirm-submit').click();
+    await expect(dialog).toBeHidden();
+    // No machine is connected here, so the real answer is that it did not start.
+    await expect(status).toContainText('“Fix the typo” was not started:');
+    await expect(status).toContainText('Nothing was saved.');
+    expect(sent.length).toBe(3);
+    expect(sent[2], 'the same Save again').toBe(sent[1]);
+  } finally {
+    await ctx.close();
+  }
 });

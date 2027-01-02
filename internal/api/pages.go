@@ -638,7 +638,32 @@ func (s *Server) pageSubmit(w http.ResponseWriter, r *http.Request, p pageRespon
 		s.pageWriteError(w, status, msg)
 		return
 	}
+	// An Approve that starts an agent (page_start.go): refused, or started,
+	// before anything is recorded.
+	var ps pageStarts
+	if items := pages.ApprovedStarts(v.Blocks, in.Component, data); len(items) > 0 {
+		_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
+		// A tab closed while the host answers ends nothing: what started is
+		// still recorded.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), pageStartLimit)
+		defer cancel()
+		if ps = s.startFromPage(ctx, p, v, in.Component, data, items); ps.status != 0 {
+			metrics.PageResponses.WithLabelValues(string(pages.KindSubmit), "invalid").Inc()
+			if ps.stepUp {
+				w.Header().Set("X-Muster-Step-Up", "required")
+			}
+			s.pageWriteError(w, ps.status, ps.problem)
+			return
+		}
+		data = ps.data
+	}
 	resp, err := s.recordPageResponse(ctx, p, v.Version, in.Component, pages.KindSubmit, data, "")
+	if err != nil && ps.data != nil {
+		s.logger.Printf("pages: %s: agents started, and the answer not recorded: %v", p, err)
+		s.pageWriteError(w, http.StatusInternalServerError, pageStartUnsaved)
+		return
+	}
 	if err != nil {
 		status, msg, outcome := pageStoreRefusal(err)
 		if outcome == "error" {
@@ -650,8 +675,17 @@ func (s *Server) pageSubmit(w http.ResponseWriter, r *http.Request, p pageRespon
 	}
 	metrics.PageResponses.WithLabelValues(string(pages.KindSubmit), "recorded").Inc()
 	s.pageResponded(ctx, p, v, resp)
+	if ps.problem != "" {
+		// Some of it stands and is recorded; the rest started nothing.
+		s.pageWriteError(w, http.StatusConflict, ps.problem)
+		return
+	}
+	out := map[string]any{"id": resp.ID}
+	if ps.note != "" {
+		out["note"] = ps.note
+	}
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	s.writeJSON(w, http.StatusOK, map[string]any{"id": resp.ID})
+	s.writeJSON(w, http.StatusOK, out)
 }
 
 // pageUpload is THE upload: a multipart body of `component` then `file`,
@@ -2082,6 +2116,7 @@ func (s *Server) handlePageView(w http.ResponseWriter, r *http.Request) {
 		// session's panel (ownerLive).
 		Live:      ownerLive(id, v.Version, n > 0, embed),
 		Dictation: s.pageDictationChrome(ctx, p),
+		StepUp:    s.pageStepUpChrome(r, v),
 		Owner: &pages.OwnerChrome{PageID: id, Crumbs: crumbs, Updated: ui.PlainWhen(p.UpdatedAt, now), UpdatedMS: p.UpdatedAt.UnixMilli(),
 			Version: v.Version, Versions: list, DetailHref: pagePath(id),
 			SessionHref: sessHref, SessionLabel: sessLabel,

@@ -193,6 +193,9 @@ func validateReview(b *Block) error {
 		if err := validateReviewBody(b, i, it); err != nil {
 			return err
 		}
+		if err := validateStart(b, i, it); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -276,6 +279,9 @@ type ReviewDecision struct {
 	Decision string `json:"decision"`
 	Note     string `json:"note,omitempty"`
 	Rank     int    `json:"rank,omitempty"`
+	// Start is the agent this Approve started (review_start.go): written by
+	// muster, never taken from a submit.
+	Start *ReviewStarted `json:"start,omitempty"`
 }
 
 // reviewDecisionIn is a decision as a submit sends it: its rank read as it
@@ -503,7 +509,7 @@ func describeReview(b Block, data []byte, whole bool) (Answer, bool) {
 		}
 		return id
 	}
-	var dropped, approved []string
+	var dropped, approved, startedOn []string
 	var changes []AnswerLine
 	// ranked is each group's ranked items, in the order a group first has
 	// one (the items' order).
@@ -527,6 +533,9 @@ func describeReview(b Block, data []byte, whole bool) (Answer, bool) {
 		case DecisionDrop:
 			dropped = append(dropped, name(d.ID))
 		case DecisionApprove:
+			if d.Start != nil {
+				startedOn = append(startedOn, name(d.ID)+" (on "+d.Start.Host+")")
+			}
 			if d.Rank == 0 {
 				approved = append(approved, name(d.ID))
 			}
@@ -553,6 +562,7 @@ func describeReview(b Block, data []byte, whole bool) (Answer, bool) {
 		approvedLabel = "Approved, not ranked"
 	}
 	lines = append(lines, titleLines(approvedLabel, approved)...)
+	lines = append(lines, titleLines("Agent started", startedOn)...)
 	for i := range lines {
 		lines[i].Label = cutRunes(lines[i].Label, MaxReviewTitleRunes+20)
 		lines[i].Value = cutRunes(lines[i].Value, maxAnswerValueRunes)
@@ -629,6 +639,17 @@ func renderReview(b Block, o RenderOptions) string {
 	id := esc(b.ID)
 	decs := b.ReviewDecisions()
 	approve := contains(decs, DecisionApprove)
+	// An item that starts an agent is approved by its own button alone, so
+	// "Approve all remaining" is drawn only where it has something to approve.
+	all, allIn := false, map[int]bool{}
+	for i, run := 0, 0; i < len(b.Items); i++ {
+		if i == 0 || b.Items[i].Group != b.Items[i-1].Group {
+			run++
+		}
+		if approve && b.Items[i].Start == nil {
+			all, allIn[run] = true, true
+		}
+	}
 	n := strconv.Itoa(len(b.Items))
 	md := func(text string) string {
 		if o.Markdown != nil {
@@ -662,7 +683,7 @@ func renderReview(b Block, o RenderOptions) string {
 		out.WriteString(`</div>`)
 	}
 	out.WriteString(`<div class="mp-review-top"><span data-muster-progress>0 of ` + n + ` decided</span>`)
-	if approve {
+	if all {
 		out.WriteString(`<button type="button" class="mp-secondary" data-muster-approve-all>Approve all remaining</button>`)
 	}
 	out.WriteString(`</div>`)
@@ -679,7 +700,7 @@ func renderReview(b Block, o RenderOptions) string {
 				if it.Group != "" {
 					out.WriteString(`<h3 class="mp-review-group" id="` + id + `-g` + gs + `">` + esc(it.Group) + `</h3>`)
 				}
-				if approve && it.Group != "" {
+				if allIn[g] && it.Group != "" {
 					out.WriteString(`<button type="button" class="mp-secondary" data-muster-approve-group="` + gs + `" aria-label="Approve all remaining in ` +
 						esc(it.Group) + `">Approve all remaining</button>`)
 				}
@@ -700,7 +721,11 @@ func renderReview(b Block, o RenderOptions) string {
 		}
 		is := strconv.Itoa(i)
 		title := esc(it.Title)
-		out.WriteString(`<li class="mp-review-item" data-muster-item="` + is + `" data-muster-id="` + esc(it.ID) + `" data-muster-name="` + title + `">`)
+		starts := ""
+		if it.Start != nil {
+			starts = ` data-muster-start`
+		}
+		out.WriteString(`<li class="mp-review-item" data-muster-item="` + is + `" data-muster-id="` + esc(it.ID) + `" data-muster-name="` + title + `"` + starts + `>`)
 		if b.Rank {
 			// The item's rank badge, before its title: "–" (and disabled)
 			// until the item is approved or changed, then "Rank", then its
@@ -712,6 +737,9 @@ func renderReview(b Block, o RenderOptions) string {
 			`<span class="mp-review-title">` + title + `</span><span class="mp-review-said" data-muster-said></span></button>`)
 		if b.Rank {
 			out.WriteString(`</div>`)
+		}
+		if it.Start != nil {
+			out.WriteString(startLine(it.Start))
 		}
 		out.WriteString(`<div class="mp-review-body" id="` + id + `-b` + is + `" hidden>`)
 		if it.Body != nil && it.Body.Variants != nil {
@@ -727,6 +755,9 @@ func renderReview(b Block, o RenderOptions) string {
 		}
 		if it.Meta != "" {
 			out.WriteString(`<div class="mp-review-meta mp-markdown">` + md(it.Meta) + `</div>`)
+		}
+		if it.Start != nil {
+			out.WriteString(startBrief(it.Start))
 		}
 		out.WriteString(`</div><div class="mp-review-decide" role="group" aria-label="Decide: ` + title + `">`)
 		for _, d := range decs {
@@ -767,7 +798,9 @@ const reviewNoneToRank = "None to rank yet"
 //     press within it is held, so a double press decides one item, never
 //     two). Change unfolds the note instead, and the keyboard goes there.
 //   - "Approve all remaining" — the block's, and each group's — approves
-//     only the items in its scope that have no decision yet.
+//     only the items in its scope that have no decision yet, never one that
+//     starts an agent (review_start.go): that is approved on its own button,
+//     with its brief unfolded.
 //   - Save sends {decisions} once, the decided items only; with required,
 //     every item first; a Change needs its note. A second Save waits for
 //     the first's answer.
@@ -799,7 +832,7 @@ function revOne(sec){
  var id=sec.getAttribute("data-muster-component"),req=sec.hasAttribute("data-muster-required"),key="v"+RVER+":"+id,
   DEC=(sec.getAttribute("data-muster-decisions")||"").split(" "),lis=sec.querySelectorAll("li[data-muster-item]"),items=[],dec=[],notes=[],rk=[],
   RANK=sec.hasAttribute("data-muster-rank"),heldRb=null,heldAt=0,savedSig=null,busy=false,touched=false,keepAt=0,i;
- for(i=0;i<lis.length;i++){var li=lis[i],ul=li.parentNode;items.push({li:li,id:li.getAttribute("data-muster-id")||"",name:li.getAttribute("data-muster-name")||"",
+ for(i=0;i<lis.length;i++){var li=lis[i],ul=li.parentNode;items.push({li:li,id:li.getAttribute("data-muster-id")||"",name:li.getAttribute("data-muster-name")||"",st:li.hasAttribute("data-muster-start"),
   tg:li.querySelector(".mp-review-toggle"),body:li.querySelector(".mp-review-body"),said:li.querySelector("[data-muster-said]"),
   btns:li.querySelectorAll("[data-muster-decide]"),nb:li.querySelector(".mp-review-note"),note:li.querySelector("textarea[data-muster-note]"),
   rb:li.querySelector("[data-muster-rank]"),g:ul&&ul.getAttribute?ul.getAttribute("data-muster-group")||"":""});dec.push("");notes.push("");rk.push(0);}
@@ -874,6 +907,9 @@ function revOne(sec){
  function land(el){if(!el)return;try{el.scrollIntoView({block:"center"});}catch(e){}landEl=el;landAt=Date.now();el.focus({preventScroll:true});}
  function decide(k,d){
   if(busy||k<0||k>=n||DEC.indexOf(d)<0)return;touched=true;
+  // What an agent would be told is read before it is approved: the first
+  // press on a folded item unfolds it.
+  if(d==="approve"&&dec[k]!==d&&items[k].st&&items[k].body&&items[k].body.hidden){expand(k,true);return;}
   dec[k]=dec[k]===d?"":d;if(!canRank(k))unrank(k);paintItem(k);paintRanks();paint();keep();
   if(!dec[k])return;
   if(d==="change"){expand(k,true);if(items[k].note)items[k].note.focus();return;}
@@ -886,7 +922,7 @@ function revOne(sec){
  // no decision yet; a decided item keeps its decision.
  function approveAll(g){
   if(busy||DEC.indexOf("approve")<0)return;touched=true;
-  for(var j=0;j<n;j++){if(dec[j]||(g!==null&&items[j].g!==g))continue;dec[j]="approve";paintItem(j);expand(j,false);}
+  for(var j=0;j<n;j++){if(dec[j]||items[j].st||(g!==null&&items[j].g!==g))continue;dec[j]="approve";paintItem(j);expand(j,false);}
   paintRanks();paint();keep();
  }
  function save(){
@@ -900,7 +936,7 @@ function revOne(sec){
   for(j=0;j<n;j++)if(dec[j]){var o={id:items[j].id,decision:dec[j]};if(dec[j]==="change")o.note=notes[j].trim();if(rk[j])o.rank=rk[j];data.push(o);}
   send("submit",id,{decisions:data},function(ok,x){
    busy=false;saveBtn.disabled=false;
-   if(ok){savedSig=s;keep();paint();next(sec);}else{paint();say(x||"It could not be sent.",true);}
+   if(ok){savedSig=s;keep();paint();if(x&&typeof x.note==="string"&&x.note)say(x.note);next(sec);}else{paint();say(x||"It could not be sent.",true);}
   });
  }
  function show(x){
@@ -962,6 +998,8 @@ const reviewCSS = `.mp-review .mp-label{margin:0 0 10px}
 .mp-review-body{padding:4px 2px 8px}.mp-review-body[hidden],.mp-review-note[hidden],[data-muster-variant-body][hidden]{display:none}
 .mp-review-meta{margin-top:8px;font-size:14px;color:var(--fg2)}
 .mp-review-decide{display:flex;gap:8px;flex-wrap:wrap}
+.mp-review-starts{margin:0 2px 8px;font-size:14px;color:var(--fg2)}.mp-review-told{margin:12px 0 4px;font-size:14px;color:var(--fg2)}
+.mp-review-brief{margin:0;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--s1);white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
 .mp-review-note{display:flex;flex-direction:column;gap:6px;margin-top:8px}
 .mp-review-bar{position:sticky;bottom:0;z-index:1;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-top:14px;padding:10px 14px calc(10px + env(safe-area-inset-bottom));
 background:var(--bg);border:1px solid var(--line);border-radius:12px}

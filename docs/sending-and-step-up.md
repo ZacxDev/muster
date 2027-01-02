@@ -613,7 +613,8 @@ otherwise turn into something that outlives it, or into a shell:
   worker on a message you typed, which it does only when you typed it with a
   fresh sign-in. Otherwise it puts an approval card in front of you, and
   approving that card in the browser (on the Asks page or the card's own page)
-  needs a fresh sign-in;
+  needs a fresh sign-in. So does approving an item on a page of yours
+  [that starts an agent](pages.md#an-item-that-starts-an-agent): its Save asks;
 - **connecting a browser for browser tasks** (`POST /flows/runner-tokens`), and,
   for an admin, **making an invite or a reset link**: each is a way in that
   outlives the session that made it;

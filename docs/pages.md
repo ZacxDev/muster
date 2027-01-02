@@ -307,6 +307,67 @@ with its own text, on one page:
   other built-in blocks sends from your own view without
   [*Send as you?*](#the-owners-view). A review with `rank` is too.
 
+#### An item that starts an agent
+
+An item may carry a start:
+
+```json
+{"id": "p7", "title": "Fix the slow query", "body": "<why>",
+ "start": {"host": "my-machine", "repo": "owner/name", "brief": "<what the agent is told>"}}
+```
+
+Your **Approve** of it then starts one Claude Code agent on that machine, in
+that repository, told exactly that brief. There is no second card and no
+notification about the start.
+
+- **What you see.** Under the title, also while the item is folded: *Approve
+  starts an agent on my-machine, in owner/name.* Unfolded, the brief is drawn
+  word for word as plain text, after the author's own `body`. Muster draws both
+  from `start`, so the author's words cannot stand in for them. The first press
+  of **Approve** on a folded item unfolds it. **Approve all remaining** leaves
+  such items alone.
+- **It needs a recent sign-in**, as every start does
+  ([why](decisions.md#pairing-a-phone-and-starting-a-worker-need-a-recent-sign-in)).
+  On an older one **Save** opens *Confirm it's you*, and once you confirm, the
+  same Save goes through. Cancel saves nothing and starts nothing. One
+  confirmation covers the whole Save; each approved item starts its own agent.
+  The dialog takes a passkey or the password, not single sign-on, and is not
+  drawn in a session's panel: open the page on its own there. **Change** and
+  **Drop** need no confirmation.
+- **Only you, on your own page**, in your own signed-in view, if your account
+  may start agents (an admin, or listed in `MUSTER_CHIEF_DISPATCH_OWNERS`). A
+  viewer through a share link, a team member on a team's page, an agent and an
+  access token are refused. Whoever has a share link can read the brief.
+- **Only the page's current version.** If it changed since you opened it, Save
+  says so, and saves and starts nothing.
+- **No `html` block on such a page**: publishing both is refused, so no script
+  of the page's author can press a button.
+- **One item starts one agent, once**: a second press, another tab, the page's
+  next version, or a Save sent again after muster stopped halfway all find the
+  first one. New work needs a new item `id`; the same `id` with another brief is
+  refused. An item whose machine refused the start, or never showed it, can be
+  saved again.
+- **If one cannot start** (the machine is off, the most agents already run),
+  Save says which and why, and that item is not recorded as approved. Items
+  after it wait too; the ones already started and your other decisions are
+  saved.
+- **What is recorded.** The decision gets a `start` that only muster writes:
+  `{"id": "p7", "decision": "approve", "start": {"confirmed_at": "…", "state":
+  "started", "dispatch_id": 12, "host": "my-machine", "repo": "owner/name",
+  "brief_sha256": "…"}}`. `state` is `starting` when the machine had not
+  answered yet. A submit that carries a `start` is refused. An approval without
+  one started nothing: to start it, publish the item with a `start` and approve
+  it again.
+- **What the agent may do.** It works on its own branch and opens one pull
+  request. In the repository the [Lander](lander.md) serves it then asks the
+  Lander to land it; anywhere else the merge is yours. It is told never to merge
+  by hand, push to the main branch or touch production. It starts like any agent
+  on that machine, so whether it asks before using tools is the machine's own
+  setting ([permission prompts](mirroring.md#permission-prompts-in-a-spawned-agent)),
+  and it counts against the same limits.
+- `brief` is plain text, at most 4 KiB and 200 lines, with no invisible
+  characters; the review's `decisions` must offer `approve`.
+
 #### Ranking
 
 `"rank": true` lets the viewer put each group's items in order as well as

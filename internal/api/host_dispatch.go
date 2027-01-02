@@ -72,6 +72,7 @@ type hostDispatchStore interface {
 	SettleHostDispatchDone(ctx context.Context, id int64, host, session, mark string) (bool, error)
 	RecordHostDispatchAgent(ctx context.Context, object string, hostDispatchID int64) error
 	HostDispatchObject(ctx context.Context, h plugins.HostDispatch) (string, error)
+	PageItemStart(ctx context.Context, item string) (plugins.HostDispatch, string, bool, error)
 	CardHoldByKey(ctx context.Context, key string) (plugins.DispatchHold, error)
 	CardHoldByAsk(ctx context.Context, askID int64) (plugins.DispatchHold, error)
 	KeyedReservationDetail(ctx context.Context, key string) (json.RawMessage, bool, error)

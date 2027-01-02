@@ -934,6 +934,12 @@ jobs:
       - name: the step-up form script keeps the tapped button
         if: ${{ !cancelled() && strategy.job-index == 0 }}
         run: node --test e2e/stepup-form.test.mjs
+      # A page's Save refused for a stale sign-in (internal/pages
+      # stepup_shell.go): the shell asks once and sends the same Save again when
+      # it is confirmed, nothing when it is not. Node only, < 1 s.
+      - name: a page asks to confirm before an agent starts
+        if: ${{ !cancelled() && strategy.job-index == 0 }}
+        run: node --test e2e/pages-confirm-shell.test.mjs
       # A session view's chief strip answering the chief's question card (the
       # rendered script, e2e/testdata/view-chief-strip.js, kept current by
       # internal/ui TestTheViewChiefScriptFixtureIsCurrent): a stored card posts
