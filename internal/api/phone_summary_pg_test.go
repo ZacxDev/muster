@@ -13,7 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"time"
 
@@ -52,9 +52,10 @@ type phoneRig struct {
 	gw     *markerGateway
 	chief  agents.Agent
 	n      int
-	// clock is the server's, in Unix nanoseconds: a read the last request left running may
-	// still ask for it as the test moves it on.
-	clock atomic.Int64
+	// clock is read by goroutines the server starts too: only advance moves it,
+	// and only the test reads it bare.
+	clock   time.Time
+	clockMu sync.Mutex
 }
 
 func newPhoneRig(t *testing.T) *phoneRig {
@@ -71,8 +72,8 @@ func newPhoneRig(t *testing.T) *phoneRig {
 		ext.GitHubApp, ext.GitHubAppTeams = stubGitHubApp{}, appOwners
 	})
 	appOwners[p.uid] = true
-	p.clock.Store(time.Now().UnixNano())
-	p.s.now = func() time.Time { return time.Unix(0, p.clock.Load()) }
+	p.clock = time.Now()
+	p.s.now = func() time.Time { p.clockMu.Lock(); defer p.clockMu.Unlock(); return p.clock }
 	t.Cleanup(func() { p.wipe(p.uid) })
 	p.chief = p.agent(t, p.uid, "chief", agents.StatusRunning)
 	return p
@@ -152,7 +153,13 @@ func (p *phoneRig) asks(t *testing.T, uid int64, a agents.Agent, n attention.New
 }
 
 // later moves the clock past one computation's reuse.
-func (p *phoneRig) later() { p.clock.Add(int64(phoneSummaryReuse + time.Second)) }
+func (p *phoneRig) later() { p.advance(phoneSummaryReuse + time.Second) }
+
+func (p *phoneRig) advance(d time.Duration) {
+	p.clockMu.Lock()
+	defer p.clockMu.Unlock()
+	p.clock = p.clock.Add(d)
+}
 
 // read is the phone's GET, on a fresh computation.
 func (p *phoneRig) read(t *testing.T, tok string) (phoneState, *httptest.ResponseRecorder) {
@@ -748,7 +755,7 @@ func TestTheSummaryDoesNotAgeAnotherReadersPullRequests(t *testing.T) {
 	p.prs.states["acme/shop#41"] = githubapp.PRState{State: "open"}
 	p.prs.mu.Unlock()
 	asked := p.prs.count()
-	p.clock.Add(int64(3 * time.Minute))
+	p.advance(3 * time.Minute)
 	if st, _ := p.read(t, p.tok); countWord(st.Counts.Finished) != "1" || p.prs.count() != asked {
 		t.Errorf("the summary asked GitHub again after 3 minutes: %s", st.Counts)
 	}
@@ -815,7 +822,7 @@ func (r *signalRig) fire(t *testing.T) {
 	t.Helper()
 	h := r.timers[0]
 	r.timers = r.timers[1:]
-	r.clock.Add(int64(h.d))
+	r.advance(h.d)
 	h.f()
 }
 
@@ -864,10 +871,10 @@ func TestAChangeIsSignalledOnceAThirtySecondsAndTheLastOneAlways(t *testing.T) {
 	if d := r.due(t); d != 30*time.Second {
 		t.Errorf("the next look is in %s, want 30s", d)
 	}
-	r.clock.Add(int64(10 * time.Second))
+	r.advance(10 * time.Second)
 	r.timers[0].d -= 10 * time.Second
 	change("four?")
-	r.clock.Add(int64(19 * time.Second))
+	r.advance(19 * time.Second)
 	r.timers[0].d -= 19 * time.Second
 	change("the last?")
 	if got := r.signals(t); len(got) != 1 {
@@ -1000,7 +1007,7 @@ func TestTheSignalReachesOnlyAPhoneThatTakesIt(t *testing.T) {
 	}
 
 	// The shared cap: not one of the owner's notifications was spent.
-	if ok, _ := r.s.pushLimit.allow(r.uid, r.s.now()); !ok || r.s.pushLimit.wins[r.uid].count != 1 {
+	if ok, _ := r.s.pushLimit.allow(r.uid, r.clock); !ok || r.s.pushLimit.wins[r.uid].count != 1 {
 		t.Errorf("the signals spent the notifications' budget: %+v", r.s.pushLimit.wins[r.uid])
 	}
 	// Nor does an exhausted one, or a mute of everything, stop the signal.
