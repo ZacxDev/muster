@@ -106,10 +106,26 @@ func (s *Server) chiefOffFor(ctx context.Context, owner int64) bool {
 // its purpose; its AskID and TaskID are filled here), with addendum as the
 // ask's second paragraph (muster's words), records it, and takes the task off
 // "Task to route". ctx acts as n's owner.
+//
+// A task whose card stays (task_cards.go) already has the one it gets: that card is
+// returned, and nothing is raised.
 func (s *Server) raiseOwnerStartCard(ctx context.Context, n notes.Note, card plugins.OwnerStartCard, addendum string) (attention.Ask, error) {
+	return s.raiseOwnerStartCardAs(ctx, n, card, false, addendum)
+}
+
+// raiseOwnerStartCardAs is raiseOwnerStartCard; quiet sends no notification.
+func (s *Server) raiseOwnerStartCardAs(ctx context.Context, n notes.Note, card plugins.OwnerStartCard, quiet bool, addendum string) (attention.Ask, error) {
 	st := s.ownerStartCards()
 	if st == nil || s.ext.Attention == nil {
 		return attention.Ask{}, errors.New("owner start cards need the task-routing ledger and the attention store")
+	}
+	if card.Handoff == 0 {
+		if a, ok, err := s.openTaskCard(ctx, n.ID); err != nil {
+			return attention.Ask{}, err
+		} else if ok {
+			s.recordTaskRouted(ctx, n, ownerStartRoutedTool)
+			return a, nil
+		}
 	}
 	// 🔴 THE TARGET IS FIXED NOW, never defaulted at the tap (a target is
 	// never defaulted: podKindOf), and the card says where it runs.
@@ -132,7 +148,8 @@ func (s *Server) raiseOwnerStartCard(ctx context.Context, n notes.Note, card plu
 	} else {
 		addendum += " " + ownerStartWhere(card)
 	}
-	a, err := s.askOwnerAboutTask(ctx, attention.Asker{System: true, Label: attention.SystemAskerLabel}, n, addendum, options...)
+	a, err := s.askOwnerAboutTask(ctx, attention.Asker{System: true, Label: attention.SystemAskerLabel}, n,
+		taskCard{stays: card.Handoff == 0 && s.taskCardStays(ctx, n, 0), quiet: quiet}, addendum, options...)
 	if err != nil {
 		return attention.Ask{}, err
 	}
@@ -259,7 +276,9 @@ func (s *Server) ownerStartForAnswer(ctx context.Context, id int64, answer strin
 // may hand the task off again, and the card is withdrawn — so the officer's
 // next hand-off is the one card about the task. A plugin's card stays open
 // for the owner to try again (or to dismiss), except for a changed or gone
-// task, which it can never start: withdrawn too. why is plain words.
+// task, which it can never start: withdrawn too. A card that stays is replaced by
+// one for the task as it is now, with no notification: its task is never left with
+// nothing. why is plain words.
 func (s *Server) ownerStartFailed(ctx context.Context, a attention.Ask, card plugins.OwnerStartCard, why string) error {
 	dead := card.Handoff > 0 || why == "the task is gone" || why == "the task changed since this card was raised"
 	if card.Handoff > 0 {
@@ -271,6 +290,9 @@ func (s *Server) ownerStartFailed(ctx context.Context, a attention.Ask, card plu
 		}
 	}
 	msg := "Not started: " + why + "."
+	if dead && a.StaysOpen() && s.replaceOwnerStartCard(ctx, a, card) {
+		return errReleaseRefused(msg + " A new card shows the task as it is now.")
+	}
 	if dead {
 		msg += " This card is closed."
 		if card.Handoff > 0 {
@@ -278,6 +300,24 @@ func (s *Server) ownerStartFailed(ctx context.Context, a attention.Ask, card plu
 		}
 	}
 	return errReleaseRefused(msg)
+}
+
+// replaceOwnerStartCard raises, quietly, the card that takes the place of a, just
+// withdrawn because its task changed; false when the task needs none or it could not.
+func (s *Server) replaceOwnerStartCard(ctx context.Context, a attention.Ask, card plugins.OwnerStartCard) bool {
+	ctx = context.WithoutCancel(ctx)
+	if over, err := s.taskCardOver(ctx, a); err != nil || over != "" {
+		return false
+	}
+	n, err := s.ext.Notes.Get(ctx, a.TaskID)
+	if err != nil {
+		return false
+	}
+	if _, err := s.raiseOwnerStartCardAs(ctx, n, plugins.OwnerStartCard{Source: card.Source}, true, ownerStartAddendum("This task changed since you were first asked.")); err != nil {
+		s.logger.Printf("owner start card: task %d: replace ask %d: %v", n.ID, a.ID, err)
+		return false
+	}
+	return true
 }
 
 // cardWords is a start's plain-words problem as a card says it: never the task
