@@ -53,6 +53,7 @@ const (
 	noticeBadText    = "bad-text"
 	noticeFailed     = "failed"
 	noticeNotRunning = "not-running"
+	noticeReplaced   = "chat-replaced"
 	noticeWaking     = "waking"
 	noticeNoGateway  = "no-gateway"
 	// The view's chief mode (view_chief.go): no chief, or it is off.
@@ -171,6 +172,7 @@ var composerNotices = map[string]composerNoticeText{
 	noticeBadText:            {"Not sent: a message is plain text (newlines and tabs only), up to 16 KiB.", false},
 	noticeFailed:             {"Not sent: the message could not be delivered.", false},
 	noticeNotRunning:         {AgentNotRunningNotice, false},
+	noticeReplaced:           {ErrPrimaryReplaced.Error(), false},
 	noticeWaking:             {AgentWakingNotice, true},
 	noticeNoChief:            {"Not sent: " + ViewChiefNoChief + ".", false},
 	noticeNoGateway:          {"Not sent: this server has no agent gateway to deliver a message through.", false},

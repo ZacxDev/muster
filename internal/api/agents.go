@@ -2455,6 +2455,10 @@ func wsTurnError(err error, text string) map[string]any {
 	if errors.As(err, &busy) {
 		return map[string]any{"type": "error", "content": err.Error(), "unsent": true, "text": ui.WithoutAttachmentLines(text)}
 	}
+	if errors.Is(err, ErrPrimaryReplaced) {
+		// Refused before anything was stored or sent: the text goes back too.
+		return map[string]any{"type": "error", "content": err.Error(), "unsent": true, "text": ui.WithoutAttachmentLines(text)}
+	}
 	var rt *agents.RuntimeError
 	if errors.As(err, &rt) {
 		if words, retry := ui.TurnFailureWords(ui.TurnFailureKind{Type: rt.Type, Code: rt.Code}); words != "" {
@@ -2537,7 +2541,7 @@ func ownerTurnTyper(typedBy int64, about *chatSubject) int64 {
 // (chief_chat_quotes.go) never include it. TestOnlyTheViewDoorBindsASubject
 // pins who passes what.
 func (s *Server) runEnteredTurn(ctx context.Context, a agents.Agent, session agents.ChatSession, text string, typedBy int64, emit agents.StreamEmit, about *chatSubject) ([]agents.TurnPart, error) {
-	if err := s.refuseReplacedPrimary(session, typedBy); err != nil {
+	if err := s.refuseReplacedPrimary(ctx, session, typedBy); err != nil {
 		return nil, err
 	}
 	started := s.now() // an ask the chief files from here on is this turn's (chiefReplied)

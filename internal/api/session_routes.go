@@ -2791,6 +2791,15 @@ func (s *Server) startRouteTurn(ctx context.Context, chief agents.Agent, sess ag
 		release(ctx)
 		return false
 	}
+	// sess was picked before the claim: a fresh primary may have taken its
+	// place since, and then the row and the turn both go there. Moved, not left
+	// for the next sweep: a hand-back already taken has no next sweep.
+	if sess, err = s.afterFreshPrimary(ctx, sess); err != nil {
+		s.logger.Printf("routes: %s: open the chief's new primary chat: %v", routeID, err)
+		s.turns.leave(chief.ID)
+		release(ctx)
+		return false
+	}
 	row, err := s.ext.Agents.AddChatMessage(context.WithoutCancel(ctx), agents.ChatMessage{AgentID: chief.ID, SessionID: sess.ID,
 		Role: "user", Content: text, NoSessionTouch: true})
 	if err != nil {

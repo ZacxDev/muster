@@ -141,7 +141,13 @@ func (s *Server) sendChiefMessage(r *http.Request, text string) (sent string, st
 	if !s.turns.enter(chief.ID) {
 		return "", http.StatusConflict, actionCodeChiefNotUp, ErrAgentBeingReplaced.Error()
 	}
-	s.startAgentTurn(stepup.WithAuthTime(ctx, now), chief, sess, text, signedTypedBy(signed), nil)
+	// To the primary, whichever chat that is now (handleViewChief's rule).
+	if sess, err = s.afterFreshPrimary(ctx, sess); err != nil {
+		s.turns.leave(chief.ID)
+		s.logger.Printf("devices: chief message: the chief's new primary chat: %v", err)
+		return "", http.StatusInternalServerError, actionCodeFailed, "could not open your chief's chat"
+	}
+	s.startAgentTurn(stepup.WithAuthTime(withChatAdmitted(ctx), now), chief, sess, text, signedTypedBy(signed), nil)
 	s.logger.Printf("devices: device %d sent a message to %s (session %d)", deviceFromContext(ctx).ID, chief.Name, sess.ID)
 	return chiefMessageSent, http.StatusOK, "", ""
 }

@@ -101,6 +101,8 @@ func TestOnlyTheOwnersChatDoorsMarkAnOwnerTurn(t *testing.T) {
 		"internal/api/agent_wake.go (*Server).deliverOne → runEnteredTurn(notTyped)",
 		"internal/api/agent_wake.go (*Server).deliverOne → WithTurnAccepted(withStoredInput(turnCtx, msg))",
 		"internal/api/agents.go (*Server).handleAgentWS → ownerTypedBy(ctx)",
+		// The third: whether its chat was replaced (refuseReplacedPrimary).
+		"internal/api/agent_send.go (*Server).handleAgentSend → ownerTypedBy(ctx)",
 		"internal/api/agent_send.go (*Server).handleAgentSend → ownerTypedBy(ctx)",
 		"internal/api/ext.go (*Server).UseExtensions → startAgentTurn(notTyped)",
 		// The view's chief mode (view_chief.go): the owner's THIRD chat door. It

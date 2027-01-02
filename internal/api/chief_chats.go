@@ -441,7 +441,8 @@ func (s *Server) startFreshPrimary(ctx context.Context, a agents.Agent, expect i
 	t := s.primaryTarget(ctx, a)
 	return s.switchPrimary(ctx, a, expect, t, gate, func(old, fresh agents.ChatSession, release func()) {
 		s.handOverPrimary(ctx, a, old, fresh, handover, func(wrote bool) {
-			release()
+			// Released last: whoever sees the hold gone sees done's work begun.
+			defer release()
 			if done != nil {
 				done(old, fresh, wrote)
 			}
@@ -516,14 +517,69 @@ var ErrPrimaryReplaced = errors.New("this chat was replaced by a fresh primary c
 // ⚠ IN-PROCESS, like the turn gate: after a restart a line typed into an old
 // primary runs there as before this existed (a chat archived by Fresh primary
 // is not marked in the store).
-func (s *Server) refuseReplacedPrimary(session agents.ChatSession, typedBy int64) error {
-	if typedBy <= 0 {
+//
+// A line its door already checked once it held the turn gate
+// (withChatAdmitted) is not checked again: its person was told "sent".
+func (s *Server) refuseReplacedPrimary(ctx context.Context, session agents.ChatSession, typedBy int64) error {
+	if typedBy <= 0 || chatAdmitted(ctx) {
 		return nil
 	}
-	if _, replaced := s.replacedPrimaries.Load(session.ID); replaced {
-		return ErrPrimaryReplaced
+	if _, replaced := s.replacedPrimaries.Load(session.ID); !replaced {
+		return nil
 	}
-	return nil
+	// Its owner may have brought it back since (unarchived it, or made it the
+	// primary again). One that cannot be read is refused: the text is kept.
+	if now, err := s.ext.Agents.GetSession(ctx, session.ID); err == nil && now.ArchivedAt == nil {
+		return nil
+	}
+	return ErrPrimaryReplaced
+}
+
+// chatAdmittedKey marks a turn whose door has checked its chat is no replaced
+// primary (withChatAdmitted).
+type chatAdmittedKey struct{}
+
+// withChatAdmitted marks ctx's turn as ADMITTED to its chat: a door that
+// answers "sent" before its turn runs (the composer's POST, the view's chief
+// door, a paired phone's message) checks the chat while it holds the turn gate
+// and can still answer otherwise. A switch that commits after that check —
+// one whose own gate had passed before the line entered — must not turn a
+// line its person was told was sent into a refusal nobody reads: the line runs
+// in the chat it was admitted to, and is answered there.
+func withChatAdmitted(ctx context.Context) context.Context {
+	return context.WithValue(ctx, chatAdmittedKey{}, true)
+}
+
+func chatAdmitted(ctx context.Context) bool {
+	v, _ := ctx.Value(chatAdmittedKey{}).(bool)
+	return v
+}
+
+// afterFreshPrimary is the chat a turn bound for sess runs in, for a caller
+// that picked sess BEFORE it held the chief (its session claim, or its turn
+// gate) and holds it now: sess itself, or — when a fresh primary replaced it
+// in between, and it is still archived — the primary that took its place. Without this a delivery that
+// picked the primary, lost the claim to the rollover's switch for a moment and
+// then won it, would be given to the archived conversation: marked delivered,
+// and never seen by the chief's new one. An error (the new primary cannot be
+// read) means do not send now.
+//
+// ⚠ IN-PROCESS (replacedPrimaries), like the turn gate.
+func (s *Server) afterFreshPrimary(ctx context.Context, sess agents.ChatSession) (agents.ChatSession, error) {
+	// Each fresh primary is a new chat, so the chain cannot loop.
+	for {
+		next, replaced := s.replacedPrimaries.Load(sess.ID)
+		if !replaced {
+			return sess, nil
+		}
+		now, err := s.ext.Agents.GetSession(ctx, sess.ID)
+		if err != nil || now.ArchivedAt == nil {
+			return now, err // unreadable, or its owner brought it back
+		}
+		if sess, err = s.ext.Agents.GetSession(ctx, next.(int64)); err != nil {
+			return agents.ChatSession{}, err
+		}
+	}
 }
 
 // FreshPrimaryHandoverPrompt is the final turn muster sends in the OLD primary

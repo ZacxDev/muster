@@ -326,13 +326,22 @@ func (s *Server) handleViewChief(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusConflict, ErrAgentBeingReplaced.Error(), noticeNotRunning)
 		return
 	}
+	// To the primary, whichever chat that is now: one a fresh primary replaced
+	// since it was read above is not where the line goes.
+	if sess, err = s.afterFreshPrimary(ctx, sess); err != nil {
+		s.turns.leave(chief.ID)
+		finish(false)
+		s.logger.Printf("view chief: the chief's new primary chat: %v", err)
+		refuse(http.StatusInternalServerError, "could not open your chief's chat", noticeFailed)
+		return
+	}
 	finish(true)
 	// 🔴 NO askerAddressedCard: a line typed from a session's view answers
 	// NONE of the chief's open asks (PR #537 round 1; since "Chief: never
 	// close" no line typed to the chief does). They stay open until answered
 	// on their card or in the queue (or withdrawn by a proposal about this
 	// session: withdrawAnsweredAsks).
-	s.startAgentTurn(ctx, chief, sess, text, typer, &about)
+	s.startAgentTurn(withChatAdmitted(ctx), chief, sess, text, typer, &about)
 	s.logger.Printf("view chief: the owner asked the chief about %s (%s on %s)", about.SessionKey, about.Runtime, about.Host)
 	viewChiefSent(w, r, nav, back)
 }
