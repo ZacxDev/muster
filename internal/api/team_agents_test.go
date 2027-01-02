@@ -639,11 +639,12 @@ var agentReadCallers = map[string]string{
 	// task_turn_ended.go): the chief the route or the event names, read as the
 	// route's or the event's own owner, and acted on only for that owner's task
 	// (toolTaskRouteAttention's ownersTask).
-	"Get Server.boardJudgedRoute":    "machine: the chief a route names, read as the route's owner",
-	"Get Server.boardUnansweredTask": "machine: the chief a task event was handed to, read as the event's owner",
-	"Get Server.chiefTurnOver":       "machine: the chief a task event or message was handed to, read as its owner, for where it runs",
-	"Get Server.messageTurnOver":     "machine: the chief a dropped message was handed to, read as its owner, for where it runs",
-	"Get Server.taskTurnEnded":       "machine: the chief a task event was handed to, read as the plugin's owner, for where it runs",
+	"Get Server.boardJudgedRoute":      "machine: the chief a route names, read as the route's owner",
+	"Get Server.boardUnansweredTask":   "machine: the chief a task event was handed to, read as the event's owner",
+	"Get Server.taskCardChoiceRefusal": "machine: the chief that filed a task's card, read as the card's owner, for what it can do now",
+	"Get Server.chiefTurnOver":         "machine: the chief a task event or message was handed to, read as its owner, for where it runs",
+	"Get Server.messageTurnOver":       "machine: the chief a dropped message was handed to, read as its owner, for where it runs",
+	"Get Server.taskTurnEnded":         "machine: the chief a task event was handed to, read as the plugin's owner, for where it runs",
 
 	// The chief's slots card (chief_slots_card.go): every agent it reads is one
 	// of the reader's OWN chief slots (the card is checked to be the reader's

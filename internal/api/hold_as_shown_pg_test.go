@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
 	"strconv"
 	"strings"
 	"testing"
@@ -12,6 +14,7 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/notes"
+	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/stepup"
 )
 
@@ -232,5 +235,62 @@ func TestAWaitingStartFindsItsTaskChanged(t *testing.T) {
 	approve(again[0].ID)
 	if out := f.callRaw(f.chief, agentDispatchTool, args); len(f.agentsOn(t, n.ID)) != 1 {
 		t.Fatalf("the start of task %s: %s", strconv.FormatInt(n.ID, 10), out)
+	}
+}
+
+// TestAPagesStartAndASessionsAreEachWhatWasShown: both go through the one hold and the one
+// reservation. An item on a page starts the brief the owner approved, and has no task to
+// be compared with: one rewritten, and the page published anew, as it starts change
+// nothing. A session's start on that task is then refused. And an item cannot bring a task.
+func TestAPagesStartAndASessionsAreEachWhatWasShown(t *testing.T) {
+	f := newPageStartFixture(t)
+	f.signIn(f.owner)
+	n, err := f.notes.Create(f.asOwner, notes.Note{Title: "Buttons", Body: shownOld, Repo: "acme/widgets"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, isErr := f.heldCall(t, dispatchRequestTool, map[string]any{"target": "host/builder/claude", "task_id": n.ID})
+	if isErr {
+		t.Fatalf("the session's request: %+v", held)
+	}
+	raced := false
+	dispatchApproveBeforeReserve = func() {
+		dispatchApproveBeforeReserve, raced = nil, true
+		f.rewrite(t, n.ID, shownNew)
+		f.republish(t, strings.Replace(startPageBlocks, "Fix the typo in the README.", "Delete the README.", 1))
+	}
+	t.Cleanup(func() { dispatchApproveBeforeReserve = nil })
+	if w := f.save(1, time.Now(), approveP1); w.Code != http.StatusOK || !raced {
+		t.Fatalf("the page's Approve (raced %v): %d %s", raced, w.Code, w.Body)
+	}
+	calls := f.m.spawnCalls()
+	if len(calls) != 1 {
+		t.Fatalf("%d starts, want the page's", len(calls))
+	}
+	if told := toldBrief(t, calls[0].req.Prompt); told != "Fix the typo in the README.\nOpen a pull request." || strings.Contains(calls[0].req.Prompt, shownNew) {
+		t.Errorf("the page's agent is told %q", calls[0].req.Prompt)
+	}
+	kept := func(door string) (item string, shown bool) {
+		t.Helper()
+		if err := f.pool.QueryRow(f.asOwner, `SELECT coalesce(detail->>'page_item', ''), detail ? 'shown' FROM audit_log
+			WHERE user_id = $1 AND action = $2 AND detail->>'door' = $3 ORDER BY id LIMIT 1`, f.owner, plugins.ActionDispatchHeld, door).Scan(&item, &shown); err != nil {
+			t.Fatal(err)
+		}
+		return item, shown
+	}
+	if item, shown := kept(heldDoorPage); item != pageItemKey(f.id, "work", "p1") || shown {
+		t.Errorf("the page's hold keeps item %q, and a task shown: %v", item, shown)
+	}
+	if item, shown := kept(heldDoorMCP); item != "" || !shown {
+		t.Errorf("the session's hold keeps item %q, and a task shown: %v", item, shown)
+	}
+	if out, isErr := f.heldCall(t, dispatchApproveTool, map[string]any{"hold_id": held.HoldID}); !isErr || out.Again == nil || len(f.m.spawnCalls()) != 1 {
+		t.Fatalf("the session's start on the rewritten task: %+v", out)
+	}
+	admin := authz.WithPrincipal(context.Background(), authz.Principal{UserID: f.owner, Role: authz.RoleAdmin, Via: authz.ViaSession})
+	_, detail, _ := f.srv.startTaskAgentThrough(admin, pageDispatchDoor(false), f.owner, n,
+		dispatchRequestIn{Target: "host/builder/claude", Repo: "acme/widgets", Prompt: "Do it.", TaskID: n.ID, PageItem: "page:1/work/other"})
+	if !strings.Contains(detail, pageBriefBent) || len(f.m.spawnCalls()) != 1 {
+		t.Errorf("an item with a task: %q, %d starts", detail, len(f.m.spawnCalls()))
 	}
 }

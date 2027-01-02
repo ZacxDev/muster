@@ -259,6 +259,9 @@ type dispatchRequestIn struct {
 	// caller's arguments), is the task's title-and-text hash the start must
 	// still match: checked under the reservation's lock (heldTaskChanged).
 	TaskHash string `json:"-"`
+	// PageItem, set only by muster (page_start.go), is the page's item whose
+	// Approve this is: one item starts one agent (pageItemTaken).
+	PageItem string `json:"-"`
 }
 
 // heldTaskChangedSentence is the refusal of a held start whose task changed
@@ -297,6 +300,8 @@ type heldDispatch struct {
 	TaskHash string `json:"task_hash,omitempty"`
 	// Shown is the task as a session's hold was given it to show (hold_as_shown.go).
 	Shown *shownStart `json:"shown,omitempty"`
+	// PageItem is the page's item it starts (dispatchRequestIn.PageItem).
+	PageItem string `json:"page_item,omitempty"`
 }
 
 // heldDoorMCP is a hold's door: the owner's session over MCP. #487's card
@@ -324,6 +329,9 @@ type dispatchDoor struct {
 	// an officer's hand-off (owner_start_card.go) — an owner's card, so an
 	// officer's task may start from it (chiefDispatchTaskBlock's viaCard).
 	officerCard bool
+	// lands: what it starts may ask the Lander to land its pull request
+	// (pageStartRules).
+	lands bool
 }
 
 // mcpDispatchDoor is caller c's door: a mirrored session of the owner's.
@@ -364,6 +372,9 @@ func (d dispatchDoor) relay(text string, h heldDispatch, onTask bool) string {
 	if d.door == heldDoorOwnerCard {
 		return renderApprovedBrief(text, onTask, briefApproval{handoff: true})
 	}
+	if d.door == heldDoorPage {
+		return renderPageBrief(text)
+	}
 	return renderSessionRelay(text, "a session on host "+h.Host, onTask)
 }
 
@@ -375,13 +386,15 @@ func (h heldDispatch) requestedFrom() string {
 		return "task page"
 	case heldDoorOwnerCard:
 		return "owner card"
+	case heldDoorPage:
+		return h.PageItem
 	}
 	return h.Host + "/" + h.Session
 }
 
 // approver is where an approval came from, as the audit rows name it.
 func (d dispatchDoor) approver() string {
-	if d.door == heldDoorBrowser || d.door == heldDoorOwnerCard {
+	if d.door == heldDoorBrowser || d.door == heldDoorOwnerCard || d.door == heldDoorPage {
 		return d.door
 	}
 	return d.host + "/" + d.session

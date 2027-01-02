@@ -479,7 +479,7 @@ var asksFeedJS = `(function () {
     return openCards(list).filter(function (c) { return !c.hasAttribute('data-asks-leaving'); });
   }
   function cardsOf(list) {
-    return allCards(list).filter(function (c) { return c.offsetParent !== null; });
+    return allCards(list).filter(function (c) { return c.offsetParent !== null && !c.closest('[` + asksTaskFoldAttr + `]:not([open])'); });
   }
   function visibleList() {
     var p = document.querySelector('[data-asks-tabs] [role="tabpanel"]:not([hidden])');
@@ -640,7 +640,7 @@ var asksFeedJS = `(function () {
     if (l && l.who && window.toast) window.toast('` + AsksSentToastPrefix + `' + l.who, { tone: 'info' });
     if (c) c.removeAttribute('` + AsksCollapsingAttr + `');
     if (n && list) {
-      if (c && c.parentElement === list) c.replaceWith(n);
+      if (c && list.contains(c)) c.replaceWith(n); // in the feed, or in its fold
       else putBack(list, { node: n, next: l && l.next });
       keep(n);
       if (window.htmx) try { window.htmx.process(n); } catch (err) {}
@@ -917,11 +917,22 @@ var asksFeedJS = `(function () {
   // keep what the owner had (expanded cards, the focused card, and — on the
   // Open feed — no card that is leaving or settled), and let new cards enter.
   var known = {};
+  // The fold of older task cards (AsksTaskFoldHTML): a refresh draws it closed, so the
+  // reader's choice is kept here; its cards are measured once they show.
+  var foldOpen = false;
+  document.addEventListener('toggle', function (e) {
+    var d = e.target;
+    if (!d || !d.hasAttribute || !d.hasAttribute('` + asksTaskFoldAttr + `') || !d.isConnected) return;
+    foldOpen = d.open;
+    if (d.open) { markMore(d); openWide(d); }
+  }, true);
   function ids(list) { var o = {}; Array.prototype.forEach.call(list.querySelectorAll(CARD), function (c) { if (c.id) o[c.id] = true; }); return o; }
   document.addEventListener('` + DictateRevealEvent + `', function (e) {
     var list = e.target;
     if (!list || !list.matches || !list.matches('[data-asks-feed]') || !list.id) return;
     var open = list === feed();
+    var fold = list.querySelector('[` + asksTaskFoldAttr + `]');
+    if (fold && foldOpen) fold.open = true;
     var focusId = list.getAttribute('data-asks-focus') || '';
     if (open) {
       Object.keys(leaving).forEach(function (k) { leaving[k].refreshed = true; leaving[k].listed = false; });

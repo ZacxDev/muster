@@ -3,6 +3,7 @@ package plugins
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -192,6 +193,51 @@ func (s *PGStore) HostDispatchByID(ctx context.Context, id int64) (HostDispatch,
 		return HostDispatch{}, err
 	}
 	return scanHostDispatch(s.pool.QueryRow(ctx, `SELECT `+hostDispatchCols+` FROM host_dispatches WHERE id = $1 AND owner_id = $2`, id, owner))
+}
+
+// DetailPageItem is the reservation detail key naming the page's item whose
+// Approve the start is (internal/api page_start.go).
+const DetailPageItem = "page_item"
+
+// SpawnMaybeSent is a spawn whose request broke off while it was being sent. Like
+// mirror.SpawnNoWindow (an answer whose window muster cannot read), it is
+// recorded as a refusal and does not prove nothing started.
+const SpawnMaybeSent = "the request may not have reached the host"
+
+// StartedNothing reports whether h is known to have started nothing: its host
+// refused it, or the request was never sent. 🔴 NO WINDOW SEEN IS NO PROOF: a
+// window may wait at its first screen, its host's answer may be lost, or its
+// host may be away.
+func (h HostDispatch) StartedNothing() bool {
+	return h.Status == HostDispatchEnded && h.EndedWhy == "refused" && h.Window == "" &&
+		!strings.HasSuffix(h.Refusal, SpawnMaybeSent) && !strings.HasSuffix(h.Refusal, mirror.SpawnNoWindow)
+}
+
+// PageItemStart is the newest host dispatch asked for page item item as the
+// principal, with the SHA-256 of the brief it was given; false when there is
+// none. Call it under the owner's reservation lock (a reservation's check) to
+// decide whether the item may start: only when there is none, or it
+// StartedNothing.
+func (s *PGStore) PageItemStart(ctx context.Context, item string) (HostDispatch, string, bool, error) {
+	owner, err := hostDispatchOwner(ctx, "a page item's start")
+	if err != nil {
+		return HostDispatch{}, "", false, err
+	}
+	var (
+		id  int64
+		sha string
+	)
+	err = s.pool.QueryRow(ctx, `SELECT d.id, coalesce(r.detail->>'prompt_sha256', '')
+		FROM host_dispatches d JOIN audit_log r ON r.id = d.reservation_id AND r.user_id = d.owner_id
+		WHERE d.owner_id = $1 AND r.detail->>'`+DetailPageItem+`' = $2 ORDER BY d.id DESC LIMIT 1`, owner, item).Scan(&id, &sha)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return HostDispatch{}, "", false, nil
+	}
+	if err != nil {
+		return HostDispatch{}, "", false, err
+	}
+	h, err := s.HostDispatchByID(ctx, id)
+	return h, sha, err == nil, err
 }
 
 // OpenHostDispatches is the principal's pending and running host dispatches,

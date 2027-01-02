@@ -108,7 +108,8 @@ func turnJITOff(ctx context.Context, conn *pgx.Conn) error {
 }
 
 // Connect opens a pool against dsn with muster's connection settings applied,
-// and verifies it can actually reach the server before returning.
+// and verifies it can actually reach the server before returning. It refuses a
+// pooler that loses session settings (ErrSessionSettingsLost, poolercheck.go).
 func Connect(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 	cfg, err := poolConfig(dsn)
 	if err != nil {
@@ -147,9 +148,23 @@ func Connect(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 	// It pings as the MIGRATOR (the login role, no row scope): the pool may be
 	// connecting to a database 0007 has not reached yet, where AppRole does not
 	// exist, and a ping reads no rows.
-	if err := pool.Ping(asMigrator(ctx)); err != nil {
+	//
+	// The ping asks for the backend's process id, which says whether a pooler
+	// stands between (connectedDirectly).
+	direct := false
+	pingErr := pool.AcquireFunc(asMigrator(ctx), func(c *pgxpool.Conn) (err error) {
+		direct, err = connectedDirectly(ctx, c.Conn().PgConn())
+		return err
+	})
+	if !direct && (pingErr == nil || preparedStatementLost(pingErr)) {
+		if err := checkSessionSettings(ctx, pool.Config()); err != nil {
+			pool.Close()
+			return nil, err
+		}
+	}
+	if pingErr != nil {
 		pool.Close()
-		return nil, fmt.Errorf("ping database: %w", err)
+		return nil, fmt.Errorf("ping database: %w", pingErr)
 	}
 	return pool, nil
 }
