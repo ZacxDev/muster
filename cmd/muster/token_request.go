@@ -167,7 +167,8 @@ The card is open for 10 minutes: your owner must confirm it in that time, or
 the request expires and you ask again. With --wait it polls until the card is
 answered or expires, then collects an approved key ONCE and prints it on stdout
 as JSON ({"token": …}); with --save-env PATH it writes MUSTER_TOKEN=<key> to
-PATH (mode 0600) instead and prints nothing secret. A refused or expired request exits 5.`,
+PATH (mode 0600) instead and prints nothing secret. A refused or expired
+request exits 5.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if strings.TrimSpace(scope) == "" {
