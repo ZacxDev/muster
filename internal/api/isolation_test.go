@@ -998,6 +998,7 @@ var isolationClasses = map[string]routeClass{
 	// The Lander's page and its buttons (lander_page.go): the operator's
 	// alone, 404 to everyone else.
 	"GET /lander":        classList,
+	"GET /lander/live":   classList,
 	"POST /lander/do":    classList,
 	"POST /lander/allow": classList,
 	// Account → Scheduled jobs' Pause / Resume (hostjobs_account.go): one of

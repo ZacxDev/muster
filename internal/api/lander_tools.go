@@ -83,6 +83,7 @@ func (s *Server) landerToolCall(ctx context.Context, c toolCaller, name, args st
 	if host, sess, ok := mirrorCallerRef(c.asker.MirrorHost, c.asker.MirrorSession); ok {
 		req.AskHost, req.AskSession = host, sess
 	}
+	defer s.landerWrote()
 	got, created, err := s.askLander(ctx, req)
 	if err != nil {
 		_, text := s.landerErr("queue a change", err)

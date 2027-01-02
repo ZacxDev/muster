@@ -136,6 +136,7 @@ GET /flows	csp1	pp2
 GET /health	csp1	pp2
 GET /invite	csp1	pp2
 GET /lander	csp1	pp2
+GET /lander/live	csp1	pp2
 GET /login	csp1	pp2
 GET /login/app/status	csp1	pp2
 GET /managed-sessions	csp1	pp2

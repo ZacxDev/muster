@@ -572,6 +572,7 @@ var routeVias = map[authz.Via][]string{
 		"POST /account/sessions/route-reply",
 		// The Lander's page and buttons (lander_page.go): the session tier.
 		"GET /lander",
+		"GET /lander/live",
 		"POST /lander/do",
 		"POST /lander/allow",
 		// Account → Scheduled jobs' Pause / Resume (hostjobs_account.go): the
