@@ -1827,6 +1827,16 @@ click anything"*):
 2. `dispatch_approve {hold_id}` starts **exactly** what was held, once, within 15
    minutes. Any of your mirrored sessions may approve, on any of your hosts.
 
+**On a task, you approve the task you were shown.** The agent is given the task's text
+too, so `dispatch_request` answers with it (`task_shown`: the title, the text, the
+repository) for the session to show you, and the confirmation card, where you get one,
+shows it as far as it fits. If the title, the text, the repository, or the branch or
+model the agent would take from the task changed before the approval, **nothing starts**:
+`dispatch_approve` is refused, and the same start is held again under a new `hold_id`
+(`held_again`) with the task as it is now. A new status, label or comment changes
+nothing. Where you confirm on a card, approving the new hold asks you again, with its
+own notification.
+
 Both are listed only on the mirrored sessions' MCP door, and only while the
 chief's dispatch is on for you (`MUSTER_TASK_ROUTING=1`, which needs the plugin
 interface, and `MUSTER_CHIEF_DISPATCH_OWNERS` naming you). No dispatched agent,

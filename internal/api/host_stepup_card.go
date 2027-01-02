@@ -412,7 +412,7 @@ func stepUpToolSummary(name, args, what, held, route string) (title, preview, wh
 	case taskSetStatusTool:
 		return "Change this task in the outside tracker?", "Set it to " + strings.ReplaceAll(in.Status, "_", " ") + ".", "Task #" + in.ID.String()
 	case dispatchApproveTool:
-		return "Start this agent?", "The held start: " + held, ""
+		return "Start this agent?", stepUpHeldLead + held, ""
 	case routeReplyToolName:
 		if in.Decline {
 			return "Hand this back?", in.Body, route

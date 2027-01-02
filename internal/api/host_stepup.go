@@ -624,6 +624,10 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	// A dispatch_approve card names what it starts, not only the hold's id.
 	held := ""
 	if name == dispatchApproveTool {
+		// A task that changed since it was held: held afresh, and nothing asked yet.
+		if again := s.heldTaskMoved(ctx, c, args); again != "" {
+			return again, true
+		}
 		sum, ok := s.stepUpHoldSummary(ctx, args)
 		if !ok {
 			return toolErr("%s: the held dispatch could not be read, so nothing was asked of your owner; check the hold_id dispatch_request returned", name), true
@@ -1205,35 +1209,6 @@ func (s *Server) routeReplyInternalDest(ctx context.Context, r plugins.Route) st
 	return ""
 }
 
-// stepUpHoldSummary is what a dispatch_approve card says it starts: the held
-// request itself (holdSummary, and the Claude account), read from the hold
-// args names — never only its id. "" and false when the hold cannot be read
-// (no card is filed then: the tool would refuse it too).
-func (s *Server) stepUpHoldSummary(ctx context.Context, args string) (string, bool) {
-	if s.ext.ChiefDispatch == nil {
-		return "", false
-	}
-	var in struct {
-		HoldID string `json:"hold_id"`
-	}
-	if err := json.Unmarshal([]byte(orEmptyJSON(args)), &in); err != nil || strings.TrimSpace(in.HoldID) == "" {
-		return "", false
-	}
-	hold, err := s.ext.ChiefDispatch.DispatchHold(ctx, strings.TrimSpace(in.HoldID))
-	if err != nil {
-		return "", false
-	}
-	var h heldDispatch
-	if err := json.Unmarshal(hold.Detail, &h); err != nil || h.Target == "" {
-		return "", false
-	}
-	sum := holdSummary(h)
-	if h.CCAccount == "" {
-		sum += " (muster chooses the Claude account)"
-	}
-	return sum + stepUpPromptBlock(h.Prompt), true
-}
-
 // stepUpPromptShown is how many characters of a held start's instructions a
 // dispatch_approve card shows. They are its preview, with the hold's summary,
 // which a card holds up to attention.MaxStepUpPreviewRunes (2,600) of;
@@ -1244,20 +1219,20 @@ const stepUpPromptShown = 1500
 
 // stepUpPromptBlock is the card's instructions block: their length and the
 // SHA-256 of the full text, then the text itself — in full when it fits, or
-// labelled as an excerpt of its first stepUpPromptShown characters, with a
+// labelled as an excerpt of its first shown characters, with a
 // plain warning that the rest is not on the card.
-func stepUpPromptBlock(prompt string) string {
+func stepUpPromptBlock(prompt string, shown int) string {
 	if prompt == "" {
 		return ""
 	}
 	r := []rune(prompt)
 	head := fmt.Sprintf("%d characters, SHA-256 %s", len(r), promptDigest(prompt))
-	if len(r) <= stepUpPromptShown {
+	if len(r) <= shown {
 		return "\n\nThe instructions in full (" + head + "):\n" + prompt
 	}
 	return fmt.Sprintf("\n\nAN EXCERPT of the instructions: the first %d of %s:\n%s…\n\n⚠ The other %d characters are NOT shown on this card. "+
 		"Confirm only if you know what the rest says; otherwise refuse, and read the full text in the session that asked.",
-		stepUpPromptShown, head, string(r[:stepUpPromptShown]), len(r)-stepUpPromptShown)
+		shown, head, string(r[:shown]), len(r)-shown)
 }
 
 // stepUpCardConfirms is what a paired phone's challenge for an action on ask

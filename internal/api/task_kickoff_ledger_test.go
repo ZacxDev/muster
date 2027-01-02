@@ -111,7 +111,9 @@ var expectedTaskTextReaders = map[string]string{
 	"renderHandoffTurn":     "an officer's task hand-off to the chief: the task's title is fenced in the turn (fence.Block), as a routed task's is",
 	"officerCardSummary":    "an officer's task's approval card's notification lines and the phone's step-up prompt, shown to a person; never sent to an agent",
 	"stepUpTaskWhere":       "the confirmation card of a write to an outside tracker's task: its title, shown to the owner; the session is answered the card's id only",
-	"hashOf":                "hashes an approval card's task (shownStart) to compare it with the one the card showed; the text is never sent",
+	"heldTaskShown":         kickoffViaHelper, // dispatch_request's answer: the task the agent would be given, for the session to show its owner
+	"heldTaskOnCard":        "a confirmation card on the owner's phone, shown to a person",
+	"hashOf":                "hashes a start's task (shownStart) to compare it with the one the card showed; the text is never sent",
 	"handoffTaskHash":       "hashes a hand-off card's task to compare it with the one the card showed; the text is never sent",
 }
 
@@ -120,6 +122,7 @@ var expectedTaskTextReaders = map[string]string{
 var expectedKickoffBuilders = map[string]bool{
 	"toolAgentDispatch":    true,
 	"approveHold":          true,
+	"heldTaskShown":        true, // dispatch_request's answer (hold_as_shown.go)
 	"autostartKickoff":     true, // an auto-started agent's first message (plugin_autostart.go)
 	"handleAPIAgentCreate": true,
 	"spawnPromptWith":      true, // host_dispatch.go: a host-spawned session's prompt, cut to fit (spawnPromptFor's body, and a session's mirrored start's)
