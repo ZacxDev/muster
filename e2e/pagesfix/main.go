@@ -19,6 +19,8 @@
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix review-clear <owner>
 //	  go run ./e2e/pagesfix rank <owner>    the ranking review page (pages-review.spec.ts), {page, token}
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix rank-clear <owner>
+//	  go run ./e2e/pagesfix starts <owner>    the page whose Approve starts an agent (pages-review.spec.ts), {page, token}
+//	DATABASE_URL=…_e2e go run ./e2e/pagesfix starts-clear <owner>
 //	  go run ./e2e/pagesfix chat <owner>    the chat page (pages-chat.spec.ts), {page, token}
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix chat-clear <owner>
 //	  go run ./e2e/pagesfix embeds <owner>     pages that embed others (pages-embeds.spec.ts), {page, token, shared, sharedToken, private, large, largeToken, guideToken, turn}
@@ -96,10 +98,10 @@ func run(args []string) error {
 	titled := len(args) == 3 && (args[0] == "titled" || args[0] == "titled-clear")
 	if !titled && (len(args) != 2 || (args[0] != "seed" && args[0] != "clear" && args[0] != "phone" && args[0] != "phone-clear" &&
 		args[0] != "themed" && args[0] != "themed-clear" && args[0] != "dictate" && args[0] != "dictate-clear" && args[0] != "search" && args[0] != "search-clear" &&
-		args[0] != "review" && args[0] != "review-clear" && args[0] != "rank" && args[0] != "rank-clear" && args[0] != "chat" && args[0] != "chat-clear" &&
+		args[0] != "review" && args[0] != "review-clear" && args[0] != "rank" && args[0] != "rank-clear" && args[0] != "starts" && args[0] != "starts-clear" && args[0] != "chat" && args[0] != "chat-clear" &&
 		args[0] != "embeds" && args[0] != "embeds-clear" && args[0] != "display" && args[0] != "display-clear" && args[0] != "fleet" && args[0] != "fleet-clear" &&
 		args[0] != "live" && args[0] != "live-clear" && args[0] != "live-publish" && args[0] != "live-data")) {
-		return fmt.Errorf("usage: pagesfix seed <owner> | clear <owner> | phone <owner> | phone-clear <owner> | embeds <owner> | embeds-clear <owner> | display <owner> | display-clear <owner> | fleet <owner> | fleet-clear <owner> | themed <owner> | themed-clear <owner> | dictate <owner> | dictate-clear <owner> | review <owner> | review-clear <owner> | rank <owner> | rank-clear <owner> | chat <owner> | chat-clear <owner> | titled <owner> <title> | titled-clear <owner> <title> | search <owner> | search-clear <owner> | live <owner> | live-clear <owner> | live-publish <owner> | live-data <owner>")
+		return fmt.Errorf("usage: pagesfix seed <owner> | clear <owner> | phone <owner> | phone-clear <owner> | embeds <owner> | embeds-clear <owner> | display <owner> | display-clear <owner> | fleet <owner> | fleet-clear <owner> | themed <owner> | themed-clear <owner> | dictate <owner> | dictate-clear <owner> | review <owner> | review-clear <owner> | rank <owner> | rank-clear <owner> | starts <owner> | starts-clear <owner> | chat <owner> | chat-clear <owner> | titled <owner> <title> | titled-clear <owner> <title> | search <owner> | search-clear <owner> | live <owner> | live-clear <owner> | live-publish <owner> | live-data <owner>")
 	}
 	owner, err := strconv.ParseInt(args[1], 10, 64)
 	if err != nil || owner <= 0 {
@@ -143,7 +145,7 @@ func run(args []string) error {
 	}
 	if strings.HasPrefix(args[0], "phone") || strings.HasPrefix(args[0], "themed") || strings.HasPrefix(args[0], "review") ||
 		strings.HasPrefix(args[0], "dictate") ||
-		strings.HasPrefix(args[0], "rank") || strings.HasPrefix(args[0], "chat") || strings.HasPrefix(args[0], "display") ||
+		strings.HasPrefix(args[0], "rank") || strings.HasPrefix(args[0], "starts") || strings.HasPrefix(args[0], "chat") || strings.HasPrefix(args[0], "display") ||
 		strings.HasPrefix(args[0], "fleet") || strings.HasPrefix(args[0], "live") {
 		// Only the phone, theme, dictation, review, ranking, chat or live page:
 		// every other page of the owner's is left alone.
@@ -157,6 +159,8 @@ func run(args []string) error {
 			title = ReviewTitle
 		case strings.HasPrefix(args[0], "rank"):
 			title = RankTitle
+		case strings.HasPrefix(args[0], "starts"):
+			title = StartsTitle
 		case strings.HasPrefix(args[0], "chat"):
 			title = ChatTitle
 		case strings.HasPrefix(args[0], "display"):
@@ -203,6 +207,9 @@ func run(args []string) error {
 	}
 	if args[0] == "rank" {
 		return linkedPage(as, st, RankTitle, rankBlocks())
+	}
+	if args[0] == "starts" {
+		return linkedPage(as, st, StartsTitle, startsBlocks())
 	}
 	if args[0] == "chat" {
 		return linkedPage(as, st, ChatTitle, chatBlocks())
@@ -468,6 +475,19 @@ func rankBlocks() []pages.Block {
 		}
 	}
 	return []pages.Block{{Type: pages.BlockReview, ID: "ranked", Label: "7 posts to rank", Rank: true, Items: items}}
+}
+
+// StartsTitle is the page whose Approve starts an agent
+// (e2e/tests/pages-review.spec.ts).
+const StartsTitle = "Start check"
+
+// startsBlocks is a review of two items, the second of which starts an agent.
+func startsBlocks() []pages.Block {
+	return []pages.Block{{Type: pages.BlockReview, ID: "work", Label: "Work to approve", Items: []pages.GalleryItem{
+		{ID: "plain", Title: "Nothing starts", Body: &pages.ReviewBody{Text: "Only an answer."}},
+		{ID: "start", Title: "Fix the typo", Body: &pages.ReviewBody{Text: "It is wrong."},
+			Start: &pages.ReviewStart{Host: "host-a", Repo: "example/widgets", Brief: "Fix the typo in the README.\n<b>Exactly</b> that."}},
+	}}}
 }
 
 // ChatTitle is the chat page's title (e2e/tests/pages-chat.spec.ts).

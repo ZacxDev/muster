@@ -72,6 +72,7 @@ type hostDispatchStore interface {
 	SettleHostDispatchDone(ctx context.Context, id int64, host, session, mark string) (bool, error)
 	RecordHostDispatchAgent(ctx context.Context, object string, hostDispatchID int64) error
 	HostDispatchObject(ctx context.Context, h plugins.HostDispatch) (string, error)
+	PageItemStart(ctx context.Context, item string) (plugins.HostDispatch, string, bool, error)
 	CardHoldByKey(ctx context.Context, key string) (plugins.DispatchHold, error)
 	CardHoldByAsk(ctx context.Context, askID int64) (plugins.DispatchHold, error)
 	KeyedReservationDetail(ctx context.Context, key string) (json.RawMessage, bool, error)
@@ -1542,7 +1543,11 @@ func (s *Server) spawnReserved(ctx context.Context, owner int64, t hostTarget, h
 	default:
 		// Not sent (the host went offline between the check and the send): the
 		// row ends, and the start is released, as a refusal is.
-		s.applySpawnReply(ctx, owner, t.Host, mirror.Msg{Type: mirror.TypeAgentSpawned, Dispatch: hd.ID, Refusal: mirror.SpawnUnavailable, Error: "the host went offline"})
+		why := "the host went offline"
+		if !errors.Is(err, mirror.ErrHostOffline) && !errors.Is(err, mirror.ErrSpawnUnsupported) {
+			why = plugins.SpawnMaybeSent // it failed WHILE it was being sent
+		}
+		s.applySpawnReply(ctx, owner, t.Host, mirror.Msg{Type: mirror.TypeAgentSpawned, Dispatch: hd.ID, Refusal: mirror.SpawnUnavailable, Error: why})
 		return spawnRefusal(mirror.SpawnUnavailable, fmt.Sprintf(agentDispatchHostOff, t.Host), s.chiefBudgetNow(ctx))
 	}
 	if taskID > 0 {

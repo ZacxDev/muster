@@ -136,6 +136,8 @@ func pageBlocksSchema() map[string]any {
 			"\"Approve all remaining\" per group and for the block. ONE Save sends {decisions:[{id, decision, note?, rank?}]} for the decided items (required: every item first). " +
 			"With rank: true the viewer also ranks each group's approved and changed items by tapping them in order (1, 2, 3…; a tap again takes the number away and the rest close the gap; " +
 			"ranking is optional, and a group's items must be together); a ranked decision then has rank, its place in its group from 1 (each group's ranks 1 to k, no gap, never on a drop). " +
+			"An item may have start {host, repo, brief}: then its Approve, pressed by your owner in their own view and confirmed with a recent sign-in, starts ONE Claude Code agent on that machine of theirs, in that repository, told exactly brief; " +
+			"muster draws all three on the item. New work needs a new item id (an item starts an agent once), the page then holds no html block, and its decision in page_responses has start {state, dispatch_id, confirmed_at, …}. " +
 			"A long review belongs on the page: use a review block for many items; never move content off the page because it is long; " +
 			"{type:\"chat\", id, label?, header?, messages:[{from, text, time?, media?, variants?}], draft?:{text, variants?}, variants?, decisions?, decision_labels?, submit_label?} — " +
 			"one conversation (a WhatsApp thread) to decide on, drawn as chat bubbles: from \"them\" on the left, \"us\" on the right, oldest first, up to " + strconv.Itoa(pages.MaxChatMessages) +
@@ -204,6 +206,13 @@ func pageBlocksSchema() map[string]any {
 							"tone":   map[string]any{"type": "string", "enum": []string{pages.StatGood, pages.StatBad, pages.StatNeutral}, "description": "A stats tile's: colours its change line."},
 							"text":   strProp("A section's: its markdown."),
 							"open":   map[string]any{"type": "boolean", "description": "A section's: drawn open (default closed)."},
+							"start": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"host", "repo", "brief"},
+								"description": "A review's: the agent your owner's Approve starts.",
+								"properties": map[string]any{
+									"host":  strProp("The machine, by its name in muster."),
+									"repo":  strProp("The GitHub repository, owner/name."),
+									"brief": strProp("What the agent is told, word for word: plain text, at most " + strconv.Itoa(pages.MaxStartBriefBytes>>10) + " KiB and " + strconv.Itoa(pages.MaxStartBriefLines) + " lines."),
+								}},
 						}}},
 				"variants": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": pages.MaxReviewVariants,
 					"description": "A review's body variants or a chat's languages (e.g. [\"ES\",\"EN\"]): its switch's labels, 2 to " + strconv.Itoa(pages.MaxReviewVariants) + "."},
@@ -1303,6 +1312,7 @@ func (s *Server) pageResponseLine(ctx context.Context, r pages.Response) string 
 // fences and GET /api/pages/{id}/responses returns (page_responses_api.go),
 // built in this one place so the two can never disagree.
 func (s *Server) pageResponseJSON(ctx context.Context, r pages.Response) string {
+	r = s.startsNow(ctx, r)
 	// by_owner is muster's, outside the sender's data: the page's owner sent
 	// it from their own view, signed in; otherwise link_id is the link.
 	row := map[string]any{"id": r.ID, "component": r.Component, "kind": string(r.Kind), "version": r.Version, "by_owner": r.ByOwner,

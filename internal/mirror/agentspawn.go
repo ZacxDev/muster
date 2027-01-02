@@ -437,6 +437,10 @@ func (h *Hub) SpawnAgent(ctx context.Context, owner int64, host string, dispatch
 	}
 }
 
+// SpawnNoWindow is the detail of an answer that names no window muster can read:
+// one may be there all the same.
+const SpawnNoWindow = "the host named no valid window"
+
 // SpawnReplyResult reads an agent-spawned frame: the window, or the refusal.
 // A frame that names no valid window is a refusal of its own (failed).
 func SpawnReplyResult(m Msg) (AgentSpawned, error) {
@@ -451,7 +455,7 @@ func SpawnReplyResult(m Msg) (AgentSpawned, error) {
 		return AgentSpawned{}, &SpawnRefusedError{Code: code, Detail: m.Error}
 	}
 	if m.Spawned == nil || ValidSession(m.Spawned.Session) != nil || ValidWindowID(m.Spawned.Window) != nil {
-		return AgentSpawned{}, &SpawnRefusedError{Code: SpawnFailed, Detail: "the host named no valid window"}
+		return AgentSpawned{}, &SpawnRefusedError{Code: SpawnFailed, Detail: SpawnNoWindow}
 	}
 	return *m.Spawned, nil
 }
