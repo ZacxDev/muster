@@ -150,6 +150,9 @@ type RenderOptions struct {
 	// Embeds is how this view draws the page's links to other pages
 	// (embed.go); nil leaves each link as it was written.
 	Embeds *Embeds
+	// Starts is what each starting item came to (StartKey), for the owner's own
+	// view; nil says nothing.
+	Starts map[string]StartNow
 	// embeds is the document's one pass over them, set by Content.
 	embeds *embedPass
 	// chatLangs are the page's chat languages (ChatVariants), set by Content:

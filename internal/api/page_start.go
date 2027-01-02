@@ -13,6 +13,7 @@ import (
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/pages"
+	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/ui"
 )
@@ -39,7 +40,11 @@ import (
 //
 // 🔴 ONE ITEM STARTS ONE AGENT, EVER (PageItemStart, read under the owner's
 // reservation lock): a second press, a second tab, or a Save sent again after a
-// crash finds the first. New work needs a new item id.
+// crash finds the first. Only a start KNOWN to have started nothing
+// (HostDispatch.StartedNothing) frees its item; any other needs a new item id.
+//
+// 🔴 A SAVE STARTS ONLY WHAT WAS APPROVED SINCE THE LAST ONE (NewApprovals): it
+// sends every decision again, and one that rides along starts nothing.
 // ---------------------------------------------------------------------------
 
 // heldDoorPage is a hold's door: the owner's Approve on a page, filed and
@@ -59,7 +64,8 @@ const (
 	pageStartNotAllowed  = "Starting agents isn't turned on for your account. Ask your muster admin. Nothing was saved."
 	pageStartScript      = "This page runs its own script, so nothing on it can start an agent. Nothing was saved."
 	pageStartUnsaved     = "The work was started, but your answer couldn't be saved. Save again: nothing is started twice."
-	pageStartOtherWords  = "an agent was already started for it, from an earlier text. New work needs a new item on the page."
+	pageStartOtherWords  = "an agent was already started for it, with other words, another project or another machine. New work needs a new item on the page."
+	pageStartMaybe       = "it may have been started before. Look for it on your machine first; to start it again it needs a new item on the page."
 	pageStartNotRecorded = "muster couldn't check whether it was started. Save again: nothing is started twice."
 )
 
@@ -80,13 +86,13 @@ func pageDispatchDoor(lands bool) dispatchDoor {
 
 // pageStarts is what a Save's starting Approves came to: a refusal of the whole
 // Save (status, problem, and stepUp when confirming would help), or the data to
-// record, with a note for the person, and a problem when only part of it
-// stands.
+// record, with a note for the person, and the items left out of it.
 type pageStarts struct {
 	status        int
 	problem, note string
 	stepUp        bool
 	data          []byte
+	left          []string
 }
 
 // pageStartRefusal is why this request may start nothing from version v of
@@ -120,78 +126,129 @@ func (s *Server) pageStartRefusal(ctx context.Context, p pageResponder, v pages.
 }
 
 // startFromPage starts the agents of items, what data approves in version v's
-// review component. It stops at the first that cannot be started; the ones
-// before it, and every other decision, are then still to be recorded. With
-// none started nothing is.
+// review component, that were approved since the last Save. It stops at the
+// first that cannot be started; the ones before it, and every other decision,
+// are then still to be recorded. With none of them started nothing is.
 func (s *Server) startFromPage(ctx context.Context, p pageResponder, v pages.Version, component string, data []byte, items []pages.ReviewItem) pageStarts {
-	if no := s.pageStartRefusal(ctx, p, v); no.status != 0 {
-		return no
-	}
-	now := s.now().UTC()
-	started, left := map[string]pages.ReviewStarted{}, map[string]bool{}
-	problem, starting := "", false
+	fresh, asked := pages.NewApprovals(data), false
 	for _, it := range items {
-		if problem != "" {
-			left[it.ID] = true
-			continue
-		}
-		got, why := s.startPageItem(ctx, requestOwner(ctx), pageItemKey(p.page, component, it.ID), *it.Start)
-		if why != "" {
-			left[it.ID] = true
-			problem = "“" + it.Title + "” was not started: " + why
-			continue
-		}
-		got.ConfirmedAt = now
-		started[it.ID] = got
-		starting = starting || got.State == pages.StartStarting
+		asked = asked || fresh[it.ID]
 	}
-	if len(started) == 0 {
+	if !p.owner || asked {
+		if no := s.pageStartRefusal(ctx, p, v); no.status != 0 {
+			return no
+		}
+	}
+	started, left := map[string]pages.ReviewStarted{}, map[string]bool{}
+	out := pageStarts{}
+	problem, begun, starting := "", 0, false
+	var not []string
+	for _, it := range items {
+		key := pageItemKey(p.page, component, it.ID)
+		if !fresh[it.ID] {
+			got, found, why := s.pageItemStarted(ctx, key, *it.Start)
+			if found && why == "" && got.State != pages.StartNot {
+				started[it.ID] = got
+			} else {
+				not = append(not, "“"+it.Title+"”")
+			}
+			continue
+		}
+		why := ""
+		if problem == "" {
+			var got pages.ReviewStarted
+			if got, why = s.startPageItem(ctx, requestOwner(ctx), key, *it.Start); why == "" {
+				started[it.ID] = got
+				begun++
+				starting = starting || got.State == pages.StartStarting
+				continue
+			}
+			problem = "“" + it.Title + "” was not started: " + why
+		}
+		left[it.ID] = true
+		out.left = append(out.left, it.ID)
+	}
+	if asked && begun == 0 {
 		return pageStarts{status: http.StatusConflict, problem: problem + " Nothing was saved."}
 	}
-	out, err := pages.WithStarts(data, started, left)
+	rec, err := pages.WithStarts(data, started, left)
 	if err != nil {
 		s.logger.Printf("pages: %s: record what was started: %v", p, err)
 		return pageStarts{status: http.StatusInternalServerError, problem: pageStartUnsaved}
 	}
-	if problem != "" {
-		return pageStarts{data: out, problem: problem + " The rest was saved."}
-	}
-	note := "Saved. The agent has started: find it under your agents."
+	out.data = rec
 	switch {
+	case problem != "":
+		out.note = problem + " The rest was saved."
 	case starting:
-		note = "Saved. Your machine hasn't answered yet: the work shows under your agents once it starts."
-	case len(started) > 1:
-		note = "Saved. " + strconv.Itoa(len(started)) + " agents have started: find them under your agents."
+		out.note = "Saved. Your machine hasn't answered yet. Open this page again in a few minutes to see whether the work started."
+	case begun > 1:
+		out.note = "Saved. " + strconv.Itoa(begun) + " agents have started: find them under your agents."
+	case begun == 1:
+		out.note = "Saved. The agent has started: find it under your agents."
+	case len(not) > 0:
+		out.note = "Saved. Nothing was started for " + strings.Join(not, ", ") + ": press Approve there again to start it."
 	}
-	return pageStarts{data: out, note: note}
+	return out
+}
+
+// pageStartState is what host dispatch h, a page item's start, has come to.
+func pageStartState(h plugins.HostDispatch) string {
+	switch {
+	case h.StartedNothing():
+		return pages.StartNot
+	case h.Window != "" || h.Status == plugins.HostDispatchRunning:
+		return pages.StartStarted
+	case h.Status == plugins.HostDispatchEnded:
+		return pages.StartUnsure
+	}
+	return pages.StartStarting
+}
+
+// pageItemStarted is the newest start asked for item, whether there is one, and
+// why it is not the start of st when it is not: other words, another project,
+// another machine, or a read that failed.
+func (s *Server) pageItemStarted(ctx context.Context, item string, st pages.ReviewStart) (got pages.ReviewStarted, found bool, why string) {
+	hosts := s.hostDispatches()
+	if hosts == nil {
+		return got, false, ""
+	}
+	row, was, found, err := hosts.PageItemStart(ctx, item)
+	if err != nil {
+		s.logger.Printf("pages: %s: read its start: %v", item, err)
+		return got, false, pageStartNotRecorded
+	}
+	if !found {
+		return got, false, ""
+	}
+	got = pages.ReviewStarted{ConfirmedAt: row.CreatedAt.UTC(), State: pageStartState(row), Dispatch: row.ID, Host: row.Host, Repo: row.Repo, BriefSHA256: was}
+	if was != promptDigest(st.Brief) || row.Host != st.Host || !strings.EqualFold(row.Repo, st.Repo) {
+		why = pageStartOtherWords
+	}
+	return got, true, why
 }
 
 // startPageItem starts the one agent of item, or answers with the one it
 // started before; why is what a person reads when there is none.
 func (s *Server) startPageItem(ctx context.Context, owner int64, item string, st pages.ReviewStart) (got pages.ReviewStarted, why string) {
-	hosts := s.hostDispatches()
-	if hosts == nil || s.ext.ChiefDispatch == nil {
+	if s.hostDispatches() == nil || s.ext.ChiefDispatch == nil {
 		return got, taskStartNoServer
 	}
-	sha := promptDigest(st.Brief)
-	find := func() (bool, string) {
-		row, was, found, err := hosts.PageItemStart(ctx, item)
+	// taken is whether the item has its one start, or may have.
+	taken := func() (bool, string) {
+		x, found, why := s.pageItemStarted(ctx, item, st)
 		switch {
-		case err != nil:
-			s.logger.Printf("pages: %s: read its start: %v", item, err)
-			return false, pageStartNotRecorded
-		case !found:
+		case !found && why == "", found && x.State == pages.StartNot:
 			return false, ""
-		case was != sha:
-			return false, pageStartOtherWords
+		case why != "":
+			return true, why
+		case x.State == pages.StartUnsure:
+			return true, pageStartMaybe
 		}
-		got = pages.ReviewStarted{State: pages.StartStarted, Dispatch: row.ID, Host: row.Host, Repo: row.Repo, BriefSHA256: was}
-		if row.Window == "" {
-			got.State = pages.StartStarting
-		}
+		got = x
 		return true, ""
 	}
-	if found, why := find(); found || why != "" {
+	if yes, why := taken(); yes {
 		return got, why
 	}
 	target := hostTarget{Host: st.Host, Runtime: mirror.SpawnRuntimeClaude}.String()
@@ -199,7 +256,7 @@ func (s *Server) startPageItem(ctx context.Context, owner int64, item string, st
 		dispatchRequestIn{Target: target, Repo: st.Repo, Prompt: st.Brief, PageItem: item})
 	// The row says what happened, whoever started it: this request, or another
 	// that took the item first.
-	if found, why := find(); found || why != "" {
+	if yes, why := taken(); yes {
 		return got, why
 	}
 	if problem == "" {
@@ -209,6 +266,87 @@ func (s *Server) startPageItem(ctx context.Context, owner int64, item string, st
 		problem += " " + pages.CutRunes(strings.TrimSuffix(detail, "."), 300) + "."
 	}
 	return got, problem
+}
+
+// startsNow is response r with each start it recorded as still starting said as
+// what it came to since: whoever reads the answer, a person on the page's screen
+// or a script, reads what is true now.
+func (s *Server) startsNow(ctx context.Context, r pages.Response) pages.Response {
+	hosts := s.hostDispatches()
+	if hosts == nil || !r.ByOwner || r.Kind != pages.KindSubmit || !strings.Contains(string(r.Data), pages.StartStarting) {
+		return r
+	}
+	changed := false
+	data := pages.MapStarts(r.Data, func(st *pages.ReviewStarted) {
+		if st.State != pages.StartStarting {
+			return
+		}
+		if h, err := hosts.HostDispatchByID(ctx, st.Dispatch); err == nil {
+			now := pageStartState(h)
+			changed = changed || now != st.State
+			st.State = now
+		}
+	})
+	if changed {
+		r.Data = data
+	}
+	return r
+}
+
+// pageStartsNow is what each starting item of version v came to, for the
+// owner's own view of it; nil for anyone else and for a version with none.
+func (s *Server) pageStartsNow(ctx context.Context, v pages.Version, pg pages.Page) map[string]pages.StartNow {
+	if who, ok := authz.From(ctx); !ok || who.UserID != pg.OwnerID || !pages.HasStarts(v.Blocks) {
+		return nil
+	}
+	out := map[string]pages.StartNow{}
+	var rs []pages.Response
+	read := false
+	for _, b := range v.Blocks {
+		for _, it := range b.Items {
+			if it.Start == nil {
+				continue
+			}
+			key := pages.StartKey(b.ID, it.ID)
+			got, found, _ := s.pageItemStarted(ctx, pageItemKey(v.PageID, b.ID, it.ID), *it.Start)
+			if found {
+				out[key] = pageStartSaid(got)
+				continue
+			}
+			if !read {
+				read = true
+				var err error
+				if rs, err = s.ext.Pages.ResponsesBefore(ctx, v.PageID, 0, pageResponsesPerScreen); err != nil {
+					s.logger.Printf("pages: page %d: what was approved before: %v", v.PageID, err)
+				}
+			}
+			// Newest first: the last word on the item.
+			for _, r := range rs {
+				if !r.ByOwner || r.Component != b.ID {
+					continue
+				}
+				if decided, unstarted := pages.ApprovedUnstarted(r.Data, it.ID); decided {
+					if unstarted {
+						out[key] = pages.StartNow{Words: "You approved this, but nothing was started. Press Approve to start it.", Again: true}
+					}
+					break
+				}
+			}
+		}
+	}
+	return out
+}
+
+func pageStartSaid(st pages.ReviewStarted) pages.StartNow {
+	switch st.State {
+	case pages.StartStarted:
+		return pages.StartNow{Words: "An agent was started for this on " + st.Host + "."}
+	case pages.StartStarting:
+		return pages.StartNow{Words: st.Host + " was asked to start this and hasn't answered yet."}
+	case pages.StartUnsure:
+		return pages.StartNow{Words: "It may not have started. Look on " + st.Host + " before you start it again; it then needs a new item here."}
+	}
+	return pages.StartNow{Words: st.Host + " did not start this. Press Approve to start it again.", Again: true}
 }
 
 // landerLands reports whether a session of owner's may ask the Lander to land a

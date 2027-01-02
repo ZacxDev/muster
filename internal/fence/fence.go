@@ -187,6 +187,25 @@ func Unsafe(r rune) bool {
 	return false
 }
 
+// CleanText is text relayed to an agent as its instructions: every control,
+// format and invisible code point (Unsafe), and the replacement character,
+// REMOVED; line breaks kept, CRLF as one; a tab as one space; surrounding blank
+// space trimmed. A page's brief must be its own CleanText before it is shown
+// (internal/pages validateStart), so what is shown is what is told.
+func CleanText(s string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n':
+			return r
+		case r == '\t':
+			return ' '
+		case r == utf8.RuneError, Unsafe(r):
+			return -1
+		}
+		return r
+	}, strings.ReplaceAll(s, "\r\n", "\n")))
+}
+
 // Sanitize is the replacement every untrusted field passes through before it is
 // written into a turn: each [Unsafe] code point becomes U+FFFD, except a line
 // break (" ⏎ ", CRLF folded first) and a tab (one space). Invalid UTF-8 decodes

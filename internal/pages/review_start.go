@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/ZacxDev/muster/internal/fence"
 )
@@ -38,9 +37,10 @@ type ReviewStart struct {
 // agent. 🔴 THE SERVER'S ALONE: a submit that carries it is refused
 // (checkReviewDecisions takes no such field).
 type ReviewStarted struct {
-	// ConfirmedAt is when the owner's Save was taken, on a fresh sign-in.
+	// ConfirmedAt is when the start was asked for, on the owner's fresh sign-in.
 	ConfirmedAt time.Time `json:"confirmed_at"`
-	// State is StartStarted, or StartStarting while the host has not answered.
+	// State is one of the Start… words below. Where a response is read, a
+	// StartStarting is what it came to since (internal/api startsNow).
 	State string `json:"state"`
 	// Dispatch is the host dispatch's id; Host and Repo where it runs, and
 	// BriefSHA256 the SHA-256 of the brief it was given, in hex.
@@ -51,8 +51,13 @@ type ReviewStarted struct {
 }
 
 const (
-	StartStarted  = "started"
+	StartStarted = "started"
+	// StartStarting: the host has not answered yet.
 	StartStarting = "starting"
+	// StartUnsure: it ended with no window seen, which proves nothing.
+	StartUnsure = "unsure"
+	// StartNot: the host refused it, or was never asked.
+	StartNot = "not_started"
 )
 
 // A brief's bounds: what fits a host's first message whole, beside muster's own
@@ -90,12 +95,13 @@ func validateStart(b *Block, i int, it *GalleryItem) error {
 		return invalid("item %d (%s): start.brief holds at most %d KiB", i+1, it.ID, MaxStartBriefBytes>>10)
 	case strings.Count(st.Brief, "\n") >= MaxStartBriefLines:
 		return invalid("item %d (%s): start.brief has at most %d lines", i+1, it.ID, MaxStartBriefLines)
-	case !utf8.ValidString(st.Brief):
-		return invalid("item %d (%s): start.brief is not text", i+1, it.ID)
+	case fence.CleanText(st.Brief) != st.Brief:
+		// 🔴 What the agent is given is CleanText of this: any difference
+		// would start something else than what was shown.
+		return invalid("item %d (%s): start.brief holds a control, invisible or text-direction character, or one that could not be read", i+1, it.ID)
 	}
 	for _, l := range strings.Split(st.Brief, "\n") {
-		// What the agent reads goes through fence.Sanitize: a character that
-		// would change there, or that a person cannot see, is refused here.
+		// And each line is fenced through Sanitize.
 		if !plainLine(l) || fence.Sanitize(l) != l {
 			return invalid("item %d (%s): start.brief holds a control, invisible or text-direction character", i+1, it.ID)
 		}
@@ -150,8 +156,9 @@ func ApprovedStarts(blocks []Block, component string, data []byte) []ReviewItem 
 	return out
 }
 
-// WithStarts is data (CheckSubmit's) with started recorded on the decisions it
-// names, and without the decisions in left: approvals that started nothing.
+// WithStarts is data (CheckSubmit's) as it is stored: started recorded on the
+// decisions it names, without the decisions in left (approvals that were to
+// start something and did not), and without what only the Save needed (New).
 func WithStarts(data []byte, started map[string]ReviewStarted, left map[string]bool) (json.RawMessage, error) {
 	out := struct {
 		Decisions []ReviewDecision `json:"decisions"`
@@ -160,6 +167,7 @@ func WithStarts(data []byte, started map[string]ReviewStarted, left map[string]b
 		if left[d.ID] {
 			continue
 		}
+		d.New = false
 		if s, ok := started[d.ID]; ok {
 			d.Start = &s
 		}
@@ -174,6 +182,59 @@ func decisionsOf(data []byte) []ReviewDecision {
 	}
 	_ = json.Unmarshal(data, &in)
 	return in.Decisions
+}
+
+// NewApprovals is the items whose Approve in data was pressed since they were
+// last saved (reviewJS): what this Save may start. The others ride along, as
+// every Save sends every decision, and start nothing.
+func NewApprovals(data []byte) map[string]bool {
+	out := map[string]bool{}
+	for _, d := range decisionsOf(data) {
+		out[d.ID] = d.New && d.Decision == DecisionApprove
+	}
+	return out
+}
+
+// MapStarts is stored data with f applied to each recorded start.
+func MapStarts(data []byte, f func(*ReviewStarted)) []byte {
+	ds := decisionsOf(data)
+	for i := range ds {
+		if ds[i].Start != nil {
+			f(ds[i].Start)
+		}
+	}
+	out, err := json.Marshal(map[string]any{"decisions": ds})
+	if err != nil {
+		return data
+	}
+	return out
+}
+
+// ApprovedUnstarted reports whether data approves item and records no start.
+func ApprovedUnstarted(data []byte, item string) (decided, unstarted bool) {
+	for _, d := range decisionsOf(data) {
+		if d.ID == item {
+			return true, d.Decision == DecisionApprove && d.Start == nil
+		}
+	}
+	return false, false
+}
+
+// StartNow is what an item's start has come to, as the owner's own view says it
+// beside the item. Again: nothing runs, so Approve may be pressed anew.
+type StartNow struct {
+	Words string
+	Again bool
+}
+
+// StartKey names an item in RenderOptions.Starts.
+func StartKey(component, item string) string { return component + "/" + item }
+
+func startNowLine(n StartNow) string {
+	if n.Words == "" {
+		return ""
+	}
+	return `<p class="mp-review-starts" data-muster-start-now><strong>` + html.EscapeString(n.Words) + `</strong></p>`
 }
 
 // startLine is an item's start in one line, always drawn: also while the item

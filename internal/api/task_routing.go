@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"net/http"
 
@@ -158,18 +157,7 @@ func cleanChiefText(raw string, max int) (string, bool) {
 	if len(raw) > max {
 		return "", false
 	}
-	out := strings.Map(func(r rune) rune {
-		switch {
-		case r == '\n':
-			return r
-		case r == '\t':
-			return ' '
-		case r == utf8.RuneError, fence.Unsafe(r):
-			return -1
-		}
-		return r
-	}, raw)
-	return strings.TrimSpace(out), true
+	return fence.CleanText(raw), true
 }
 
 // renderChiefInstructions is the block the chief's instructions become at the

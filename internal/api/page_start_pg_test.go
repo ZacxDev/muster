@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/pages"
+	"github.com/ZacxDev/muster/internal/plugins"
 )
 
 // AN APPROVE ON A PAGE THAT STARTS AN AGENT (page_start.go), over a real
@@ -123,8 +125,8 @@ func (f *pageStartFixture) nothing(t *testing.T, what string) {
 }
 
 const (
-	approveP1   = `[{"id":"p1","decision":"approve"}]`
-	approveBoth = `[{"id":"p1","decision":"approve"},{"id":"p2","decision":"approve"},{"id":"note","decision":"drop"}]`
+	approveP1   = `[{"id":"p1","decision":"approve","new":true}]`
+	approveBoth = `[{"id":"p1","decision":"approve","new":true},{"id":"p2","decision":"approve","new":true},{"id":"note","decision":"drop"}]`
 )
 
 func staleStart() time.Time { return time.Now().Add(-2 * time.Hour) }
@@ -207,6 +209,9 @@ func TestAShareLinkNeverStartsAnAgent(t *testing.T) {
 	}
 	if w := send(approveP1); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), pageStartNotOwner) || w.Header().Get("X-Muster-Step-Up") != "" {
 		t.Fatalf("a link's Approve: %d %s", w.Code, w.Body)
+	}
+	if w := send(`[{"id":"p1","decision":"approve"}]`); w.Code != http.StatusForbidden {
+		t.Fatalf("a link's Approve that claims to be an old one: %d %s", w.Code, w.Body)
 	}
 	f.nothing(t, "a share link")
 	if w := send(`[{"id":"p1","decision":"drop"}]`); w.Code != http.StatusOK {
@@ -326,7 +331,8 @@ func TestAStartTheHostRefusesIsNotRecorded(t *testing.T) {
 		return mirror.AgentSpawned{Session: "agents", Window: "@71", Worktree: "/w/71", Branch: "muster/71"}, nil
 	}
 	w = f.save(1, time.Now(), approveBoth)
-	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "“Fix the link” was not started") || !strings.Contains(w.Body.String(), "The rest was saved.") {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "“Fix the link” was not started") || !strings.Contains(w.Body.String(), "The rest was saved.") ||
+		!strings.Contains(w.Body.String(), `"left":["p2"]`) {
 		t.Fatalf("one of two refused: %d %s", w.Code, w.Body)
 	}
 	got := f.recorded(t)
@@ -339,6 +345,212 @@ func TestAStartTheHostRefusesIsNotRecorded(t *testing.T) {
 	}
 	if got := f.recorded(t); len(got) != 2 || len(got[1]) != 3 || got[1][1].Start == nil || got[1][0].Start.Dispatch != got[0][0].Start.Dispatch {
 		t.Errorf("recorded %+v, want p2 started now and p1 still its first agent", got)
+	}
+}
+
+// unseen is a start whose window nobody ever lists: how the host answered, and
+// how muster ends it. None proves that nothing started.
+var unseen = []struct {
+	name   string
+	reply  error
+	late   bool // the host's answer, with its window, comes after the end
+	absent bool // the host was away for a day
+}{
+	{name: "not listed", reply: &mirror.SpawnRefusedError{Code: mirror.SpawnNotListed, Detail: "not listed yet"}},
+	{name: "the answer lost", reply: mirror.ErrSpawnUnconfirmed},
+	{name: "a late answer and a listing", reply: mirror.ErrSpawnUnconfirmed, late: true},
+	{name: "the host away", reply: mirror.ErrSpawnUnconfirmed, absent: true},
+	{name: "the request broke off", reply: errors.New("mirror: send the spawn to the host: broken pipe")},
+	{name: "an answer with no readable window", reply: &mirror.SpawnRefusedError{Code: mirror.SpawnFailed, Detail: mirror.SpawnNoWindow}},
+}
+
+// TestASaveOfAnotherItemNeverStartsOneAgain: an item's start ends with no window
+// seen; the owner then decides ANOTHER item, and Save, which sends every
+// decision, starts that one alone. Approved anew, the first is still refused:
+// it may run.
+func TestASaveOfAnotherItemNeverStartsOneAgain(t *testing.T) {
+	for _, c := range unseen {
+		t.Run(c.name, func(t *testing.T) {
+			f := newPageStartFixture(t)
+			f.signIn(f.owner)
+			f.m.reply = func(string, int64, mirror.AgentSpawnReq) (mirror.AgentSpawned, error) {
+				return mirror.AgentSpawned{}, c.reply
+			}
+			f.save(1, time.Now(), approveP1)
+			calls := f.m.spawnCalls()
+			if len(calls) != 1 {
+				t.Fatalf("CONTROL: %d spawn requests for the first Save", len(calls))
+			}
+			f.endUnseen(t, calls[0].dispatch, c.late, c.absent)
+			f.m.reply = nil
+			if w := f.save(1, time.Now(), `[{"id":"p1","decision":"approve"},{"id":"p2","decision":"approve","new":true}]`); w.Code != http.StatusOK {
+				t.Fatalf("the Save of p2: %d %s", w.Code, w.Body)
+			}
+			first := 0
+			for _, x := range f.m.spawnCalls() {
+				if strings.Contains(x.req.Prompt, "Fix the typo") {
+					first++
+				}
+			}
+			if n := len(f.m.spawnCalls()); first != 1 || n != 2 {
+				t.Fatalf("p1 was asked for %d times, %d requests in all; want 1 and 2", first, n)
+			}
+			if w := f.save(1, time.Now(), approveP1); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), pageStartMaybe) || len(f.m.spawnCalls()) != 2 {
+				t.Errorf("p1 approved anew: %d %s, %d requests", w.Code, w.Body, len(f.m.spawnCalls()))
+			}
+		})
+	}
+}
+
+// endUnseen ends dispatch id as muster does when no listing shows its window.
+func (f *pageStartFixture) endUnseen(t *testing.T, id int64, late, absent bool) {
+	t.Helper()
+	h, err := f.plugins.HostDispatchByID(f.asOwner, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.Status != plugins.HostDispatchEnded {
+		if absent {
+			if _, err := f.srv.endHostDispatch(context.Background(), f.owner, id, "host not seen", false); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			after := time.Now().Add(hostPendingCountdown + time.Minute)
+			f.srv.reconcileListing(context.Background(), f.owner, "builder", nil, after)
+			f.srv.reconcileListing(context.Background(), f.owner, "builder", nil, after)
+		}
+	}
+	if late {
+		f.srv.HostDispatchSpawnReply(f.owner, "builder", mirror.Msg{Type: mirror.TypeAgentSpawned, Dispatch: id,
+			Spawned: &mirror.AgentSpawned{Session: "agents", Window: "@9", Worktree: "/w", Branch: "b"}})
+		f.srv.reconcileListing(context.Background(), f.owner, "builder", []mirror.Window{{Session: "agents", ID: "@9", Dispatch: id}}, time.Now())
+	}
+	if h, err = f.plugins.HostDispatchByID(f.asOwner, id); err != nil || h.Status != plugins.HostDispatchEnded || h.Window != "" {
+		t.Fatalf("CONTROL: the start did not end with no window seen: %+v %v", h, err)
+	}
+}
+
+// view is the page's content as the owner's browser loads it.
+func (f *pageStartFixture) view(t *testing.T, path string) string {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodGet, "/pages/"+strconv.FormatInt(f.id, 10)+path, nil)
+	r.Header.Set("Cookie", sessionCookieName+"="+auth.SignSession(f.srv.auth.uiSessionSecret(), time.Now(), sessionTTL))
+	w := httptest.NewRecorder()
+	f.srv.Handler().ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET %s: %d", path, w.Code)
+	}
+	return w.Body.String()
+}
+
+// TestAStartNobodyHeardOfIsSaidSo: a start saved as still starting, and ended
+// with no window seen, reads so wherever the owner looks: beside the item, in
+// the answer on the page's screen, and to a script. Nothing is pushed.
+func TestAStartNobodyHeardOfIsSaidSo(t *testing.T) {
+	f := newPageStartFixture(t)
+	f.signIn(f.owner)
+	f.m.reply = func(string, int64, mirror.AgentSpawnReq) (mirror.AgentSpawned, error) {
+		return mirror.AgentSpawned{}, mirror.ErrSpawnUnconfirmed
+	}
+	if w := f.save(1, time.Now(), approveP1); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "hasn't answered yet") {
+		t.Fatalf("an unanswered start: %d %s", w.Code, w.Body)
+	}
+	if got := f.view(t, "/versions/1/content"); !strings.Contains(got, "builder was asked to start this and hasn") {
+		t.Error("the item does not say it waits for the machine")
+	}
+	f.endUnseen(t, f.m.spawnCalls()[0].dispatch, false, false)
+	if got := f.view(t, "/versions/1/content"); !strings.Contains(got, "It may not have started. Look on builder before you start it again") {
+		t.Error("the item does not say it may not have started")
+	}
+	if got := f.view(t, ""); !strings.Contains(got, "May not have started: look before you start it again") || strings.Contains(got, "Agent started") {
+		t.Error("the page's screen does not say it may not have started")
+	}
+	rs, err := f.pages.Responses(f.asOwner, f.id, 0, 5)
+	if err != nil || len(rs) != 1 {
+		t.Fatal(err, rs)
+	}
+	if line := f.srv.pageResponseJSON(f.asOwner, rs[0]); !strings.Contains(line, `"state":"unsure"`) {
+		t.Errorf("a script reads %s", line)
+	}
+	if n := len(f.pusher.endpoints()); n != 0 {
+		t.Errorf("%d push(es), want none", n)
+	}
+}
+
+// TestTheSameItemElsewhereIsNotTheOneThatRuns: the same id and brief, published
+// again for another project or another machine, is refused, not answered with
+// the first agent.
+func TestTheSameItemElsewhereIsNotTheOneThatRuns(t *testing.T) {
+	f := newPageStartFixture(t)
+	f.signIn(f.owner)
+	if w := f.save(1, time.Now(), approveP1); w.Code != http.StatusOK {
+		t.Fatalf("the first: %d %s", w.Code, w.Body)
+	}
+	for i, c := range [][2]string{{"acme/widgets", "acme/gadgets"}, {`"host":"builder"`, `"host":"dark"`}} {
+		f.republish(t, strings.Replace(startPageBlocks, c[0], c[1], 1))
+		if w := f.save(i+2, time.Now(), approveP1); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), pageStartOtherWords) {
+			t.Errorf("%s: %d %s", c[1], w.Code, w.Body)
+		}
+	}
+	if n := len(f.m.spawnCalls()); n != 1 {
+		t.Errorf("%d agents, want 1", n)
+	}
+}
+
+// TestAnApproveAnOlderMusterSavedCanBeMadeAgain: an Approve stored with no
+// start, as the release before this one stores it, is shown as not started,
+// rides along with a later Save without starting, and starts when it is pressed
+// again.
+func TestAnApproveAnOlderMusterSavedCanBeMadeAgain(t *testing.T) {
+	f := newPageStartFixture(t)
+	f.signIn(f.owner)
+	if _, err := f.pages.AddOwnerResponse(f.asOwner, f.id, 1, "work", pages.KindSubmit, []byte(`{"decisions":[{"id":"p1","decision":"approve"}]}`), ""); err != nil {
+		t.Fatal(err)
+	}
+	got := f.view(t, "/versions/1/content")
+	if !strings.Contains(got, "You approved this, but nothing was started. Press Approve to start it.") || strings.Count(got, `data-muster-start data-muster-start-again`) != 1 {
+		t.Error("the item does not say that nothing was started")
+	}
+	if got := f.view(t, ""); !strings.Contains(got, "Approved, but nothing was started") {
+		t.Error("the page's screen does not say that nothing was started")
+	}
+	w := f.save(1, staleStart(), `[{"id":"p1","decision":"approve"},{"id":"note","decision":"drop"}]`)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Nothing was started for “Fix the typo”") || len(f.m.spawnCalls()) != 0 {
+		t.Fatalf("it rode along: %d %s, %d agents", w.Code, w.Body, len(f.m.spawnCalls()))
+	}
+	if w := f.save(1, time.Now(), approveP1); w.Code != http.StatusOK || len(f.m.spawnCalls()) != 1 {
+		t.Fatalf("pressed again: %d %s, %d agents", w.Code, w.Body, len(f.m.spawnCalls()))
+	}
+}
+
+// TestEveryBriefAPageTakesIsToldAsShown: one brief per character there is: each
+// is refused by the page, or reaches the agent unchanged, byte for byte.
+func TestEveryBriefAPageTakesIsToldAsShown(t *testing.T) {
+	took := 0
+	check := func(c string) bool {
+		raw, _ := json.Marshal([]map[string]any{{"type": "review", "id": "w", "items": []any{map[string]any{"id": "a", "title": "A", "body": "x",
+			"start": map[string]string{"host": "h", "repo": "o/r", "brief": "a" + c + "b"}}}}})
+		blocks, _, err := pages.Parse(raw)
+		if err != nil {
+			return false
+		}
+		shown := blocks[0].Items[0].Start.Brief
+		told, ok := cleanPrompt(shown)
+		if !ok || told != shown || !strings.Contains(renderPageBrief(told), "| "+shown+"\n") {
+			t.Errorf("%+q is taken, and told as %+q", shown, told)
+		}
+		return true
+	}
+	for r := rune(0); r <= 0x2ffff; r++ {
+		if r == '\n' || r >= 0xd800 && r <= 0xdfff {
+			continue
+		}
+		if check(string(r)) {
+			took++
+		}
+	}
+	if check("\ufffd") || took < 60000 {
+		t.Errorf("U+FFFD taken, or only %d characters taken (the control)", took)
 	}
 }
 

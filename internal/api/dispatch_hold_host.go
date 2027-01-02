@@ -256,11 +256,11 @@ func (s *Server) approveHostHold(ctx context.Context, d dispatchDoor, owner int6
 		if h.PageItem != "" {
 			// One item, one agent: read under the lock the reservation is
 			// written under, so a second press finds the first.
-			_, _, taken, err := st.PageItemStart(ctx, h.PageItem)
+			first, _, taken, err := st.PageItemStart(ctx, h.PageItem)
 			if err != nil {
 				return err
 			}
-			if taken {
+			if taken && !first.StartedNothing() {
 				return errTaskDispatch(pageItemTaken)
 			}
 		}

@@ -38,7 +38,8 @@ import { startServer, Running } from '../lib/server';
 //     would start is drawn as plain text; "Approve all remaining" leaves it
 //     alone; the first press on it folded unfolds it; in the owner's view a
 //     refusal for a stale sign-in opens "Confirm it's you" in muster's shell,
-//     a cancel sends nothing more, and a confirm sends the same Save again.
+//     a cancel sends nothing more, and a confirm sends the same Save again;
+//     an Approve is new in one Save only.
 //
 // ⚠ WHAT THIS CANNOT SHOW: a real phone's keyboard, or a screen reader; nor an
 // agent starting (no machine is connected: internal/api page_start_pg_test.go).
@@ -574,6 +575,32 @@ test('an item that starts an agent is read, then approved, then confirmed in pla
     await expect(status).toContainText('Nothing was saved.');
     expect(sent.length).toBe(3);
     expect(sent[2], 'the same Save again').toBe(sent[1]);
+
+    // A Save that is taken: the Approve is new in it, and not in the next one,
+    // in this load or after a reload, until it is pressed again.
+    await page.unroute(`**/pages/${made.page}/versions/1/submit`);
+    const fresh: boolean[] = [];
+    let left: string[] = ['start'];
+    await page.route(`**/pages/${made.page}/versions/1/submit`, async (route) => {
+      const body = JSON.parse(route.request().postData() ?? '{}') as { data: { decisions: { id: string; new?: boolean }[] } };
+      fresh.push(body.data.decisions.find((d) => d.id === 'start')?.new === true);
+      await route.fulfill({ status: 200, json: { id: 1, note: `answer ${fresh.length}`, left } });
+    });
+    const save = async (g: FrameLocator) => {
+      const n = fresh.length + 1;
+      await g.locator('[data-muster-save]').click();
+      await expect(g.locator('.mp-review-bar [data-muster-status]')).toHaveText(`answer ${n}`);
+      await page.waitForTimeout(700); // the landing window
+    };
+    await save(f); // not started, so not recorded: still new
+    left = [];
+    await save(f);
+    await save(f);
+    await page.reload();
+    const again = page.frameLocator('iframe#page');
+    await expect(item(again, 'start')).toHaveAttribute('data-muster-decision', 'approve');
+    await save(again);
+    expect(fresh).toEqual([true, true, false, false]);
   } finally {
     await ctx.close();
   }

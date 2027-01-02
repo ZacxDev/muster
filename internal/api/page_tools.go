@@ -1312,6 +1312,7 @@ func (s *Server) pageResponseLine(ctx context.Context, r pages.Response) string 
 // fences and GET /api/pages/{id}/responses returns (page_responses_api.go),
 // built in this one place so the two can never disagree.
 func (s *Server) pageResponseJSON(ctx context.Context, r pages.Response) string {
+	r = s.startsNow(ctx, r)
 	// by_owner is muster's, outside the sender's data: the page's owner sent
 	// it from their own view, signed in; otherwise link_id is the link.
 	row := map[string]any{"id": r.ID, "component": r.Component, "kind": string(r.Kind), "version": r.Version, "by_owner": r.ByOwner,

@@ -282,6 +282,9 @@ type ReviewDecision struct {
 	// Start is the agent this Approve started (review_start.go): written by
 	// muster, never taken from a submit.
 	Start *ReviewStarted `json:"start,omitempty"`
+	// New, on an item that starts an agent: its Approve was pressed since it
+	// was last saved (NewApprovals). Never stored.
+	New bool `json:"new,omitempty"`
 }
 
 // reviewDecisionIn is a decision as a submit sends it: its rank read as it
@@ -291,6 +294,7 @@ type reviewDecisionIn struct {
 	Decision string          `json:"decision"`
 	Note     string          `json:"note"`
 	Rank     json.RawMessage `json:"rank"`
+	New      bool            `json:"new"`
 }
 
 // rankable reports whether an item decided d may be ranked: one going on, an
@@ -327,7 +331,7 @@ func checkReviewDecisions(b Block, dec *json.Decoder) (json.RawMessage, error) {
 	allowed := b.ReviewDecisions()
 	got := make(map[int]ReviewDecision, len(in.Decisions))
 	for _, x := range in.Decisions {
-		d := ReviewDecision{ID: x.ID, Decision: x.Decision, Note: x.Note}
+		d := ReviewDecision{ID: x.ID, Decision: x.Decision, Note: x.Note, New: x.New}
 		i, ok := index[d.ID]
 		if !ok {
 			return nil, invalid("%q is not an item of this review", cutRunes(d.ID, 70))
@@ -358,6 +362,9 @@ func checkReviewDecisions(b Block, dec *json.Decoder) (json.RawMessage, error) {
 				return nil, invalid("item %q: a dropped item takes no rank; only an approved or changed item is ranked", d.ID)
 			}
 			d.Rank = n
+		}
+		if d.New && (b.Items[i].Start == nil || d.Decision != DecisionApprove) {
+			return nil, invalid("item %q: new is for the Approve of an item that starts an agent", d.ID)
 		}
 		got[i] = d
 	}
@@ -509,7 +516,12 @@ func describeReview(b Block, data []byte, whole bool) (Answer, bool) {
 		}
 		return id
 	}
-	var dropped, approved, startedOn []string
+	var dropped, approved []string
+	// What each approval that starts an agent came to, by its words.
+	startedOn, starts := map[string][]string{}, map[string]bool{}
+	for _, it := range b.Items {
+		starts[it.ID] = it.Start != nil
+	}
 	var changes []AnswerLine
 	// ranked is each group's ranked items, in the order a group first has
 	// one (the items' order).
@@ -533,8 +545,12 @@ func describeReview(b Block, data []byte, whole bool) (Answer, bool) {
 		case DecisionDrop:
 			dropped = append(dropped, name(d.ID))
 		case DecisionApprove:
-			if d.Start != nil {
-				startedOn = append(startedOn, name(d.ID)+" (on "+d.Start.Host+")")
+			switch {
+			case d.Start != nil:
+				l := startWords[d.Start.State]
+				startedOn[l] = append(startedOn[l], name(d.ID)+" (on "+d.Start.Host+")")
+			case starts[d.ID]:
+				startedOn[startWords[StartNot]] = append(startedOn[startWords[StartNot]], name(d.ID))
 			}
 			if d.Rank == 0 {
 				approved = append(approved, name(d.ID))
@@ -562,7 +578,9 @@ func describeReview(b Block, data []byte, whole bool) (Answer, bool) {
 		approvedLabel = "Approved, not ranked"
 	}
 	lines = append(lines, titleLines(approvedLabel, approved)...)
-	lines = append(lines, titleLines("Agent started", startedOn)...)
+	for _, st := range []string{StartStarted, StartStarting, StartUnsure, StartNot} {
+		lines = append(lines, titleLines(startWords[st], startedOn[startWords[st]])...)
+	}
 	for i := range lines {
 		lines[i].Label = cutRunes(lines[i].Label, MaxReviewTitleRunes+20)
 		lines[i].Value = cutRunes(lines[i].Value, maxAnswerValueRunes)
@@ -574,6 +592,10 @@ func describeReview(b Block, data []byte, whole bool) (Answer, bool) {
 	}
 	return a, cut
 }
+
+// startWords is what a start came to, as the page's screen labels it.
+var startWords = map[string]string{StartStarted: "Agent started", StartStarting: "Agent asked for, no answer yet",
+	StartUnsure: "May not have started: look before you start it again", StartNot: "Approved, but nothing was started"}
 
 // titleLines is titles joined with ", " as lines of at most
 // maxAnswerValueRunes each, the first labelled label, the rest "label
@@ -722,8 +744,12 @@ func renderReview(b Block, o RenderOptions) string {
 		is := strconv.Itoa(i)
 		title := esc(it.Title)
 		starts := ""
+		now := o.Starts[StartKey(b.ID, it.ID)]
 		if it.Start != nil {
 			starts = ` data-muster-start`
+			if now.Again {
+				starts += ` data-muster-start-again`
+			}
 		}
 		out.WriteString(`<li class="mp-review-item" data-muster-item="` + is + `" data-muster-id="` + esc(it.ID) + `" data-muster-name="` + title + `"` + starts + `>`)
 		if b.Rank {
@@ -739,7 +765,7 @@ func renderReview(b Block, o RenderOptions) string {
 			out.WriteString(`</div>`)
 		}
 		if it.Start != nil {
-			out.WriteString(startLine(it.Start))
+			out.WriteString(startLine(it.Start) + startNowLine(now))
 		}
 		out.WriteString(`<div class="mp-review-body" id="` + id + `-b` + is + `" hidden>`)
 		if it.Body != nil && it.Body.Variants != nil {
@@ -832,7 +858,7 @@ function revOne(sec){
  var id=sec.getAttribute("data-muster-component"),req=sec.hasAttribute("data-muster-required"),key="v"+RVER+":"+id,
   DEC=(sec.getAttribute("data-muster-decisions")||"").split(" "),lis=sec.querySelectorAll("li[data-muster-item]"),items=[],dec=[],notes=[],rk=[],
   RANK=sec.hasAttribute("data-muster-rank"),heldRb=null,heldAt=0,savedSig=null,busy=false,touched=false,keepAt=0,i;
- for(i=0;i<lis.length;i++){var li=lis[i],ul=li.parentNode;items.push({li:li,id:li.getAttribute("data-muster-id")||"",name:li.getAttribute("data-muster-name")||"",st:li.hasAttribute("data-muster-start"),
+ for(i=0;i<lis.length;i++){var li=lis[i],ul=li.parentNode;items.push({li:li,id:li.getAttribute("data-muster-id")||"",name:li.getAttribute("data-muster-name")||"",st:li.hasAttribute("data-muster-start"),again:li.hasAttribute("data-muster-start-again"),sv:false,
   tg:li.querySelector(".mp-review-toggle"),body:li.querySelector(".mp-review-body"),said:li.querySelector("[data-muster-said]"),
   btns:li.querySelectorAll("[data-muster-decide]"),nb:li.querySelector(".mp-review-note"),note:li.querySelector("textarea[data-muster-note]"),
   rb:li.querySelector("[data-muster-rank]"),g:ul&&ul.getAttribute?ul.getAttribute("data-muster-group")||"":""});dec.push("");notes.push("");rk.push(0);}
@@ -893,8 +919,8 @@ function revOne(sec){
   if(!busy){if(savedSig!==null&&savedSig===hash(sig()))say("Saved.");else if(savedSig!==null)say("Changed since you saved: Save again to send these decisions.");else say("");}
  }
  function keepNow(){
-  var d={},m={},r={};for(var j=0;j<n;j++){if(dec[j])d[items[j].id]=dec[j];if(notes[j])m[items[j].id]=notes[j];if(rk[j])r[items[j].id]=rk[j];}
-  send("keep",key,{d:d,n:m,r:r,h:savedSig},function(ok){if(kept)kept.hidden=!!ok;});
+  var d={},m={},r={},v={};for(var j=0;j<n;j++){if(dec[j])d[items[j].id]=dec[j];if(notes[j])m[items[j].id]=notes[j];if(rk[j])r[items[j].id]=rk[j];if(items[j].sv)v[items[j].id]=1;}
+  send("keep",key,{d:d,n:m,r:r,s:v,h:savedSig},function(ok){if(kept)kept.hidden=!!ok;});
  }
  // keep is keepNow, at most once per typing pause (a note's every key).
  function keep(later){if(!later)return keepNow();var t=++keepAt;R(ST,W,[function(){if(t===keepAt)keepNow();},300]);}
@@ -910,7 +936,7 @@ function revOne(sec){
   // What an agent would be told is read before it is approved: the first
   // press on a folded item unfolds it.
   if(d==="approve"&&dec[k]!==d&&items[k].st&&items[k].body&&items[k].body.hidden){expand(k,true);return;}
-  dec[k]=dec[k]===d?"":d;if(!canRank(k))unrank(k);paintItem(k);paintRanks();paint();keep();
+  dec[k]=dec[k]===d?"":d;items[k].sv=false;if(!canRank(k))unrank(k);paintItem(k);paintRanks();paint();keep();
   if(!dec[k])return;
   if(d==="change"){expand(k,true);if(items[k].note)items[k].note.focus();return;}
   expand(k,false);
@@ -933,10 +959,13 @@ function revOne(sec){
   for(j=0;j<n;j++)if(dec[j]==="change"&&!notes[j].trim()){say("Say what should change in “"+items[j].name+"” first.",true);expand(j,true);if(items[j].note)items[j].note.focus();return;}
   busy=true;saveBtn.disabled=true;say("Sending…");
   var data=[],s=hash(sig());
-  for(j=0;j<n;j++)if(dec[j]){var o={id:items[j].id,decision:dec[j]};if(dec[j]==="change")o.note=notes[j].trim();if(rk[j])o.rank=rk[j];data.push(o);}
+  for(j=0;j<n;j++)if(dec[j]){var o={id:items[j].id,decision:dec[j]};if(dec[j]==="change")o.note=notes[j].trim();if(rk[j])o.rank=rk[j];if(items[j].st&&dec[j]==="approve"&&!items[j].sv)o.new=true;data.push(o);}
   send("submit",id,{decisions:data},function(ok,x){
    busy=false;saveBtn.disabled=false;
-   if(ok){savedSig=s;keep();paint();if(x&&typeof x.note==="string"&&x.note)say(x.note);next(sec);}else{paint();say(x||"It could not be sent.",true);}
+   if(ok){
+    var left=x&&x.left&&typeof x.left==="object"?x.left:[];savedSig=left.length?null:s;
+    for(j=0;j<n;j++)items[j].sv=items[j].st&&dec[j]==="approve"&&left.indexOf(items[j].id)<0;
+    keep();paint();if(x&&typeof x.note==="string"&&x.note)say(x.note,left.length>0);if(!left.length)next(sec);}else{paint();say(x||"It could not be sent.",true);}
   });
  }
  function show(x){
@@ -972,6 +1001,13 @@ function revOne(sec){
     if(items[j].note)items[j].note.value=notes[j];paintItem(j);}
    renumber();paintRanks();
    savedSig=typeof x.h==="string"?x.h:null;
+   // An item that starts an agent is approved anew when nothing runs for it
+   // (start-again), or when an older muster, which starts nothing, saved it.
+   var was=x.s&&typeof x.s==="object"?x.s:null;
+   for(j=0;j<n;j++)if(items[j].st&&dec[j]==="approve"){
+    items[j].sv=!!was&&RHAS.call(was,items[j].id);
+    if((items[j].again&&items[j].sv)||(savedSig!==null&&!was)){dec[j]="";items[j].sv=false;savedSig=null;rk[j]=0;paintItem(j);}}
+   renumber();paintRanks();
   }
   for(var k=0;k<n;k++)expand(k,false);var u=undecided(0);expand(u<0?0:u,true);paint();
  });

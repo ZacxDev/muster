@@ -344,9 +344,13 @@ notification about the start.
   of the page's author can press a button.
 - **One item starts one agent, once**: a second press, another tab, the page's
   next version, or a Save sent again after muster stopped halfway all find the
-  first one. New work needs a new item `id`; the same `id` with another brief is
-  refused. An item whose machine refused the start, or never showed it, can be
-  saved again.
+  first one. New work needs a new item `id`; the same `id` with another brief,
+  repository or machine is refused. Only a start that is known to have started
+  nothing (the machine refused it, or was never asked) leaves its item free:
+  press **Approve** again. Any other may be running unseen, so it needs a new
+  `id`.
+- **A Save starts only what you approved since the last one.** It sends every
+  decision again, and an earlier Approve that rides along starts nothing.
 - **If one cannot start** (the machine is off, the most agents already run),
   Save says which and why, and that item is not recorded as approved. Items
   after it wait too; the ones already started and your other decisions are
@@ -354,10 +358,18 @@ notification about the start.
 - **What is recorded.** The decision gets a `start` that only muster writes:
   `{"id": "p7", "decision": "approve", "start": {"confirmed_at": "…", "state":
   "started", "dispatch_id": 12, "host": "my-machine", "repo": "owner/name",
-  "brief_sha256": "…"}}`. `state` is `starting` when the machine had not
-  answered yet. A submit that carries a `start` is refused. An approval without
-  one started nothing: to start it, publish the item with a `start` and approve
-  it again.
+  "brief_sha256": "…"}}`. `state` is what the start has come to when you
+  read it: `started`; `starting`, the machine has not answered yet; `unsure`, it
+  ended with no window seen, so it may or may not have started; or
+  `not_started`. A submit that carries a `start` is refused. An approval without
+  one started nothing.
+- **What you read later.** Your view says beside the item what came of it: an
+  agent was started, the machine hasn't answered, *It may not have started. Look
+  on my-machine before you start it again*, or that nothing was started. The
+  page's screen says the same of each answer. No notification is sent.
+- **While muster is being updated** the release before this one may still take a
+  Save. It saves the Approve and starts nothing. The item then says *You approved
+  this, but nothing was started*; press **Approve** again to start it.
 - **What the agent may do.** It works on its own branch and opens one pull
   request. In the repository the [Lander](lander.md) serves it then asks the
   Lander to land it; anywhere else the merge is yours. It is told never to merge
@@ -366,7 +378,7 @@ notification about the start.
   setting ([permission prompts](mirroring.md#permission-prompts-in-a-spawned-agent)),
   and it counts against the same limits.
 - `brief` is plain text, at most 4 KiB and 200 lines, with no invisible
-  characters; the review's `decisions` must offer `approve`.
+  or unreadable characters; the review's `decisions` must offer `approve`.
 
 #### Ranking
 

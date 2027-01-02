@@ -675,14 +675,13 @@ func (s *Server) pageSubmit(w http.ResponseWriter, r *http.Request, p pageRespon
 	}
 	metrics.PageResponses.WithLabelValues(string(pages.KindSubmit), "recorded").Inc()
 	s.pageResponded(ctx, p, v, resp)
-	if ps.problem != "" {
-		// Some of it stands and is recorded; the rest started nothing.
-		s.pageWriteError(w, http.StatusConflict, ps.problem)
-		return
-	}
 	out := map[string]any{"id": resp.ID}
 	if ps.note != "" {
 		out["note"] = ps.note
+	}
+	if len(ps.left) > 0 {
+		// Not recorded: the page still holds them as unsaved.
+		out["left"] = ps.left
 	}
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	s.writeJSON(w, http.StatusOK, out)
@@ -1545,6 +1544,7 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 		blocksOf := s.pageResponseBlocks(ctx, id, resps)
 		byName := s.pageResponderNames(ctx, resps)
 		for _, x := range resps {
+			x = s.startsNow(ctx, x)
 			blocks, read := blocksOf[x.Version]
 			b.WriteString(pageResponseHTML(x, blocks, read, now, admin, byName[x.ResponderUser], one > 0))
 		}
@@ -2168,6 +2168,9 @@ func (s *Server) handlePageVersionContent(w http.ResponseWriter, r *http.Request
 	opts := s.pageRenderOptions(r.Context(), v)
 	opts.Embeds = s.pageEmbeds(r.Context(), v, false)
 	p, perr := s.ext.Pages.Page(r.Context(), id)
+	if perr == nil {
+		opts.Starts = s.pageStartsNow(r.Context(), v, p)
+	}
 	// A team member's own view of a TEAM's page takes no file yet (0165;
 	// team_pages.go teamPageNoFile refuses the upload too): its file fields
 	// are drawn off, saying so.
