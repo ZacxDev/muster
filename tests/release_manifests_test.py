@@ -157,6 +157,21 @@ class Manifests(unittest.TestCase):
                 self.assertIn(a, r.stderr)
                 self.assertEqual(files, {}, "nothing is written when one asset is missing")
 
+    def test_conflicting_duplicate_refused(self):
+        # The same asset listed twice with two different hashes is ambiguous:
+        # one of them cannot match the released asset, so no manifest may be
+        # written from it.
+        r, files = run(FULL + f"{'ee' * 32}  muster_linux_amd64.tar.gz\n")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("muster_linux_amd64.tar.gz", r.stderr)
+        self.assertEqual(files, {}, "nothing is written when a duplicate conflicts")
+
+    def test_same_hash_duplicate_accepted(self):
+        # A duplicate line that agrees with itself is not ambiguous.
+        r, files = run(FULL + f"{SUMS['muster_linux_amd64.tar.gz']}  muster_linux_amd64.tar.gz\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(SUMS["muster_linux_amd64.tar.gz"], files["muster.rb"])
+
     def test_bad_arguments_refused(self):
         self.assertEqual(run(FULL, version="1.2")[0].returncode, 2)
         self.assertEqual(run(FULL, repo="not a repo")[0].returncode, 2)
