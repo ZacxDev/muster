@@ -91,11 +91,15 @@ func dsnSetsJIT(params map[string]string) bool {
 // 🔴 NOT A STARTUP PARAMETER, as statement_timeout is: a connection pooler refuses a
 // connection over one it was not told of, so adding one breaks installs that work.
 //
+// 🔴 ON THE PgConn, which has no query tracer: a pool connects under the context of
+// whoever asked for a connection, so a traced statement here would be counted, and
+// traced, as the caller's own.
+//
 // A server that refuses the SET (Postgres before 11 has no jit) is used as it is: this
 // makes queries faster, and is nothing muster depends on. A connection that broke is an
 // error.
 func turnJITOff(ctx context.Context, conn *pgx.Conn) error {
-	_, err := conn.Exec(ctx, `SET jit = off`)
+	_, err := conn.PgConn().Exec(ctx, `SET jit = off`).ReadAll()
 	var refused *pgconn.PgError
 	if errors.As(err, &refused) && !conn.IsClosed() {
 		return nil

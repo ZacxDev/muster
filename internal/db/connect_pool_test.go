@@ -4,8 +4,12 @@ import (
 	"context"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ZacxDev/muster/internal/db"
 	"github.com/ZacxDev/muster/internal/dbtest"
@@ -119,5 +123,48 @@ func TestJITStaysOffWhenAConnectionIsReused(t *testing.T) {
 	}
 	if jit1 != "off" || jit2 != "off" {
 		t.Errorf("jit = %s, then %s once reused; want off both times", jit1, jit2)
+	}
+}
+
+// jitTracer counts the statements its pool's tracer sees, and those that set jit.
+type jitTracer struct{ all, jit atomic.Int64 }
+
+func (c *jitTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	c.all.Add(1)
+	if strings.HasPrefix(d.SQL, "SET jit") {
+		c.jit.Add(1)
+	}
+	return ctx
+}
+func (c *jitTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// TestTheTracerDoesNotSeeJITTurnedOff: the statement that sets a new connection up is in
+// no caller's trace or count, though it ran: jit is off on the connection a traced, empty
+// pool opened.
+func TestTheTracerDoesNotSeeJITTurnedOff(t *testing.T) {
+	ctx, cancel := context.WithTimeout(db.AsMigratorForTest(context.Background()), time.Minute)
+	defer cancel()
+	base, err := db.Connect(ctx, dbtest.DSN(t)) // skips, or fails, per MUSTER_TEST_REQUIRE_DB
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer base.Close()
+	tr := &jitTracer{}
+	cfg := base.Config()
+	cfg.ConnConfig.Tracer = tr
+	traced, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatalf("open the traced pool: %v", err)
+	}
+	defer traced.Close()
+	var jit string
+	if err := traced.QueryRow(ctx, `SELECT current_setting('jit')`).Scan(&jit); err != nil {
+		t.Fatalf("read jit: %v", err)
+	}
+	if jit != "off" || tr.all.Load() == 0 {
+		t.Fatalf("control: jit = %s, want off; the tracer saw %d statements, want some", jit, tr.all.Load())
+	}
+	if n := tr.jit.Load(); n != 0 {
+		t.Errorf("the tracer saw jit being set %d times, want none", n)
 	}
 }
