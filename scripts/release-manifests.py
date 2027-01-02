@@ -99,7 +99,10 @@ def read_checksums(path: str) -> dict[str, str]:
                     continue
                 if len(parts) != 2 or not re.fullmatch(r"[0-9a-f]{64}", parts[0]):
                     raise Unusable(f"{path}:{n}: not a sha256sum line: {raw.rstrip()!r}")
-                sums[parts[1].lstrip("*")] = parts[0]
+                asset = parts[1].lstrip("*")
+                if asset in sums and sums[asset] != parts[0]:
+                    raise Unusable(f"{path}:{n}: {asset} is listed twice with different hashes")
+                sums[asset] = parts[0]
     except OSError as e:
         raise Unusable(f"cannot read {path}: {e}") from e
     return sums
