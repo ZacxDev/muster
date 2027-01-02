@@ -160,17 +160,19 @@ func TestATaskThatNeedsNoStartCardBack(t *testing.T) {
 // notification.
 func TestWithTheChiefOffALapsedStartCardIsMustersOwn(t *testing.T) {
 	f := newApprovalFixture(t)
-	id, _ := f.taskStartCard(t, noticeAssigned, "off-1")
+	// Both before the first request: what it started may still read them.
+	pushed := f.pushesSent()
 	prefs := &memChiefPrefs{}
 	f.srv.ext.ChiefPrefs = prefs
+	id, _ := f.taskStartCard(t, noticeAssigned, "off-1")
 	if err := prefs.SetEnabled(context.Background(), f.owner, false); err != nil {
 		t.Fatal(err)
 	}
-	pushed := f.pushesSent()
+	before := pushed()
 	f.ageHold(t, "off-1", "24 hours 1 minute")
 	f.sweepOnce()
 	asks := f.asksAbout(t, id)
-	if len(asks) != 1 || !asks[0].Asker.System || !asks[0].StaysOpen() || pushed() != 0 {
-		t.Fatalf("%d notifications and the cards %+v", pushed(), asks)
+	if len(asks) != 1 || !asks[0].Asker.System || !asks[0].StaysOpen() || pushed() != before {
+		t.Fatalf("%d notifications and the cards %+v", pushed()-before, asks)
 	}
 }
