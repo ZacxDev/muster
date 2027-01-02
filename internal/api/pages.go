@@ -535,6 +535,7 @@ func (s *Server) storePageResponse(ctx context.Context, p pageResponder, v int, 
 	} else {
 		r, err = s.ext.Pages.AddResponse(ctx, p.link, v, component, kind, data, uploadID)
 	}
+	s.phonePagesChanged(owner) // a response is a page's activity
 	return r, owner, err
 }
 
@@ -2226,7 +2227,8 @@ func (s *Server) handlePageRollback(w http.ResponseWriter, r *http.Request) {
 		s.renderPagesList(w, r, http.StatusNotFound, "No such page or version.")
 		return
 	}
-	if _, err := s.ext.Pages.SetCurrent(r.Context(), id, n); err != nil {
+	pg, err := s.ext.Pages.SetCurrent(r.Context(), id, n)
+	if err != nil {
 		if errors.Is(err, pages.ErrNotFound) {
 			s.renderPagesList(w, r, http.StatusNotFound, "No such page or version.")
 			return
@@ -2236,6 +2238,7 @@ func (s *Server) handlePageRollback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.pageLiveWake(id)
+	s.phonePagesChanged(pg.OwnerID)
 	http.Redirect(w, r, pagePath(id), http.StatusSeeOther)
 }
 
@@ -2339,6 +2342,7 @@ func (s *Server) handlePageDelete(w http.ResponseWriter, r *http.Request) {
 		s.renderPageDetail(w, r, id, http.StatusInternalServerError, "The page could not be deleted.", "", "")
 		return
 	}
+	s.phonePagesChanged(requestOwner(ctx))
 	s.logger.Printf("pages: page %d deleted by its owner (%d file row(s); %d object(s) under its prefix)", id, len(files), swept)
 	http.Redirect(w, r, pagesPath, http.StatusSeeOther)
 }

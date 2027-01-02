@@ -71,6 +71,8 @@ var _ statusSender = (*push.Service)(nil)
 type phoneSignals struct {
 	mu sync.Mutex
 	m  map[int64]*phoneSignal
+	// parts is, by owner and phone, the parts each phone asks for (readsParts).
+	parts map[int64]map[int64]phoneInclude
 	// look is what an owner's timer runs, nil until RunPhoneSignals: a server
 	// that does not run it arms nothing.
 	look func(owner int64, arm uint64)
@@ -302,9 +304,10 @@ func (s *Server) signalPhones(ctx context.Context, owner int64, told map[int64]s
 	for id := range told {
 		if _, still := byID[id]; !still {
 			delete(told, id)
+			s.phoneSignals.readsParts(owner, id, 0)
 		}
 	}
-	snap := s.phoneSnapshotFor(pctx)
+	snap := s.phoneSnapshotFor(pctx, s.phoneSignals.partsOf(owner, 0))
 	for _, sub := range phones {
 		d, still := byID[sub.DeviceID]
 		if !still {
@@ -313,7 +316,7 @@ func (s *Server) signalPhones(ctx context.Context, owner int64, told map[int64]s
 		if held := s.takePhoneRead(owner, d.ID); held != "" && held != told[d.ID] {
 			delete(told, d.ID)
 		}
-		digest := snap.view(d).signalDigest()
+		digest := snap.view(d, s.phoneSignals.partsOf(owner, d.ID)).signalDigest()
 		if told[d.ID] == digest {
 			continue
 		}
@@ -323,7 +326,7 @@ func (s *Server) signalPhones(ctx context.Context, owner int64, told map[int64]s
 			failed = true
 		}
 	}
-	return phoneSignalEvery, failed || snap.partial
+	return phoneSignalEvery, failed || snap.partial || snap.more.partial
 }
 
 // signalMembers is whether owner is a team, and its operators and managers. A

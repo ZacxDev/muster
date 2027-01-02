@@ -144,6 +144,7 @@ func (s *Server) startWaits(ctx context.Context, chief agents.Agent, in agentDis
 	if n, ok := s.ownersTaskIf(ctx, chief, in.TaskID > 0, in.TaskID); ok && in.TaskID > 0 {
 		s.recordTaskRouted(ctx, n, agentDispatchTool)
 	}
+	s.phoneWorkChanged(owner)
 	s.logger.Printf("agent_dispatch: a start for user %d waits for a free slot", owner)
 	out := map[string]any{"waiting": true, "next": startNext}
 	if b != nil {
@@ -307,6 +308,7 @@ func (s *Server) endWaitingStart(ctx context.Context, st agents.SleepStore, w ag
 	if ended, err := st.FinishWaiting(ctx, w.ID, started, detail); err != nil || !ended {
 		return
 	}
+	s.phoneWorkChanged(w.OwnerID)
 	s.logger.Printf("agent-wake: a start of user %d that waited for a slot: started %v", w.OwnerID, started)
 	if w.Kind != agents.WaitingDispatch {
 		return
@@ -342,6 +344,7 @@ func (s *Server) autostartWaits(ctx context.Context, p plugins.Plugin, task int6
 		s.logger.Printf("auto-start: task %d: keep a start that must wait: %v", task, err)
 		return false
 	}
+	s.phoneWorkChanged(requestOwner(ctx))
 	s.logger.Printf("auto-start: task %d of plugin %d waits for a free slot", task, p.ID)
 	if b != nil {
 		s.tellSlotsBusy(ctx, *b)
@@ -430,31 +433,54 @@ func (s *Server) endBusySpell(ctx context.Context, st agents.SleepStore) {
 	}
 }
 
-// waitingStarts is ctx's principal's starts that wait for a slot, oldest first.
-func (s *Server) waitingStarts(ctx context.Context) []ui.WaitingStart {
+// waitingStartRow is a start that waits for a slot: its task (0 for none) and its
+// brief.
+type waitingStartRow struct {
+	agents.Waiting
+	task   int64
+	prompt string
+}
+
+// waitingStartRows is ctx's principal's starts that wait for a slot, oldest
+// first: what their chief's page and a phone's summary list.
+func (s *Server) waitingStartRows(ctx context.Context) ([]waitingStartRow, error) {
 	st := s.sleepStore()
 	if st == nil {
-		return nil
+		return nil, nil
 	}
 	list, err := st.WaitingWakes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []waitingStartRow
+	for _, w := range list {
+		if w.Kind != agents.WaitingDispatch && w.Kind != agents.WaitingAutostart || w.OwnerID != requestOwner(ctx) {
+			continue
+		}
+		r := waitingStartRow{Waiting: w}
+		if call, err := waitingPayload[waitingDispatch](w); err == nil && w.Kind == agents.WaitingDispatch {
+			r.task, r.prompt = call.In.TaskID, call.In.Prompt
+		}
+		if call, err := waitingPayload[waitingAutostart](w); err == nil && w.Kind == agents.WaitingAutostart {
+			r.task = call.Task
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+// waitingStarts is waitingStartRows as their owner's chief's page draws them.
+func (s *Server) waitingStarts(ctx context.Context) []ui.WaitingStart {
+	list, err := s.waitingStartRows(ctx)
 	if err != nil {
 		s.logger.Printf("chief slots: read the starts that wait: %v", err)
 		return nil
 	}
 	var out []ui.WaitingStart
 	for _, w := range list {
-		if w.Kind != agents.WaitingDispatch && w.Kind != agents.WaitingAutostart || w.OwnerID != requestOwner(ctx) {
-			continue
-		}
-		task, what := int64(0), "A new agent"
-		if call, err := waitingPayload[waitingDispatch](w); err == nil && w.Kind == agents.WaitingDispatch {
-			task = call.In.TaskID
-			if line := firstNonEmptyLine(call.In.Prompt); line != "" {
-				what = "A new agent: " + truncate(line, 100)
-			}
-		}
-		if call, err := waitingPayload[waitingAutostart](w); err == nil && w.Kind == agents.WaitingAutostart {
-			task = call.Task
+		task, what := w.task, "A new agent"
+		if line := firstNonEmptyLine(w.prompt); line != "" {
+			what = "A new agent: " + truncate(line, 100)
 		}
 		if task > 0 {
 			what = "An agent for task #" + strconv.FormatInt(task, 10)
@@ -472,6 +498,7 @@ func (s *Server) waitingStarts(ctx context.Context) []ui.WaitingStart {
 func (s *Server) withdrawStart(ctx context.Context, st agents.SleepStore, id int64) bool {
 	// One write: a pass that is making it right now keeps it.
 	ended, err := st.WithdrawWaiting(ctx, id, "taken back")
+	s.phoneWorkChanged(requestOwner(ctx))
 	return err == nil && ended
 }
 

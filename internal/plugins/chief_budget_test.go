@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/dbtest"
 )
@@ -85,6 +86,13 @@ func TestTheChiefsBudgetCountsItsOwnLedger(t *testing.T) {
 			}
 			want := ChiefBudget{Live: 2, LiveCap: MaxChiefLiveAgents, Today: 4, DailyCap: MaxChiefDispatchesPerDay,
 				LiveAgents: []ChiefLiveAgent{{ID: &agentID, Name: &agentName, Task: 810, Target: "pod/gateway"}, {Task: 812}}}
+			// When each entry began is read too, and is not in what the chief is shown.
+			for i := range got.LiveAgents {
+				if got.LiveAgents[i].Since.IsZero() {
+					t.Errorf("entry %d has no start", i)
+				}
+				got.LiveAgents[i].Since = time.Time{}
+			}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("budget\n got %s\nwant %s", budgetString(got), budgetString(want))
 			}

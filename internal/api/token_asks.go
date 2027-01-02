@@ -323,6 +323,7 @@ func (s *Server) tokenPageWrite(w http.ResponseWriter, r *http.Request, id int64
 		s.writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "the page could not be published"})
 		return
 	}
+	s.phonePagesChanged(pg.OwnerID)
 	s.writeJSON(w, http.StatusCreated, withPageNotes(map[string]any{"page_id": pg.ID, "version": v.Version, "title": pg.Title,
 		"size": pageSizeLine(size)}, blocks))
 }
