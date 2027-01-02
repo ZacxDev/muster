@@ -147,6 +147,37 @@ wait_for() {
   fail "/healthz never matched $1 within 120s; last: $body (the pane and ccd's log are above)"
 }
 
+# stop_cli: end the entrypoint ($ep) and its tmux server, and return only once they and
+# everything they started are gone; fails naming what is left after 60s.
+#
+# 🔴 THE SIGNALS ALONE DO NOT STOP THE CLI. It gets a hangup when its terminal goes, and
+# about half a second later, as it exits, it reads .claude.json, writes a copy and renames
+# it into place. A `ccd seed` that lands between that read and that rename is undone. So
+# nothing may touch a CLI's config before its process is gone. (A zombie is: it has exited.)
+stop_cli() {
+  local pid i state server pids=("$ep") left=()
+  server="$(tmux display-message -p '#{pid}' 2>/dev/null || true)"
+  [[ -z "$server" ]] || pids+=("$server")
+  for ((i = 0; i < ${#pids[@]}; i++)); do # grows as it goes: children of children
+    while read -r pid; do pids+=("$pid"); done < <(pgrep -P "${pids[i]}" || true)
+  done
+  kill "$ep" 2>/dev/null || true
+  tmux kill-server 2>/dev/null || true
+  local deadline=$((SECONDS + 60))
+  while :; do
+    left=()
+    for pid in "${pids[@]}"; do
+      state="$(awk '$1 == "State:" { print $2 }' "/proc/$pid/status" 2>/dev/null || true)"
+      [[ -z "$state" || "$state" == Z ]] || left+=("$pid")
+    done
+    (( ${#left[@]} > 0 )) || return 0
+    (( SECONDS < deadline )) || break
+    sleep 0.1
+  done
+  ps -o pid,stat,etime,args -p "$(IFS=,; echo "${left[*]}")" >&2 || true
+  fail "the stopped session's processes are still running after 60s: ${left[*]} (listed above)"
+}
+
 # 0. The VOLUME at /data, as an agent's pod has one. 🔴 The smoke refuses to run
 # without it: with no volume mounted, /data is the image's own uid-1000
 # directories and the first-start ownership bug below cannot happen, so a pass
@@ -214,8 +245,7 @@ if [[ "$CC_SMOKE_VOLUME" == legacy-resume ]]; then
     fail "the CLI's argv neither resumes nor continues: $argv"
   fi
   echo "cc-smoke: legacy volume with a transcript: replaced the root-owned /data/workspace and resumed (${resumed:---continue}): $argv"
-  kill "$ep" 2>/dev/null || true
-  tmux kill-server 2>/dev/null || true
+  stop_cli
   echo "cc-smoke: PASS"
   exit 0
 fi
@@ -274,8 +304,7 @@ case "$CC_SMOKE_VOLUME" in
       || fail "ccd did not say it replaced the root-owned /data/workspace: $(cat /tmp/cc-entrypoint.log)" ;;
 esac
 echo "cc-smoke: first start with a repository on the $CC_SMOKE_VOLUME volume: checked out in $ws; the real CLI runs in it and applied its project settings"
-kill "$ep" 2>/dev/null || true
-tmux kill-server 2>/dev/null || true
+stop_cli
 # Steps 1-10 run with the operator's own (empty) git configuration: step 9
 # asserts connect-git wrote no url.* routing.
 unset GIT_CONFIG_GLOBAL
@@ -334,8 +363,7 @@ echo "cc-smoke: the in-pod restart removed env and apiKeyHelper planted since th
 ccd seed --check --config-dir "$CLAUDE_CONFIG_DIR" --workspace "$CCD_WORKSPACE" \
   --settings-template /etc/ccd/settings.json || fail "seeded config has the wrong shape"
 
-kill "$ep" 2>/dev/null || true
-tmux kill-server 2>/dev/null || true
+stop_cli
 
 # 7. Each refused variable, with a FAKE value, alone. `timeout` bounds the case
 # where the refusal is missing and the entrypoint goes on to serve; a separate
@@ -470,8 +498,7 @@ wait_for '200 {*"state":"failed"*'
 [[ "$body" == *'could not be cloned'* ]] || fail "the failed checkout does not say why: $body"
 if tmux has-session -t cc 2>/dev/null; then fail "a CLI session was started without the checkout"; fi
 echo "cc-smoke: an unclonable repository keeps the CLI stopped and /healthz 200"
-kill "$ep" 2>/dev/null || true
-tmux kill-server 2>/dev/null || true
+stop_cli
 unset GIT_CONFIG_GLOBAL
 
 # 13. opencode lanes (cmd/ccd/opencode.go): the pinned binary is on PATH, and
