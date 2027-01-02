@@ -60,6 +60,10 @@ func connectDB(ctx context.Context, dsn string, logger *log.Logger, stopOnRefuse
 		if stopOnRefusedLogin && isLoginRefused(err) {
 			return nil, err
 		}
+		// The pooler's mode is configuration: it does not heal in the window.
+		if errors.Is(err, db.ErrSessionSettingsLost) {
+			return nil, err
+		}
 		if time.Now().Add(dbConnectInterval).After(deadline) {
 			return nil, fmt.Errorf("%w (gave up after %d attempts over %s)", err, attempt, dbConnectBudget)
 		}
