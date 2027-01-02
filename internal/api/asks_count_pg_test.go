@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/chiefnudge"
 	"github.com/ZacxDev/muster/internal/dbtest"
+	"github.com/ZacxDev/muster/internal/lander"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/sessionstate"
 	"github.com/ZacxDev/muster/internal/ui"
@@ -166,6 +168,106 @@ func TestAPairingRequestIsNotADraft(t *testing.T) {
 	}
 }
 
+// openCounts is what every surface says is open, by surface, and the rows the
+// sidebar's Asks tab lists.
+func (f *attnFixture) openCounts(t *testing.T) (map[string]string, []string) {
+	t.Helper()
+	one := func(re, body string) string {
+		m := regexp.MustCompile(re).FindStringSubmatch(body)
+		if m == nil {
+			return "none"
+		}
+		return m[1]
+	}
+	badge := one(`data-testid="attention-badge" data-count="(\d+)"`, f.page(t, ui.AttentionBadgePath))
+	menu := one(`id="nav-waiting-badge" data-nav-waiting="" data-count="(\d+)"`, f.page(t, ui.NavWaitingPath))
+	return map[string]string{
+		"header": one(`data-asks-open-count aria-live="polite">(\d+) open<`, f.page(t, "/asks")),
+		"tab":    badge, "menu": menu,
+	}, navAskKeys(f.page(t, ui.NavAsksPath))
+}
+
+// noNotices removes the operator's notices, now and after the test.
+func (f *attnFixture) noNotices(t *testing.T) {
+	t.Helper()
+	clean := func() {
+		if _, err := f.pool.Exec(authz.System(context.Background()), `DELETE FROM attention_asks WHERE owner_id = $1 AND kind = 'notice'`, authz.OperatorUserID); err != nil {
+			t.Error(err)
+		}
+	}
+	clean()
+	t.Cleanup(clean)
+}
+
+// TestOnlyWhatTheOwnerCanSettleIsCounted: a session judged to have stopped
+// asking nothing, and the Lander's report of what was let through, are cards on
+// the Asks page marked as not counted, and are in no count and not in the
+// sidebar's tab. A session that asks, one nothing judged, and the Lander's
+// question about a change are in all of them. RED before: 5 everywhere.
+func TestOnlyWhatTheOwnerCanSettleIsCounted(t *testing.T) {
+	f := newAttnFixture(t)
+	f.setWindows(mirror.StatusIdle)
+	f.noNotices(t)
+	eps := sessionstate.NewPG(f.pool)
+	f.srv.ext.Episodes = eps
+	t.Cleanup(func() {
+		_, _ = f.pool.Exec(authz.System(context.Background()), `DELETE FROM session_episodes WHERE owner_id = $1`, authz.OperatorUserID)
+	})
+	octx := f.srv.attentionPrincipal(context.Background(), authz.OperatorUserID)
+	stop := func(key, state string, judged, asked bool) string {
+		t.Helper()
+		ep, ok, err := eps.Open(octx, sessionstate.Episode{Kind: sessionstate.KindMirror, Key: key, Host: "ws", TmuxSession: "main", Window: "@9",
+			State: state, StreakKey: "since:1", Asked: true})
+		if err != nil || !ok {
+			t.Fatalf("open %s: %v %v", key, ok, err)
+		}
+		if judged {
+			if err := eps.SetClassification(octx, ep.ID, "since:1", sessionstate.Classification{Label: "neither"}, asked); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return episodeKey(ep.ID)
+	}
+	stalled := stop("judged-idle", sessionstate.StateStalled, true, false)
+	asks := stop("judged-asking", sessionstate.StateNeedsYou, true, true)
+	unjudged := stop("nobody-judged", sessionstate.StateStalled, false, true)
+	voice := landerVoice{f.srv}
+	for _, e := range []lander.Event{{Kind: lander.EventLet, Key: "let:allow_gate:5:1", Text: "let through"}, {Kind: lander.EventOwner, Key: "owner:5:1", Text: "needs you"}} {
+		if err := voice.TellOwner(octx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	notice := map[string]string{}
+	open, err := f.attn.Open(octx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range open {
+		notice[a.Question] = attentionAskKey(a.ID)
+	}
+
+	counts, rows := f.openCounts(t)
+	for where, n := range counts {
+		if n != "3" {
+			t.Errorf("the %s says %s, want 3", where, n)
+		}
+	}
+	slices.Sort(rows)
+	want := []string{asks, unjudged, notice["needs you"]}
+	slices.Sort(want)
+	if !slices.Equal(rows, want) {
+		t.Errorf("the sidebar's tab lists %v, want %v", rows, want)
+	}
+	// Every one is on the page; the script's own count skips the marked.
+	list := askList(f.page(t, "/asks"))
+	for key, uncounted := range map[string]bool{stalled: true, notice["let through"]: true, asks: false, unjudged: false, notice["needs you"]: false} {
+		tag := regexp.MustCompile(`<li id="` + key + `"[^>]*>`).FindString(list)
+		if tag == "" || strings.Contains(tag, "data-asks-uncounted") != uncounted {
+			t.Errorf("%s: want uncounted %v: %q", key, uncounted, tag)
+		}
+	}
+}
+
 // TestABlockedAgentThatIsAlsoStalledIsOneCard (audit of #787, the gap it
 // left): with session state on (MUSTER_SESSION_STATE=1, as production runs) an
 // agent blocked at a permission prompt that is ALSO an open stalled episode,
@@ -183,7 +285,7 @@ func TestABlockedAgentThatIsAlsoStalledIsOneCard(t *testing.T) {
 	})
 	octx := f.srv.attentionPrincipal(context.Background(), authz.OperatorUserID)
 	ep, claimed, err := eps.Open(octx, sessionstate.Episode{Kind: sessionstate.KindAgent, Key: chiefnudge.AgentKey(f.op.ID, 0), AgentID: f.op.ID,
-		State: sessionstate.StateStalled})
+		State: sessionstate.StateStalled, Asked: true})
 	if err != nil || !claimed {
 		t.Fatalf("open the stalled episode: %v %v", claimed, err)
 	}

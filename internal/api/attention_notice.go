@@ -165,6 +165,7 @@ func noticeItem(a attention.Ask, ds map[int64]chiefnudge.Decision, hosts []mirro
 	it := attentionItem{Key: key, Kind: attentionKindNotice, fromLander: a.Asker.System && a.Asker.Label == landerNoticeLabel, Source: shownAskLabel(a), OfficerID: officerAskID(a), Text: a.Question, Since: a.CreatedAt,
 		Link: attentionPath + "#" + key, AskID: a.ID, systemAsk: true, owner: a.Owner, toChief: a.ToChief,
 		Why: a.Why, Context: a.Context, refs: a.Refs}
+	it.report = it.fromLander && a.SubjectKey == landerAboutLet
 	if it.Source == "" {
 		it.Source = chiefNudgeAskLabel
 	}

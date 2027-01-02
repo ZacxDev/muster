@@ -601,7 +601,8 @@ happened meanwhile. And one when a change has waited a day for the
 same thing; the session that asked is told of that too, and at once when its change is
 held.
 
-You get a notice when a change needs you, when a commit reaches main without the
+You get a notice when a change needs you (it stays until that change no longer
+does, then closes by itself), when a commit reaches main without the
 Lander, when the rule on main is missing, off, weaker, or edited (once for each
 edit), and when the Lander is stopped or set to practise, wherever that was done. Once
 it has ever been on, this goes on **while it is stopped or practising too**, and

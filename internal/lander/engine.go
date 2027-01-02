@@ -52,6 +52,9 @@ type Teller interface {
 	TellAsker(ctx context.Context, c Change) error
 	// TellWait tells whoever asked that c waits (WaitHeld, WaitsLong).
 	TellWait(ctx context.Context, c Change, what string) error
+	// SettleOwner takes back every question to the owner about a change that
+	// is not one of needs: it landed, ended, or was decided.
+	SettleOwner(ctx context.Context, needs []int64) error
 }
 
 // The engine's clocks.
@@ -1230,7 +1233,19 @@ func (p *pass) tell(ctx context.Context) error {
 		}
 		errs = append(errs, p.Store.SetEventTold(ctx, p.l, ev.ID, p.Now()))
 	}
-	return errors.Join(errs...)
+	// Read last, so a question filed just now about a change decided meanwhile
+	// goes too. 🔴 A FAILED READ TAKES NOTHING BACK.
+	live, err := p.Store.Changes(ctx)
+	if err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	var needs []int64
+	for _, c := range live {
+		if c.State == NeedsOwner {
+			needs = append(needs, c.ID)
+		}
+	}
+	return errors.Join(append(errs, p.Tell.SettleOwner(ctx, needs))...)
 }
 
 // publish rewrites the scoreboard once per finished week, and when the owner

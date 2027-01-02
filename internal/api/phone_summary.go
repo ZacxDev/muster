@@ -276,7 +276,7 @@ func (s *Server) buildPhoneSnapshot(ctx context.Context) phoneSnapshot {
 			s.logger.Printf("phone summary: what waits: %v", err)
 			out.partial = true
 		} else {
-			out.counts.NeedsYou = n(asksPendingOf(ctx, page, len(eps)))
+			out.counts.NeedsYou = n(asksPendingOf(ctx, page, len(episodesCounted(eps))))
 		}
 		viewer := requestOwner(ctx)
 		for _, it := range asksCounted(ctx, page) {

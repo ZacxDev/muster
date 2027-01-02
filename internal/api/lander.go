@@ -172,15 +172,24 @@ type landerVoice struct{ s *Server }
 
 // TellOwner files a notice on the owner's Asks page. It is pushed when
 // something is wrong or needs them, a reviewer's refused sign-in too; a slow
-// reviewer is only listed.
+// reviewer is only listed. A question about a change has no deadline: it stays
+// until SettleOwner takes it back, or a newer one about the change replaces it.
 func (v landerVoice) TellOwner(ctx context.Context, e lander.Event) error {
 	s := v.s
 	if s.ext.Attention == nil {
 		s.logger.Printf("lander: its owner should know, and this server has no attention store: %s", e.Text)
 		return nil
 	}
-	a, err := s.ext.Attention.Create(s.attentionPrincipal(ctx, authz.OperatorUserID), attention.New{
-		Asker: attention.Asker{System: true, Label: landerNoticeLabel}, Question: e.Text, Notice: true})
+	n := attention.New{Asker: attention.Asker{System: true, Label: landerNoticeLabel}, Question: e.Text, Notice: true}
+	if id := e.Change(); id > 0 {
+		n.SubjectKey, n.StaysOpen = landerAbout(id), true
+		if err := v.takeBack(ctx, func(about string) bool { return about == n.SubjectKey }); err != nil {
+			return err
+		}
+	} else if e.Kind == lander.EventLet {
+		n.SubjectKey = landerAboutLet
+	}
+	a, err := s.ext.Attention.Create(s.attentionPrincipal(ctx, authz.OperatorUserID), n)
 	if err != nil {
 		return err
 	}
@@ -190,6 +199,45 @@ func (v landerVoice) TellOwner(ctx context.Context, e lander.Event) error {
 	}
 	s.askFiled(a)
 	return nil
+}
+
+// What a Lander's notice is about (attention.New.SubjectKey).
+const (
+	landerAboutChange = "lander:change:" // and the change's id: it waits for the owner
+	landerAboutLet    = "lander:let"     // what was let through: a report
+)
+
+func landerAbout(change int64) string { return landerAboutChange + strconv.FormatInt(change, 10) }
+
+// SettleOwner closes the questions about changes that no longer need the owner.
+func (v landerVoice) SettleOwner(ctx context.Context, needs []int64) error {
+	if v.s.ext.Attention == nil {
+		return nil
+	}
+	return v.takeBack(ctx, func(about string) bool {
+		return !slices.ContainsFunc(needs, func(id int64) bool { return about == landerAbout(id) })
+	})
+}
+
+// takeBack closes the Lander's open questions whose SubjectKey over picks. Its
+// other notices, and one from before questions named their change, are left.
+func (v landerVoice) takeBack(ctx context.Context, over func(about string) bool) error {
+	octx := v.s.attentionPrincipal(ctx, authz.OperatorUserID)
+	open, err := v.s.ext.Attention.Open(octx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, a := range open {
+		if a.Owner != authz.OperatorUserID || a.Kind != attention.KindNotice || !a.Asker.System || a.Asker.Label != landerNoticeLabel ||
+			!strings.HasPrefix(a.SubjectKey, landerAboutChange) || !over(a.SubjectKey) {
+			continue
+		}
+		if _, err := v.s.cancelAsk(attention.WithCancelActor(octx, attention.CancelledBySystem), a.ID); err != nil && !errors.Is(err, attention.ErrNotOpen) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // TellAsker tells the session that asked how its change ended. A change asked

@@ -1129,9 +1129,9 @@ func (s *Server) askListHTML(ctx context.Context, items []attentionItem, rd asks
 // asks_count.go) over the same items — the drafts in, the watched team asks
 // out — the number every other surface shows.
 func (s *Server) askFeedNow(ctx context.Context, items []attentionItem, rd asksRead, now time.Time) (string, int) {
-	page, rows, n := s.asksPage(ctx, items, rd, now)
+	page, rows, n, waits := s.asksPage(ctx, items, rd, now)
 	out, _ := askFeedHTML(page, rows, n, now)
-	return out, asksPendingOf(ctx, page, n)
+	return out, asksPendingOf(ctx, page, waits)
 }
 
 // pageAttentionItems is items as the Asks list draws them: with session state
@@ -1335,7 +1335,12 @@ func episodeRowsListHTML(rows []episodeRow, err error, now time.Time) string {
 		if r.wait != nil {
 			line = attentionWaitLineHTML(*r.wait)
 		}
-		b.WriteString(episodeCardHTML(r.key, r.state, r.who, cls, quiet, line, r.opened, now, r.act))
+		card := episodeCardHTML(r.key, r.state, r.who, cls, quiet, line, r.opened, now, r.act)
+		if r.marked() {
+			// Listed, not counted: the feed's script counts the cards too.
+			card = strings.Replace(card, ` data-attention-episode `, ` data-attention-episode`+asksUncountedAttr+` `, 1)
+		}
+		b.WriteString(card)
 	}
 	b.WriteString("</ul>\n")
 	return b.String()

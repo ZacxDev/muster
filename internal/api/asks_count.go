@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/focus"
+	"github.com/ZacxDev/muster/internal/sessionstate"
 )
 
 // THE ONE OPEN COUNT. Four surfaces say how much waits on the reader — the ☰
@@ -21,24 +22,47 @@ import (
 // agree over one state.
 //
 // 🔴 AND THE ONE OPEN SET: the sidebar's Asks tab LISTS what this counts
-// (nav_asks.go) — its items are asksCounted's and its stalled rows asksPage's,
-// the very ones asksPendingOf counts — so the tab's list and its badge cannot
-// disagree, and no second "what may this reader see" rule exists for the list
-// (TestTheAsksTabListsWhatTheCountCounts).
+// (nav_asks.go) — its items are asksCounted's and its session rows
+// episodesCounted's, the very ones asksPendingOf counts — so the tab's list and
+// its badge cannot disagree, and no second "what may this reader see" rule
+// exists for the list (TestTheAsksTabListsWhatTheCountCounts).
+//
+// 🔴 IT COUNTS WHAT ONLY THE READER CAN SETTLE, STILL OPEN. A session that
+// stopped and asked nothing (episodeRow.marked) and a notice that only reports
+// (attentionItem.report) are listed on the Asks page and never counted.
 
 // asksCounted is THE ONE OPEN SET's items: the Asks page's items (pageItems,
-// asksPage's) without the asks the reader only watches (waitingOnReader) and
-// without a draft's request counted beside its draft (uncountedRequests).
+// asksPage's) without the asks the reader only watches (waitingOnReader),
+// without a draft's request counted beside its draft (uncountedRequests) and
+// without the notices that only report (attentionItem.report).
 // asksPendingOf counts them; the sidebar's Asks tab lists them.
 func asksCounted(ctx context.Context, pageItems []attentionItem) []attentionItem {
-	return waitingOnReader(ctx, uncountedRequests(pageItems))
+	return slices.DeleteFunc(waitingOnReader(ctx, uncountedRequests(pageItems)), func(it attentionItem) bool { return it.report })
+}
+
+// marked reports whether r is a stop that only marks its session in the list:
+// stalled, and judged as asking nothing. 🔴 THE PUSH'S OWN RULE (stallMarkOnly):
+// a stop nothing judged counts as asking, so it stays in the count.
+func (r episodeRow) marked() bool {
+	return stallMarkOnly(r.ep.State == sessionstate.StateStalled, r.ep.Waiting, episodeAsked(r.ep))
+}
+
+// episodesCounted is THE ONE OPEN SET's session rows: eps without the marked.
+func episodesCounted(eps []episodeRow) []episodeRow {
+	out := make([]episodeRow, 0, len(eps))
+	for _, r := range eps {
+		if !r.marked() {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // asksPendingOf is how many things wait on ctx's reader, over ONE read: the
 // Asks page's items (pageAttentionItems — a waiting window session state
 // covers is one of its stalled rows instead), reply drafts included, without
 // the asks the reader only watches (waitingOnReader), plus session state's
-// stalled rows (episodes: episodeRowsHTML's count). A session's request to
+// rows that ask (episodes: how many episodesCounted keeps). A session's request to
 // decide a draft is the draft's own card, so it is not counted beside the
 // draft (uncountedRequests).
 func asksPendingOf(ctx context.Context, pageItems []attentionItem, episodes int) int {
@@ -51,31 +75,32 @@ func asksPendingOf(ctx context.Context, pageItems []attentionItem, episodes int)
 func (s *Server) asksPendingCount(ctx context.Context) (int, error) {
 	rd := s.readAsks(ctx)
 	items, err := s.attentionItemsWith(ctx, rd.hosts, rd.waiting)
-	page, _, n := s.asksPage(ctx, items, rd, s.now())
-	return asksPendingOf(ctx, page, n), err
+	page, _, _, waits := s.asksPage(ctx, items, rd, s.now())
+	return asksPendingOf(ctx, page, waits), err
 }
 
 // asksPage is the Asks page's items — what the Open feed and the drafts draw
 // and THE ONE OPEN COUNT counts: pageAttentionItems, and an agent of the
 // reader's blocked on a permission prompt (approvalItems) — and session
-// state's stalled / waiting rows (rows, n of them). One function for the feed
+// state's stalled / waiting rows (rows, n of them, waits of which are counted:
+// episodesCounted). One function for the feed
 // (askFeedNow) and the count (asksPendingCount), so they cannot disagree.
 //
 // 🔴 ONE BLOCKED AGENT IS ONE CARD: an agent that has an approval card is not
 // also a stalled row (episodeRowsHTMLExcept), though session state holds an
 // episode for it — the approval card is the more specific of the two (it says
 // the agent waits on a prompt). Counted twice before (audit of #787).
-func (s *Server) asksPage(ctx context.Context, items []attentionItem, rd asksRead, now time.Time) (page []attentionItem, rows string, n int) {
+func (s *Server) asksPage(ctx context.Context, items []attentionItem, rd asksRead, now time.Time) (page []attentionItem, rows string, n, waits int) {
 	page, eps, err := s.asksPageRows(ctx, items, rd)
 	if err != nil {
 		s.logger.Printf("attention: episodes: %v", err)
 	}
-	return page, episodeRowsListHTML(eps, err, now), len(eps)
+	return page, episodeRowsListHTML(eps, err, now), len(eps), len(episodesCounted(eps))
 }
 
 // asksPageRows is asksPage before its stalled rows are drawn: the items, the
 // rows themselves (episodeRowsExcept), and the rows' read error. The sidebar's
-// Asks tab lists exactly these (nav_asks.go).
+// Asks tab lists those of them that are counted (nav_asks.go).
 func (s *Server) asksPageRows(ctx context.Context, items []attentionItem, rd asksRead) (page []attentionItem, eps []episodeRow, err error) {
 	approvals := s.approvalItems(ctx, items)
 	carded := make(map[int64]bool, len(approvals))
