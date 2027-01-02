@@ -535,6 +535,11 @@ no allowance and a second or less. A Codex or a Claude that does not keep to it 
   is not set up on that machine yet; anything else when nothing was reviewed because of a
   problem. If it is stopped in the middle, it gives the
   review back, and the next run does it.
+- **One reviewer's trouble does not stop the other, or itself for long.** While one still
+  works, the other asks again for what is due: every minute when there was nothing, and after
+  a failure in 1 minute, then 2, 4, 8 and 10 (10 at once when its sign-in or its allowance is
+  the reason). The run ends when neither has anything to do. A download that breaks off is
+  made again up to three times, after 5, 15 and 45 seconds, before it counts as a failure.
 - **Some reviews are of changes whose own tests then fail**, since the two go on side by
   side. Each uses some of the two subscriptions' allowance. Nobody is asked about a change
   whose tests have failed already, have not begun, or ended without an answer, nor about a
