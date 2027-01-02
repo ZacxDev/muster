@@ -120,6 +120,8 @@ type Objects struct {
 	FailCleanup error
 	// incomplete counts the initiated, unfinished multipart uploads per key.
 	incomplete map[string]int
+	// multiparts counts every multipart upload initiated (Multiparts).
+	multiparts int
 	// FailPut, when set, is what Put answers.
 	FailPut error
 	// FailDelete, when set, fails every Delete and DeletePrefix.
@@ -165,6 +167,7 @@ func (o *Objects) Put(ctx context.Context, key string, r io.Reader, size int64, 
 		o.incomplete = map[string]int{}
 	}
 	o.incomplete[key]++
+	o.multiparts++
 	o.mu.Unlock()
 	var data []byte
 	buf := make([]byte, uploads.PartSize)
@@ -222,6 +225,14 @@ func (o *Objects) store(key string, data []byte, ct string, size int64) {
 	o.objs[key] = data
 	o.Types[key] = ct
 	o.Sizes[key] = size
+}
+
+// Multiparts is how many multipart uploads were initiated, whatever became of
+// them: a test that none is left says nothing unless there was one.
+func (o *Objects) Multiparts() int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.multiparts
 }
 
 // Incomplete lists the keys with a multipart upload initiated and neither
