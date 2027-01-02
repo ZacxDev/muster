@@ -149,6 +149,18 @@ mode by then (status `shadow`, nothing sent). Watch it, then **Switch to
 Live**: its escalations then ask you (and whoever you picked) at once, and
 its drafts follow the ordinary path.
 
+<a id="what-a-trial-run-holds-back"></a>**What a trial run holds back.** While
+it is on a trial run, its page says how many problems it recorded without
+asking you (*12 problems held back*). One that stays untouched for **14 days
+expires** (`builtin.HeldBackExpireAfter`, as long as an
+[unanswered question](#asks-nobody-answers-expired-at-14-days-asked-again-once)
+is kept): it is closed (`done`, `no_action`), you are told nothing, and its
+summary opens with *Expired after 14 days: this officer was on a trial run…*,
+with what the officer reported kept under it. Only an escalation that reached
+nobody expires, and only while its officer is still on a trial run: once you
+switch it to live, nothing it escalated expires this way, the problems it held
+back before included.
+
 ### Host full context
 
 An officer that runs on one of your machines starts lean: muster's tools

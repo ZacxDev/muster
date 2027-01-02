@@ -143,7 +143,8 @@ func (s *Server) RunOfficerAttentionSweep(ctx context.Context, interval time.Dur
 // every HELD draft.refused item whose officer is back under the bound is
 // delivered (promoteHeldRefusals), and every read-back its plugin will not
 // answer is answered unknown (sweepReadbacks), and the post-metric reads
-// are filed and the overdue ones settled missing (sweepPostMetrics). Last,
+// are filed and the overdue ones settled missing (sweepPostMetrics), and
+// what a trial run held back for 14 days is closed (expireHeldBack). Last,
 // every item escalated and unanswered for 14 days lapses (lapseOfficerItem).
 func (s *Server) SweepOfficerAttention(ctx context.Context) {
 	if s.officerStore == nil {
@@ -157,6 +158,12 @@ func (s *Server) SweepOfficerAttention(ctx context.Context) {
 	// Post-metric reads to file and to settle missing (plugin_post_metrics.go):
 	// likewise with or without the attention store.
 	s.sweepPostMetrics(ctx, sys)
+	lapse := s.officerLapseDue()
+	// What a trial run held back for 14 days expires, silently
+	// (builtin.ExpireHeldBack): likewise with or without the attention store.
+	if lapse {
+		s.expireHeldBack(sys)
+	}
 	if s.ext.Attention == nil {
 		return
 	}
@@ -176,7 +183,7 @@ func (s *Server) SweepOfficerAttention(ctx context.Context) {
 	// read every officerLapseEvery.
 	// At most officerLapsesPerOwner of one owner's items lapse in one read,
 	// so a backlog is spread across reads, never handed back at once.
-	if s.officerLapseDue() {
+	if lapse {
 		pageThrough(func(after int64) ([]builtin.LapseCandidate, error) {
 			return s.officerStore.LapseDue(sys, s.officerNow(), after, officerAttentionBatch)
 		}, func(c builtin.LapseCandidate) int64 { return c.Item },
