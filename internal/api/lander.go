@@ -40,6 +40,7 @@ import (
 //	POST /api/lander/reviews/claim          a review run takes the next review
 //	POST /api/lander/reviews/{id}/verdict   and answers it
 //	GET  /lander, POST /lander/do           the owner's page (lander_page.go)
+//	GET  /lander/live                       what of it follows the Lander (lander_live.go)
 //	POST /lander/allow                      its buttons that let something through
 //
 // 🔴 IT BELONGS TO THE OPERATOR (user 1), whose repository it lands on; anyone
@@ -76,6 +77,8 @@ type LanderConfig struct {
 	GitHub lander.GitHub
 }
 
+// landerRuntime. 🔴 cfg, store and now are set before anything is served and never
+// again: a look at the page (lander_live.go) reads them beside requests and passes.
 type landerRuntime struct {
 	cfg    LanderConfig
 	gh     lander.GitHub
@@ -84,6 +87,7 @@ type landerRuntime struct {
 	now    func() time.Time
 	// kick asks RunLander for a pass now, for news that is not to wait.
 	kick chan struct{}
+	news landerNews
 }
 
 // kickNow asks for a pass now, so that its owner is told at once.
@@ -162,6 +166,7 @@ func (s *Server) RunLander(ctx context.Context, interval time.Duration) {
 func (s *Server) landerPass(ctx context.Context) {
 	pctx, cancel := context.WithTimeout(s.landerPrincipal(ctx), landerPassLimit)
 	defer cancel()
+	defer s.landerFollowPass()() // open pages see what it writes
 	if err := s.lander.engine.Tick(pctx); err != nil && ctx.Err() == nil {
 		s.logger.Printf("lander: this pass stopped: %v", err)
 	}
@@ -497,14 +502,15 @@ func (s *Server) registerLanderRoutes(mux Mux) {
 	h := func(f http.HandlerFunc) http.HandlerFunc { return s.requireArmedHookToken(s.requireLander(f)) }
 	mux.HandleFunc("GET /api/lander", h(s.handleLander))
 	mux.HandleFunc("GET /api/lander/changes/{pr}", h(s.handleLanderChange))
-	mux.HandleFunc("POST /api/lander/changes", h(s.handleLanderAsk))
-	mux.HandleFunc("POST /api/lander/changes/{pr}/hold", h(s.handleLanderHold))
-	mux.HandleFunc("POST /api/lander/stop", h(s.handleLanderStop))
-	mux.HandleFunc("POST /api/lander/reviews/claim", h(s.handleLanderClaim))
-	mux.HandleFunc("POST /api/lander/reviews/{id}/verdict", h(s.handleLanderVerdict))
+	mux.HandleFunc("POST /api/lander/changes", h(s.landerTells(s.handleLanderAsk)))
+	mux.HandleFunc("POST /api/lander/changes/{pr}/hold", h(s.landerTells(s.handleLanderHold)))
+	mux.HandleFunc("POST /api/lander/stop", h(s.landerTells(s.handleLanderStop)))
+	mux.HandleFunc("POST /api/lander/reviews/claim", h(s.landerTells(s.handleLanderClaim)))
+	mux.HandleFunc("POST /api/lander/reviews/{id}/verdict", h(s.landerTells(s.handleLanderVerdict)))
 	mux.HandleFunc("GET "+landerPath, s.requireSession(s.handleLanderPage))
-	mux.HandleFunc("POST "+landerPath+"/do", s.requireOperatorWrite(s.handleLanderDo))
-	mux.HandleFunc(landerAllowGate.route, s.requireOperatorWrite(s.requireFreshSignIn(s.handleLanderAllow, landerAllowGate)))
+	mux.HandleFunc("GET "+landerLivePath, s.requireSession(s.handleLanderLive))
+	mux.HandleFunc("POST "+landerPath+"/do", s.requireOperatorWrite(s.landerTells(s.handleLanderDo)))
+	mux.HandleFunc(landerAllowGate.route, s.requireOperatorWrite(s.requireFreshSignIn(s.landerTells(s.handleLanderAllow), landerAllowGate)))
 }
 
 // requireLander answers 404 while the Lander is off, and to everyone but the

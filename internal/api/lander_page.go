@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"html/template"
 	"net/http"
 	"slices"
 	"strconv"
@@ -68,7 +69,11 @@ func landerButton(label, do string, fields ...string) string {
 	if landerAllows(do) {
 		to, gate = landerPath+"/allow", " data-step-up-form"
 	}
-	b.WriteString(`<form method="POST" action="` + to + `" hx-boost="false"` + gate + `><input type="hidden" name="do" value="` + do + `">`)
+	id := "lander-do-" + do // the same button when the page is drawn again (ui.LanderLiveScript)
+	if len(fields) > 1 {
+		id += "-" + html.EscapeString(fields[1])
+	}
+	b.WriteString(`<form id="` + id + `" method="POST" action="` + to + `" hx-boost="false"` + gate + `><input type="hidden" name="do" value="` + do + `">`)
 	for i := 0; i+1 < len(fields); i += 2 {
 		b.WriteString(`<input type="hidden" name="` + fields[i] + `" value="` + html.EscapeString(fields[i+1]) + `">`)
 	}
@@ -85,13 +90,15 @@ func (s *Server) renderLanderPage(w http.ResponseWriter, r *http.Request, code i
 		http.NotFound(w, r)
 		return
 	}
+	mark := s.streamMark(r.Context()) // before what it draws is read
 	v, err := s.landerView(r.Context())
 	if err != nil {
 		s.logger.Printf("lander: page: %v", err)
 		s.writeNavDocument(w, r, http.StatusInternalServerError, "Landing changes", "", true, problemNode("This could not be read. Try again in a moment."))
 		return
 	}
-	s.writeNavDocument(w, r, code, "Landing changes", "", true, landerPageHTML(v, said, s.lander.now())+s.stepUpFormsHTML(r, LanderStepUpWhy()))
+	s.writeNavDocument(w, r, code, "Landing changes", "", true, landerPageHTML(v, said, s.lander.now())+s.stepUpFormsHTML(r, LanderStepUpWhy())+
+		ui.LanderLiveScript(landerPath, landerLivePath, EventLanderChanged, mark))
 }
 
 // landerSaid is what the page says after a button that could not do what it
@@ -105,7 +112,7 @@ var landerSaid = map[string]string{
 func landerPageHTML(v landerView, said string, now time.Time) string {
 	esc := html.EscapeString
 	var b strings.Builder
-	b.WriteString(`<div class="flex min-w-0 flex-col gap-4" data-testid="lander-page" data-mode="` + string(v.Mode) + `"><div class="` + ui.NavCardGridClass + `">
+	b.WriteString(`<div id="` + ui.LanderLiveID + `" class="flex min-w-0 flex-col gap-4" data-testid="lander-page" data-mode="` + string(v.Mode) + `"><div class="` + ui.NavCardGridClass + `">
 `)
 	section := func(title, testid string) {
 		b.WriteString(`<section class="` + usageCardClass + `" data-testid="` + testid + `"><h2 class="text-sm font-semibold text-fg">` + title + "</h2>\n")
@@ -157,11 +164,12 @@ func landerPageHTML(v landerView, said string, now time.Time) string {
 	for _, c := range append(append([]landerChange{}, v.Queue...), v.Ended...) {
 		byID[strconv.Itoa(c.PR)+c.SHA] = c
 	}
-	row := func(c lander.Change, line string, buttons ...string) {
+	text := func(s string) template.HTML { return template.HTML(esc(s)) }
+	row := func(c lander.Change, line template.HTML, buttons ...string) {
 		id := strconv.FormatInt(c.ID, 10)
 		b.WriteString(`<li class="` + flowsCardClass + `" data-lander-change="` + id + `" data-state="` + string(c.State) + `">
 <div class="flex items-center gap-1"><span class="min-w-0 break-words text-sm font-semibold text-fg">` + esc(textplain.Title(c.Title)) + `</span>` + landerDetails(c, byID[strconv.Itoa(c.PR)+c.HeadSHA]) + `</div>
-<span class="text-sm text-fg2" data-lander-line>` + esc(line) + `</span>`)
+<span class="text-sm text-fg2" data-lander-line>` + string(line) + `</span>`)
 		if c.Held {
 			b.WriteString(landerHeldHTML(v.held, c))
 		}
@@ -211,7 +219,7 @@ func landerPageHTML(v landerView, said string, now time.Time) string {
 		if c.Kind == lander.KindUnseen {
 			line = "Part of it cannot be shown to the reviewers, so they cannot judge it. The details say which files. If you looked at it and it is fine, they judge the rest." // the names are behind the ⓘ
 		}
-		row(c, line, bs...)
+		row(c, text(line), bs...)
 	})
 	hold := func(c lander.Change) []string {
 		var out []string
@@ -234,9 +242,9 @@ func landerPageHTML(v landerView, said string, now time.Time) string {
 		if c.Held {
 			line = "It waits until you let it go on. Its test is being stopped."
 		}
-		row(c, line, hold(c)...)
+		row(c, text(line), hold(c)...)
 	})
-	list("Waiting", "lander-waiting", "Nothing right now.", pick(v.live, lander.Waiting), func(c lander.Change) { row(c, c.WaitingOn, hold(c)...) })
+	list("Waiting", "lander-waiting", "Nothing right now.", pick(v.live, lander.Waiting), func(c lander.Change) { row(c, text(c.WaitingOn), hold(c)...) })
 	// Everything the owner said, until they end it.
 	if len(v.held) > 0 {
 		section("You held or turned down", "lander-held")
@@ -257,7 +265,7 @@ func landerPageHTML(v landerView, said string, now time.Time) string {
 		row(c, line)
 	})
 	list("Sent back", "lander-rejected", "", pick(v.recent, lander.Rejected), func(c lander.Change) {
-		row(c, c.Reason+" ("+landerAgo(c.EndedAt, now)+")")
+		row(c, text(c.Reason)+" ("+landerAgo(c.EndedAt, now)+")")
 	})
 
 	section("Every week", "lander-score")
@@ -324,7 +332,7 @@ func landerRecordHTML(r lander.Record, now time.Time) string {
 	var b strings.Builder
 	b.WriteString(`<div class="flex flex-col gap-1" data-lander-end="` + strconv.FormatInt(r.ID, 10) + `"><span class="text-sm text-fg">` + html.EscapeString(r.Why(r.PR)) + `</span>`)
 	if now.Sub(r.At) > landerOld {
-		b.WriteString(`<span class="text-sm text-fg2" data-lander-old>That was ` + landerAgo(r.At, now) + `. Do you still need it?</span>`)
+		b.WriteString(`<span class="text-sm text-fg2" data-lander-old>That was ` + string(landerAgo(r.At, now)) + `. Do you still need it?</span>`)
 	}
 	var names, ids []string
 	for _, x := range r.Frees() {
@@ -358,22 +366,9 @@ func landerIDs(s string) (out []int64) {
 	return out
 }
 
-// landerAgo is how long ago t was, in words.
-func landerAgo(t, now time.Time) string {
-	d := now.Sub(t)
-	n, unit := int(d/time.Minute), "minute"
-	switch {
-	case d < time.Minute:
-		return "just now"
-	case d >= 48*time.Hour:
-		n, unit = int(d/(24*time.Hour)), "day"
-	case d >= time.Hour:
-		n, unit = int(d/time.Hour), "hour"
-	}
-	if n != 1 {
-		unit += "s"
-	}
-	return fmt.Sprintf("%d %s ago", n, unit)
+// landerAgo is how long ago t was, in words that move on while the page is open.
+func landerAgo(t, now time.Time) template.HTML {
+	return template.HTML(ui.RelativeWhenHTML("", t, now))
 }
 
 // landerDetails is a change's ⓘ: everything technical about it, as text. 🔴 The

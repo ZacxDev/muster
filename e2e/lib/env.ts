@@ -865,6 +865,10 @@ export const codexSendPort = port + 960;
 // server (mirror plugin on) and one mirrored host its hook asks. +962: clear of the
 // blocks above.
 export const codexApprovePort = port + 962;
+// tests/lander-live.spec.ts: the Lander's page following the Lander — its own
+// server with MUSTER_LANDER, which it stops and starts. +970: clear of the blocks
+// above.
+export const landerLivePort = port + 970;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.

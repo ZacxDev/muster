@@ -394,6 +394,9 @@ var offPath = func() map[string]string {
 			internal/lander/lander.go: State.Mode
 			internal/lander/pgstore.go: PG.Changes PG.EndBatch PG.SaveBatch PG.SaveChange PG.SetMode
 		`,
+		"it has the owner's page looked at beside the door, after it has answered, and is handed nothing of the request or the answer": `
+			internal/api/lander_live.go: Server.landerWrote
+		`,
 		"it shows, tells or counts what was decided, and decides nothing": `
 			internal/api/lander.go: Server.landerLatest Server.landerView landerChangeOf
 			internal/api/lander_page.go: Server.renderLanderPage landerButton landerDecisions landerDetails landerPageHTML
