@@ -148,6 +148,9 @@ func (s *Server) askCardOf(ctx context.Context, a attention.Ask, who askCardWho)
 			// hold, a task's card, a team's card) is summarised: whole on its
 			// page.
 			c.Details = page
+			if text := s.taskTextOf(ctx, a); text != "" {
+				c.Body = strings.TrimSpace(c.Body + "\n\n" + text)
+			}
 		}
 	case a.OwnerCard && s.cardStepUpWhy(ctx, a) != "":
 		// Answered only after a fresh sign-in, and not here: its own page.

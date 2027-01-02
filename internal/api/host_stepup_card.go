@@ -412,7 +412,7 @@ func stepUpToolSummary(name, args, what, held, route string) (title, preview, wh
 	case taskSetStatusTool:
 		return "Change this task in the outside tracker?", "Set it to " + strings.ReplaceAll(in.Status, "_", " ") + ".", "Task #" + in.ID.String()
 	case dispatchApproveTool:
-		return "Start this agent?", "The held start: " + held, ""
+		return "Start this agent?", stepUpHeldLead + held, ""
 	case routeReplyToolName:
 		if in.Decline {
 			return "Hand this back?", in.Body, route
@@ -732,6 +732,10 @@ func stepUpCardHTML(c *attention.StepUpCard) string {
 </div>
 `)
 		b.WriteString(stepUpNotesHTML(c, ui.StepUpNoteClass))
+	}
+	if c.TaskText != "" {
+		b.WriteString(`<div class="` + ui.StepUpTextClass + `" data-stepup-task-text>` + stepUpParagraphsHTML(c.TaskText) + `</div>
+`)
 	}
 	b.WriteString(stepUpDetailsHTML(`<p class="` + ui.StepUpDetailsTextClass + `" data-stepup-details-text>` + esc(c.Details) + `</p>`))
 	return b.String()
@@ -1090,6 +1094,10 @@ func stepUpFeedHTML(c *attention.StepUpCard) string {
 		b.WriteString(`<p class="` + ui.AsksCardQuestionClass + `" data-stepup-preview data-stepup-preview-text>` + stepUpMarkedHTML(strings.Join(stepUpParagraphs(c.Preview), "\n\n")) + `</p>
 `)
 		b.WriteString(stepUpNotesHTML(c, ui.StepUpFeedNoteClass))
+	}
+	if c.TaskText != "" {
+		b.WriteString(`<p class="` + ui.AskFullQuestionClass + `" data-stepup-task-text>` + stepUpMarkedHTML(c.TaskText) + `</p>
+`)
 	}
 	b.WriteString("</div>\n")
 	return b.String()

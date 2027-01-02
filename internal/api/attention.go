@@ -1243,6 +1243,9 @@ func (s *Server) withAskBoxes(ctx context.Context, items []attentionItem, links 
 				stepUps = append(stepUps, i)
 			}
 		}
+		if items[i].ownerCard && items[i].ask != nil {
+			items[i].Text = s.withTaskText(ctx, *items[i].ask).Question
+		}
 		if items[i].ownerCard && owner > 0 {
 			items[i].pageOpen = s.pageAskOpen(ctx, items[i].AskID)
 			if a, err := s.ext.Attention.Get(ctx, items[i].AskID); err == nil {
@@ -2886,6 +2889,11 @@ func (s *Server) answerAskFrom(ctx context.Context, id int64, answer string, src
 	// (officer_card.go): its approval is refused on every door, the
 	// card left open, because the brief it shows is no longer what would start.
 	if err := s.handoffCardRefusal(ctx, id, answer); err != nil {
+		return a, err
+	}
+	// Any other approval card whose task is not as it showed (start_as_shown.go):
+	// refused, and a new card shows the task as it is now.
+	if err := s.shownStartRefusal(ctx, id, answer, src); err != nil {
 		return a, err
 	}
 	// The approving answer to a card that proposed a route

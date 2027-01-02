@@ -195,12 +195,13 @@ func isToolErr(text string) bool {
 	// tool's HQ failure HQ says to retry, officerToolResult),
 	// `model_suggestions` (the model check's closest ids, dispatchModelRefusal),
 	// `current_definition` (serveMCP's, on any of them), `outside_text`
-	// (toolErrOutsideText's mark) and `own_text` (spawnRefusal's mark) —
+	// (toolErrOutsideText's mark), `own_text` (spawnRefusal's mark) and
+	// `held_again` (the new hold of a start whose task changed, holdAgain) —
 	// nothing else.
 	for k := range m {
 		switch k {
 		case "error", "refused", "budget", "slots_card", "candidates", "retryable", "model_suggestions", "current_definition",
-			toolErrOutsideTextKey, toolErrOwnTextKey:
+			toolErrOutsideTextKey, toolErrOwnTextKey, heldAgainKey:
 		default:
 			return false
 		}

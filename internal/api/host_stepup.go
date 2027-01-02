@@ -635,13 +635,17 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 		}
 	}
 	// A dispatch_approve card names what it starts, not only the hold's id.
-	held := ""
+	held, heldTask := "", ""
 	if name == dispatchApproveTool {
-		sum, ok := s.stepUpHoldSummary(ctx, args)
+		// A task that changed since it was held: held afresh, and nothing asked yet.
+		if again := s.heldTaskMoved(ctx, c, args); again != "" {
+			return again, true
+		}
+		sum, task, ok := s.stepUpHoldSummary(ctx, args)
 		if !ok {
 			return toolErr("%s: the held dispatch could not be read, so nothing was asked of your owner; check the hold_id dispatch_request returned", name), true
 		}
-		held = sum
+		held, heldTask = sum, task
 	}
 	// why is the reason the card gives: this machine's officers, that it
 	// starts agents for the chief, or — a remote caller — that this muster
@@ -666,16 +670,16 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	if covered {
 		say = stepUpDetails
 	}
-	return s.fileStepUp(ctx, host, c, stepUpCall{name: name, args: args, what: what, why: why, held: held, say: say,
+	return s.fileStepUp(ctx, host, c, stepUpCall{name: name, args: args, what: what, why: why, held: held, task: heldTask, say: say,
 		log: "host officer " + strings.Join(ids, ", ") + " on the machine; " + firstNonBlank(spawn, "no agent spawn")}), true
 }
 
 // stepUpCall is a call a confirmation card is filed for: what the card says it asks to
-// do and why it needs the owner, how its Details say so, a held start's summary, and
-// what the log adds.
+// do and why it needs the owner, how its Details say so, a held start's summary and its
+// task (stepUpHoldSummary), and what the log adds.
 type stepUpCall struct {
-	name, args, what, why, held, log string
-	say                              func(host, label, what, name, args, why string) string
+	name, args, what, why, held, task, log string
+	say                                    func(host, label, what, name, args, why string) string
 	// confirm runs a call that is no mirror door tool's (hostDecision.confirm).
 	confirm func(context.Context) string
 }
@@ -699,6 +703,7 @@ func (s *Server) fileStepUp(ctx context.Context, host string, c toolCaller, call
 		label = "not confirmed; it names " + label
 	}
 	card := s.stepUpCardFor(ctx, host, c, name, args, call.what, call.held, call.say(host, label, call.what, name, args, why))
+	card.TaskText = call.task
 	// The session the call came from, as muster bound it (never the call's
 	// arguments): it is told how the owner settles the card
 	// (session_wake_requests.go).
@@ -718,7 +723,7 @@ func (s *Server) fileStepUp(ctx context.Context, host string, c toolCaller, call
 		s.logger.Printf("step-up: file a card for %s from %s/%s: %v", name, host, c.asker.MirrorSession, err)
 		return toolErr("%s needs your owner's confirmation on their phone, and the confirmation could not be filed; try again", name)
 	}
-	s.hostDecisions.put(ask.ID, hostDecision{owner: p.UserID, host: host, caller: c, tool: name, args: args, question: ask.Question, confirm: call.confirm})
+	s.hostDecisions.put(ask.ID, hostDecision{owner: p.UserID, host: host, caller: c, tool: name, args: args, question: ask.StepUp.WholeText(), confirm: call.confirm})
 	s.askFiled(ask)
 	s.logger.Printf("step-up: %s from %s/%s waits for card %d (%s)", name, host, c.asker.MirrorSession, ask.ID, call.log)
 	where := "on their phone"
@@ -1275,35 +1280,6 @@ func (s *Server) routeReplyInternalDest(ctx context.Context, r plugins.Route) st
 		return routeDestOneWay
 	}
 	return ""
-}
-
-// stepUpHoldSummary is what a dispatch_approve card says it starts: the held
-// request itself (holdSummary, and the Claude account), read from the hold
-// args names — never only its id. "" and false when the hold cannot be read
-// (no card is filed then: the tool would refuse it too).
-func (s *Server) stepUpHoldSummary(ctx context.Context, args string) (string, bool) {
-	if s.ext.ChiefDispatch == nil {
-		return "", false
-	}
-	var in struct {
-		HoldID string `json:"hold_id"`
-	}
-	if err := json.Unmarshal([]byte(orEmptyJSON(args)), &in); err != nil || strings.TrimSpace(in.HoldID) == "" {
-		return "", false
-	}
-	hold, err := s.ext.ChiefDispatch.DispatchHold(ctx, strings.TrimSpace(in.HoldID))
-	if err != nil {
-		return "", false
-	}
-	var h heldDispatch
-	if err := json.Unmarshal(hold.Detail, &h); err != nil || h.Target == "" {
-		return "", false
-	}
-	sum := holdSummary(h)
-	if h.CCAccount == "" {
-		sum += " (muster chooses the Claude account)"
-	}
-	return sum + stepUpPromptBlock(h.Prompt), true
 }
 
 // stepUpPromptShown is how many characters of a held start's instructions a
