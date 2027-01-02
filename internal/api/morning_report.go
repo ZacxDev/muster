@@ -712,6 +712,9 @@ func (s *Server) askExpiries(ctx context.Context) map[int64]time.Time {
 		return out
 	}
 	for _, a := range open {
+		if a.StaysOpen() {
+			continue // no deadline, so no time left
+		}
 		out[a.ID] = a.ExpiresAt
 	}
 	return out

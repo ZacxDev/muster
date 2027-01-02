@@ -638,6 +638,11 @@ func askView(a attention.Ask) map[string]any {
 	if a.Status == attention.AnsweredInSession {
 		out["note"] = answeredInSessionNote
 	}
+	if a.StaysOpen() && a.Status == attention.Open {
+		out["note"] = stayingCardWaitNote
+	} else if a.StaysOpen() && a.Status == attention.Cancelled {
+		out["note"] = stayingCardClosedNote
+	}
 	if a.AnsweredVia.ViaSession() {
 		out["answered_via"], out["answered_from"] = a.AnsweredVia.Via, a.AnsweredVia.String()
 	}

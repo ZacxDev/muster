@@ -1032,7 +1032,8 @@ const chiefActedOn = `EXISTS (SELECT 1 FROM audit_log a
 // unansweredTaskEvent is whether nothing came of the ASSIGNED task event m the
 // chief took (chiefTurnTaken): its delivery ended within the last day, the chief did not act on it (chiefActedOn), and no ask about its
 // task was raised since. A day, so that a deploy does not card a backlog
-// nobody is waiting on; an older one stays on "Task to route".
+// nobody is waiting on; an older one stays on "Task to route". An ask that
+// expired counts here all the same: bringing its task back is LapsedTaskCards' job.
 const unansweredTaskEvent = `m.task_id IS NOT NULL AND m.subject = 'task assigned' AND ` + chiefTurnTaken + `
 	AND NOT ` + chiefActedOn + `
 	AND NOT EXISTS (SELECT 1 FROM attention_asks a WHERE a.task_id = m.task_id AND a.owner_id = m.owner_id AND a.created_at >= m.last_attempt_at)`

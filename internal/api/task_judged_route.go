@@ -801,7 +801,7 @@ func (s *Server) boardJudgedRoute(ctx context.Context, t plugins.JudgedRoute) bo
 	}
 	if chief.ID == 0 {
 		// The chief that sent it is gone: muster's own card.
-		if _, err := s.askOwnerAboutTask(ctx, s.mentionAsker(ctx, n.OwnerID), n, note); err != nil {
+		if _, err := s.askOwnerAboutTask(ctx, s.mentionAsker(ctx, n.OwnerID), n, taskCard{stays: s.taskCardStays(ctx, n, 0)}, note); err != nil {
 			s.logger.Printf("routes: %s: put task %d in front of its owner: %v", t.RouteID, n.ID, err)
 			return false
 		}
