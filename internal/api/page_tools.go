@@ -751,6 +751,7 @@ func (s *Server) toolPageCreate(ctx context.Context, caller toolCaller, c pages.
 		}
 		return pageToolRefusal("created", 0, err)
 	}
+	s.phonePagesChanged(p.OwnerID)
 	s.pagePublished(p, s.agentIsOfficer(ctx, c.AgentID, p.OwnerID))
 	return toolJSON(s.withPagePreview(ctx, withPageExtras(withPageNotes(map[string]any{"page_id": p.ID, "version": v.Version, "title": p.Title, "preview_url": s.pageViewURL(p.ID),
 		"size": pageSizeLine(v.SizeBytes), "next": s.pageNext(ctx, caller, p)}, in.blocks), v), v, nil))
@@ -805,6 +806,7 @@ func (s *Server) toolPageUpdate(ctx context.Context, caller toolCaller, c pages.
 	}
 	// Every open view of the page swaps to it (page_live.go).
 	s.pageLiveWake(p.ID)
+	s.phonePagesChanged(p.OwnerID)
 	// 🔴 A NEW VERSION PUSHES NOTHING: the owner was told of the page once
 	// (pagePublished), and opening it shows the current version. Only the
 	// owner's own script asks for a version's push (the publish API's

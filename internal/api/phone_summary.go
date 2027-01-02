@@ -61,6 +61,7 @@ import (
 // a permission prompt, and a task no chief has taken.
 //
 // It publishes nothing, so a read can never cause a signal (phone_signal.go).
+// Two more parts are read only for a phone that asks (phone_summary_more.go).
 // (The drafts' read settles the ones that expired, as the badge's does; that
 // tells nobody either.)
 // ---------------------------------------------------------------------------
@@ -131,6 +132,9 @@ type phoneState struct {
 	Agents    []phoneAgent    `json:"agents"`
 	Chief     *phoneChief     `json:"chief"`
 	Links     phoneLinks      `json:"links"`
+	// The parts a phone asks for (phone_summary_more.go), absent otherwise.
+	ChiefWork phoneAsked[phoneWorkList] `json:"chief_work,omitzero"`
+	Pages     phoneAsked[phonePageList] `json:"pages,omitzero"`
 }
 
 // phoneLinks are the pages behind the numbers, and this phone's own setting.
@@ -243,12 +247,14 @@ type phoneSnapshot struct {
 	agents    []phoneAgent
 	chief     *phoneChief
 	links     phoneLinks
+	more      phoneMore
 }
 
 // buildPhoneSnapshot computes ctx's principal's summary. ctx's principal is
 // the paired phone's (authz.ViaDevice), which carries its owner's teams as the
-// browser does, so the count is the badge's for a team member too.
-func (s *Server) buildPhoneSnapshot(ctx context.Context) phoneSnapshot {
+// browser does, so the count is the badge's for a team member too. inc is the
+// parts to compute besides (phoneMoreOf).
+func (s *Server) buildPhoneSnapshot(ctx context.Context, inc phoneInclude) phoneSnapshot {
 	reads := &phoneReads{}
 	ctx = context.WithValue(ctx, phoneReadsKey{}, reads)
 	out := phoneSnapshot{at: s.now(), links: phoneLinks{NeedsYou: phoneMenuPath, Working: phoneMenuPath, Finished: phoneMenuPath, Settings: "/account#devices"}}
@@ -265,6 +271,8 @@ func (s *Server) buildPhoneSnapshot(ctx context.Context) phoneSnapshot {
 
 	// What waits: the web's own set, over its own calls.
 	waiting := map[focus.Subject]bool{}
+	var asks []attentionItem
+	werr := ferr
 	if s.ext.Attention != nil {
 		out.links.NeedsYou = attentionPath
 		rd := s.readAsks(ctx)
@@ -274,12 +282,13 @@ func (s *Server) buildPhoneSnapshot(ctx context.Context) phoneSnapshot {
 		page, eps, eerr := s.asksPageRows(ctx, items, rd)
 		if err = errors.Join(err, eerr); err != nil {
 			s.logger.Printf("phone summary: what waits: %v", err)
-			out.partial = true
+			out.partial, werr = true, errors.Join(werr, errPhoneNoStates)
 		} else {
 			out.counts.NeedsYou = n(asksPendingOf(ctx, page, len(eps)))
 		}
 		viewer := requestOwner(ctx)
-		for _, it := range asksCounted(ctx, page) {
+		asks = asksCounted(ctx, page)
+		for _, it := range asks {
 			out.decisions = append(out.decisions, phoneItemDecision(it, names, viewer))
 			if sub := phoneWaitingSubject(it, rd.hosts); sub.Valid() == nil {
 				waiting[sub] = true
@@ -331,7 +340,7 @@ func (s *Server) buildPhoneSnapshot(ctx context.Context) phoneSnapshot {
 			out.counts.Finished = n(by[phoneFinished])
 		}
 	case ferr == nil && s.sessionStateOn():
-		out.partial = true // the open stops could not be read (logged there)
+		out.partial, werr = true, errors.Join(werr, errPhoneNoStates) // the open stops could not be read (logged there)
 	}
 	sort.SliceStable(out.agents, func(i, j int) bool {
 		a, b := out.agents[i], out.agents[j]
@@ -347,12 +356,17 @@ func (s *Server) buildPhoneSnapshot(ctx context.Context) phoneSnapshot {
 		out.agents = out.agents[:phoneAgentsMax]
 	}
 
-	chief, err := s.phoneChiefOf(ctx)
+	chief, own, unread, err := s.phoneChiefOf(ctx)
 	if err != nil {
 		s.logger.Printf("phone summary: the chief: %v", err)
 		out.partial = true
 	}
 	out.chief = chief
+	in := phoneWorkIn{chief: own, fleet: fr, names: names, waiting: waiting, asks: asks, unread: unread}
+	if chief != nil {
+		in.chiefPath = chief.Path
+	}
+	out.more = s.phoneMoreOf(ctx, inc, in, errors.Join(werr, err))
 	// The names are part of what was asked for: a failed read of them is a
 	// partial answer, though every row still has a name.
 	out.partial = out.partial || reads.fiErr != nil
@@ -376,28 +390,28 @@ func phoneSince(t time.Time) *time.Time {
 }
 
 // phoneChiefOf is the owner's chief: its unread replies and where it opens;
-// nil when they have none, or turned it off.
-func (s *Server) phoneChiefOf(ctx context.Context) (*phoneChief, error) {
+// nil when they have none, or turned it off. own is the chief's row, and byAgent
+// every agent's unread replies.
+func (s *Server) phoneChiefOf(ctx context.Context) (chief *phoneChief, own agents.Agent, byAgent map[int64]int, err error) {
 	a, err := s.resolveOwnChief(ctx)
 	if errors.Is(err, ErrNoChief) {
-		return nil, nil
+		return nil, agents.Agent{}, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, agents.Agent{}, nil, err
 	}
 	out := &phoneChief{Path: s.agentPageHref(ctx, a)}
 	unread, err := s.ext.Agents.UnreadByAgent(ctx)
 	if err != nil {
-		return out, err
+		return out, a, nil, err
 	}
-	n := 0
+	byAgent = map[int64]int{}
 	for _, u := range unread {
-		if u.AgentID == a.ID {
-			n = u.Count
-		}
+		byAgent[u.AgentID] = u.Count
 	}
+	n := byAgent[a.ID]
 	out.Unread = &n
-	return out, nil
+	return out, a, byAgent, nil
 }
 
 // --- names: plain words, no machine, no tmux address -------------------------------
@@ -438,9 +452,9 @@ func (n phoneNames) of(sub focus.Subject) string {
 }
 
 // phoneName is a name as the summary sends it: one line, anything shaped like
-// a secret redacted, cut.
+// a secret redacted, a task's leading markdown mark dropped (phoneTidy), cut.
 func phoneName(s string) string {
-	return push.CutClusters(mirror.OneLine(redact.Secrets(s), 1<<20), phoneNameRunes)
+	return push.CutClusters(phoneTidy(mirror.OneLine(redact.Secrets(s), 1<<20)), phoneNameRunes)
 }
 
 // phonePlace is a name MUSTER made from where a session runs (never one a
@@ -645,10 +659,11 @@ func phoneAgentOf(sub fleetSubject, state string, names phoneNames) phoneAgent {
 // --- one phone's view of it -----------------------------------------------------------
 
 // view is the snapshot as phone d may read it: its own setting applied, and an
-// answer offered only to a phone that can sign one.
-func (p phoneSnapshot) view(d devices.Device) phoneState {
+// answer offered only to a phone that can sign one; inc, the parts it asks for.
+func (p phoneSnapshot) view(d devices.Device, inc phoneInclude) phoneState {
 	out := phoneState{V: phoneSummaryVersion, AsOf: p.at.UTC().Format(time.RFC3339), Detail: devices.SummaryNumbers, Partial: p.partial,
 		Counts: p.counts, Decisions: []phoneDecision{}, Agents: []phoneAgent{}, Chief: p.chief, Links: p.links}
+	p.more.view(&out, d, inc)
 	// 🔴 NAMES ONLY WHERE THE SETTING SAYS SO: anything else is numbers.
 	if d.SummaryDetail != devices.SummaryNames {
 		return out
@@ -738,8 +753,10 @@ func (p *phoneSummaries) changesOf(e *phoneSummaryEntry) uint64 {
 }
 
 // phoneSnapshotFor is ctx's principal's summary: the last computation while it
-// still holds, else a new one. A partial one is never served again.
-func (s *Server) phoneSnapshotFor(ctx context.Context) phoneSnapshot {
+// still holds and has every part inc asks for, else a new one. A partial one is
+// never served again. A new one made while the last still holds keeps the last's
+// parts too, so phones that ask for different ones do not undo each other's.
+func (s *Server) phoneSnapshotFor(ctx context.Context, inc phoneInclude) phoneSnapshot {
 	p, _ := authz.From(ctx)
 	e := s.phoneSummaries.entry(p.UserID)
 	e.build.Lock()
@@ -748,19 +765,24 @@ func (s *Server) phoneSnapshotFor(ctx context.Context) phoneSnapshot {
 	// this computation stale, never the next read.
 	changes, teams := s.phoneSummaries.changesOf(e), p.TeamScope()
 	if e.ok && e.saw == changes && e.teams == teams && s.now().Sub(e.snap.at) < phoneSummaryReuse {
-		return e.snap
+		if inc&^e.snap.more.inc == 0 {
+			return e.snap
+		}
+		inc |= e.snap.more.inc
 	}
 	ctx, cancel := context.WithTimeout(ctx, phoneSummaryTimeout)
 	defer cancel()
-	e.snap = s.buildPhoneSnapshot(ctx)
-	e.ok, e.saw, e.teams = !e.snap.partial, changes, teams
+	e.snap = s.buildPhoneSnapshot(ctx, inc)
+	e.ok, e.saw, e.teams = !e.snap.partial && !e.snap.more.partial, changes, teams
 	return e.snap
 }
 
-// handleDeviceState is GET /api/device/state.
+// handleDeviceState is GET /api/device/state (?include=: phoneIncludeOf).
 func (s *Server) handleDeviceState(w http.ResponseWriter, r *http.Request) {
 	d := deviceFromContext(r.Context())
-	v := s.phoneSnapshotFor(r.Context()).view(d)
+	inc := phoneIncludeOf(r.URL.Query())
+	v := s.phoneSnapshotFor(r.Context(), inc).view(d, inc)
+	s.phoneSignals.readsParts(d.OwnerID, d.ID, inc)
 	s.phoneRead(d.OwnerID, d.ID, v.signalDigest())
 	etag := `"` + v.digest() + `"`
 	w.Header().Set("Cache-Control", "no-store")

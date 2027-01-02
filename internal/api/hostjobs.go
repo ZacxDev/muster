@@ -502,17 +502,19 @@ func (s *Server) writeHostJobPage(ctx context.Context, j hostjobs.Job, stdout []
 		}
 	}
 	if target > 0 {
-		_, v, err := s.ext.Pages.AddVersion(ctx, creator, target, title, blocks, size)
+		p, v, err := s.ext.Pages.AddVersion(ctx, creator, target, title, blocks, size)
 		if err != nil {
 			return target, 0, hostjobs.StatusFailed, "its page could not be updated: " + pageStoreWords(err)
 		}
 		s.pageLiveWake(target)
+		s.phonePagesChanged(p.OwnerID)
 		return target, v.Version, hostjobs.StatusOK, "wrote version " + strconv.Itoa(v.Version)
 	}
 	p, v, err := s.ext.Pages.Create(ctx, creator, title, blocks, size)
 	if err != nil {
 		return 0, 0, hostjobs.StatusFailed, "its page could not be made: " + pageStoreWords(err)
 	}
+	s.phonePagesChanged(p.OwnerID)
 	if err := s.hostJobs.SetPage(ctx, j.ID, p.ID); err != nil {
 		s.logger.Printf("host jobs: %s on %s: record its page %d: %v", j.Name, j.Host, p.ID, err)
 	}

@@ -450,6 +450,7 @@ func (s *Server) storePageAsset(w http.ResponseWriter, r *http.Request, c pages.
 		s.pageAssetStoreRefusal(w, id, err)
 		return
 	}
+	s.phonePagesChanged(requestOwner(ctx))
 	s.logger.Printf("pages: page %d: %s attached asset %s type=%s bytes=%d", id, c.Label, loggedID(a.PublicID), a.ContentType, a.Size)
 	s.writeJSON(w, http.StatusCreated, pageAssetRecord(a))
 }

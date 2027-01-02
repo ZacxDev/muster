@@ -58,7 +58,7 @@ type phoneRig struct {
 	clockMu sync.Mutex
 }
 
-func newPhoneRig(t *testing.T) *phoneRig {
+func newPhoneRig(t *testing.T, more ...func(*Extensions, *pgxpool.Pool)) *phoneRig {
 	t.Helper()
 	p := &phoneRig{gw: &markerGateway{mode: runtimeAccepts}, prs: &fakeFleetPRs{states: map[string]githubapp.PRState{}},
 		mirror: &digestMirror{routeMirror: &routeMirror{interactive: true, statusReport: true}, own: map[int64][]mirror.Window{}}}
@@ -70,6 +70,9 @@ func newPhoneRig(t *testing.T) *phoneRig {
 		ext.Episodes, ext.SendQueue = p.eps, sendqueue.NewPG(pool)
 		ext.PRSessions, ext.FleetPRStates, ext.FleetDigest = p.plug, p.prs, true
 		ext.GitHubApp, ext.GitHubAppTeams = stubGitHubApp{}, appOwners
+		for _, m := range more {
+			m(ext, pool)
+		}
 	})
 	appOwners[p.uid] = true
 	p.clock = time.Now()
@@ -234,7 +237,7 @@ func TestThePhoneReadsItsOwnersSummaryAndNoOneElses(t *testing.T) {
 	// served to another.
 	st, w := p.read(t, p.tok)
 	theirCtx := authz.WithPrincipal(context.Background(), p.s.principalFor(context.Background(), other, authz.ViaDevice))
-	if b, _ := json.Marshal(p.s.phoneSnapshotFor(theirCtx).view(devices.Device{SummaryDetail: devices.SummaryNames})); !strings.Contains(string(b), "OTHERCANARY question?") ||
+	if b, _ := json.Marshal(p.s.phoneSnapshotFor(theirCtx, 0).view(devices.Device{SummaryDetail: devices.SummaryNames}, 0)); !strings.Contains(string(b), "OTHERCANARY question?") ||
 		strings.Contains(string(b), "Shop redesign") {
 		t.Errorf("the other person's own summary: %s", b)
 	}
@@ -660,7 +663,7 @@ func TestOneSummaryCostsTheSameQueriesHoweverManySessions(t *testing.T) {
 	ctx := context.WithValue(authz.WithPrincipal(context.Background(), p.s.principalFor(context.Background(), p.uid, authz.ViaDevice)), countedKey{}, true)
 	count := func() (int64, phoneSnapshot) {
 		tr.n.Store(0)
-		snap := p.s.phoneSnapshotFor(ctx)
+		snap := p.s.phoneSnapshotFor(ctx, 0)
 		return tr.n.Load(), snap
 	}
 	grow(2)
@@ -788,9 +791,9 @@ type signalRig struct {
 	timers []*handTimer
 }
 
-func newSignalRig(t *testing.T) *signalRig {
+func newSignalRig(t *testing.T, more ...func(*Extensions, *pgxpool.Pool)) *signalRig {
 	t.Helper()
-	r := &signalRig{phoneRig: newPhoneRig(t)}
+	r := &signalRig{phoneRig: newPhoneRig(t, more...)}
 	r.s.setPhoneSignalLook(r.s.phoneSignalLook) // RunPhoneSignals, without its wait
 	r.s.phoneSignals.after = func(d time.Duration, f func()) resettableTimer {
 		h := &handTimer{d: d, f: f}

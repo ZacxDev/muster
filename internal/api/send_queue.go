@@ -1126,6 +1126,9 @@ func (s *Server) sendQueueDeliver(ctx context.Context, it sendqueue.Item, opts .
 		wctx := ctx
 		defer func() { s.wakeOutcome(wctx, it, out) }()
 	}
+	if it.RouteID != "" {
+		defer s.phoneWorkChanged(it.Owner) // given to its session, or not
+	}
 	ctx = stepup.WithAuthTime(ctx, it.StepUpAt)
 	if s.ext.Mirror == nil {
 		return sendqueue.Outcome{Detail: "Not sent: mirrored sessions are off on this server."}
@@ -1336,6 +1339,7 @@ func (s *Server) sendQueueRoutedGate(ctx context.Context, it sendqueue.Item) str
 		s.logger.Printf("routes: %s: fail on a moved window: %v", r.RouteID, err)
 		return SendQueueRouteMoved
 	}
+	s.phoneWorkChanged(r.OwnerID)
 	// The failure owes the chief a hand-back, which the route sweep delivers.
 	s.logger.Printf("routes: %s: %s (it holds %q)", r.RouteID, why, holds)
 	s.kickRouteSweep()

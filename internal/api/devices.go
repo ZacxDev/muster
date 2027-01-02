@@ -748,10 +748,11 @@ func (s *Server) accountDeviceList(r *http.Request) string {
 // what its home screen may show, as a sentence and the one button that changes
 // it (the notification switches' shape, notifySwitchHTML).
 func deviceSummaryForm(d devices.Device) string {
-	state, help := "Names and questions.", "Its home screen can show your agents' names and the first line of each question."
+	state, help := "Names and questions.", "Its home screen can show your agents' names, the first line of each question, the titles of what your chief is working on, and your pages' titles. "+
+		"Anyone who takes this phone's access can read the same, until you remove the phone."
 	next, button := devices.SummaryNumbers, "Show numbers only"
 	if d.SummaryDetail != devices.SummaryNames {
-		state, help = "Numbers only.", "Its home screen shows how many things need you, and no names or questions. Pairing the phone again sets this back."
+		state, help = "Numbers only.", "Its home screen shows how many things need you, and no names, questions or titles. Pairing the phone again sets this back."
 		next, button = devices.SummaryNames, "Show names and questions"
 	}
 	name := d.Name
