@@ -4277,7 +4277,8 @@ any credential is read. For an admitted request, in order:
    answered with an error, `upstream_error="<type>: <message>"`: the
    provider's error message only, with the officer's key and anything
    key-shaped redacted, truncated to 200 bytes so that the line fits the audit
-   row. Never a request or response body, a header or the key.
+   row; or, when no answer came or it broke off, `cause=` and why
+   ([the causes](errors.md#what-is-recorded-and-where-it-comes-from)). Never a request or response body, a header or the key.
 
 **Refusals end the turn.** The budget and the item caps answer **400**
 (`invalid_request_error`), not 429: Claude Code retries 429 and 5xx with

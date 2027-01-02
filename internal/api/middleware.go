@@ -425,7 +425,7 @@ func (s *Server) accessLog(next http.Handler) http.Handler {
 		dur := time.Since(start)
 		metrics.ObserveHTTP(routeLabel(r), r.Method, sw.status, dur)
 		// A 5xx is the error log's (errors.go, errorStatus).
-		s.recordStatus(r, sw.status)
+		s.recordStatus(r, sw.status, sw.errorCause)
 		s.logger.Printf("%s %s %d %s", r.Method, accessLogPath(r.URL), sw.status, dur.Round(time.Millisecond))
 	})
 }
@@ -484,7 +484,13 @@ type statusRecorder struct {
 	http.ResponseWriter
 	status      int
 	wroteHeader bool
+	errorCause  string // SetErrorCause
 }
+
+// SetErrorCause says why the handler answers an error, as a code from a
+// closed set (the LLM proxy's Cause* constants): the last part of the error
+// log's kind for it (recordStatus).
+func (r *statusRecorder) SetErrorCause(cause string) { r.errorCause = cause }
 
 func (r *statusRecorder) WriteHeader(code int) {
 	if !r.wroteHeader {

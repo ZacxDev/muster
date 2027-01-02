@@ -25,6 +25,7 @@ Each has a **kind**, a stable code that says what failed:
 |---|---|---|
 | `http.panic` | server | a request's handler crashed (it was answered 500, and the server went on) |
 | `http.<status>` | server | a request was answered with a 5xx: 500, 502, 504, … — **not** 503, which muster answers for a feature that is not set up, nor 501 |
+| `http.502.<cause>` | server | a model request through the [LLM proxy](connectors.md#the-llm-proxy) got no answer, by why: `caller_gone` (the agent ended its own request), `timeout`, `upstream_closed` (the provider closed or reset the connection), `unreachable` (nothing was sent), `upstream_other`. A plain `http.502` on that route is one the provider itself answered, or one recorded before muster kept the cause |
 | `goroutine.panic`, `loop.panic`, `asklog.panic` | server | background work crashed and was recovered (a loop is restarted) |
 | `job.panic` | job | a [job](jobs.md) crashed while it ran |
 | `boot.telemetry`, `boot.github_app` | server | a step at start-up failed without stopping the server |

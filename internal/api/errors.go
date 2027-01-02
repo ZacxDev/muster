@@ -30,9 +30,11 @@ import (
 //
 // The chokepoints, each handing errlog an event with a stable kind:
 //   - recoverMiddleware: a handler's panic, "http.panic";
-//   - accessLog: a 5xx answer, "http.<status>" (503 and 501 are not errors
-//     here: muster answers 503 for a feature that is not set up, and 501
-//     for one it does not serve; errorStatus is the one rule);
+//   - accessLog: a 5xx answer, "http.<status>", or "http.<status>.<cause>"
+//     when the handler said why (statusRecorder.SetErrorCause: the LLM
+//     proxy's 502s). 503 and 501 are not errors here: muster answers 503
+//     for a feature that is not set up, and 501 for one it does not serve;
+//     errorStatus is the one rule;
 //   - recoverGoroutine / runRecovered: a background goroutine's or a
 //     supervised loop's panic, "goroutine.panic" / "loop.panic";
 //   - the job runners (jobs.go, jobs_queue.go): a job's panic, "job.panic";
@@ -84,8 +86,10 @@ func errorStatus(status int) bool {
 	return status >= 500 && status <= 599 && status != http.StatusServiceUnavailable && status != http.StatusNotImplemented
 }
 
-// recordStatus is accessLog's chokepoint: one event for an error answer.
-func (s *Server) recordStatus(r *http.Request, status int) {
+// recordStatus is accessLog's chokepoint: one event for an error answer. cause
+// is why, when the handler said ("" when not): it ends the kind, so the log
+// counts each cause apart.
+func (s *Server) recordStatus(r *http.Request, status int, cause string) {
 	if !errorStatus(status) {
 		return
 	}
@@ -94,8 +98,11 @@ func (s *Server) recordStatus(r *http.Request, status int) {
 	if !strings.HasPrefix(route, r.Method+" ") {
 		what = r.Method + " " + route
 	}
-	s.recordError(errlog.Event{Source: errlog.SourceServer, Kind: "http." + strconv.Itoa(status),
-		Message: what + " answered " + strconv.Itoa(status) + " " + http.StatusText(status), Location: route})
+	kind, msg := "http."+strconv.Itoa(status), what+" answered "+strconv.Itoa(status)+" "+http.StatusText(status)
+	if k := kind + "." + cause; cause != "" && errlog.ValidKind(k) {
+		kind, msg = k, msg+": "+cause
+	}
+	s.recordError(errlog.Event{Source: errlog.SourceServer, Kind: kind, Message: msg, Location: route})
 }
 
 // askErrorReasons is every answer-attempt reason (askattempt.Reasons) that

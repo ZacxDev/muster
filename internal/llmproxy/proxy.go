@@ -274,11 +274,16 @@ type Record struct {
 	// UpstreamError is a non-2xx provider answer's error, "<type>: <message>",
 	// redacted and truncated by upstreamError; "" on a 2xx.
 	UpstreamError string
+	// Cause is why no answer, or not a whole one, reached the caller: one of
+	// the Cause* constants; "" when one did, or when the provider said what
+	// was wrong itself.
+	Cause string
 }
 
 // Detail is r as one line of key=value pairs (the audit row's detail and the
 // log line), in a fixed order. upstream_error, quoted, ends the line when the
-// provider answered with an error.
+// provider answered with an error; cause does when its answer never came or
+// broke off.
 func (r Record) Detail() string {
 	d := fmt.Sprintf("officer=%s instance=%s item=%s model=%s requested_model=%s provider=%s msg=%s status=%d result=%s "+
 		"in=%d cache_read=%d cache_write=%d out=%d usd=%.6f estimated=%t stop=%s ms=%d",
@@ -287,6 +292,9 @@ func (r Record) Detail() string {
 		r.Duration.Milliseconds())
 	if r.UpstreamError != "" {
 		d += fmt.Sprintf(" upstream_error=%q", r.UpstreamError)
+	}
+	if r.Cause != "" {
+		d += " cause=" + r.Cause
 	}
 	return d
 }
@@ -712,12 +720,18 @@ func (p *Proxy) ServeMessages(w http.ResponseWriter, r *http.Request, c Caller) 
 		wroteMu.Lock()
 		sent := wrote
 		wroteMu.Unlock()
+		cause, detail := failureCause(err, sent)
+		rec.Cause = cause
+		tellErrorCause(w, cause)
 		if sent {
 			// Written, then no response: the provider may have billed it, so it
 			// is booked from the pessimistic estimate.
 			p.book(r.Context(), c, k, item, fl, day, m, len(body), &rec, lt)
+			p.log.Printf("llm proxy: officer %s agent=%q: the request was sent and no answer came: cause=%s (%s)", c.Officer, c.AgentName,
+				cause, detail)
 		} else {
-			p.log.Printf("llm proxy: officer %s: the provider could not be reached (nothing sent, nothing booked): %v", c.Officer, err)
+			p.log.Printf("llm proxy: officer %s: the provider could not be reached (nothing sent, nothing booked): cause=%s (%s)", c.Officer,
+				cause, detail)
 		}
 		Refuse(w, http.StatusBadGateway, "api_error", "the provider could not be reached")
 		finish("upstream_error", http.StatusBadGateway)
@@ -778,12 +792,15 @@ func (p *Proxy) ServeMessages(w http.ResponseWriter, r *http.Request, c Caller) 
 	rc := http.NewResponseController(w)
 	_ = rc.Flush()
 	streamErr := error(nil)
+	callerGone := false // a write to the caller failed: it left, whatever the error says
 	if strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
 		f := &framer{m: m, emit: func(b []byte) error {
-			if _, err := w.Write(redact(b, c.Key)); err != nil {
-				return err
+			_, err := w.Write(redact(b, c.Key))
+			if err == nil {
+				err = rc.Flush()
 			}
-			return rc.Flush()
+			callerGone = callerGone || err != nil
+			return err
 		}}
 		buf := make([]byte, 32<<10)
 		for {
@@ -809,7 +826,14 @@ func (p *Proxy) ServeMessages(w http.ResponseWriter, r *http.Request, c Caller) 
 		b, rerr := io.ReadAll(io.LimitReader(resp.Body, maxJSONBodyBytes))
 		m.observe(b)
 		_, werr := w.Write(redact(b, c.Key))
+		callerGone = rerr == nil && werr != nil
 		streamErr = errors.Join(rerr, werr)
+	}
+	switch {
+	case callerGone:
+		rec.Cause = CauseCallerGone
+	case streamErr != nil:
+		rec.Cause, _ = failureCause(streamErr, true)
 	}
 	// Booked BEFORE the response ends (this handler returning ends it), so the
 	// instance's next request is checked against it.
