@@ -1334,7 +1334,7 @@ func laneLLMHeaders(base, key, secret string) string {
 }
 
 func writeLaneMCPConfig(configDir, id, key, secret string) (string, error) {
-	st, err := readJSONObject(filepath.Join(configDir, ".claude.json"), nil)
+	st, err := registeredState(configDir)
 	if err != nil {
 		return "", err
 	}

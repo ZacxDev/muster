@@ -702,7 +702,7 @@ func opencodeConfig(configDir, connectURL, key, model, instructions string, plug
 // muster_<tool>). Muster's entry also carries headerOCSession: key. An
 // absent muster entry is an error: the session would have no muster tools.
 func opencodeMCPServers(configDir, key string) (map[string]any, error) {
-	st, err := readJSONObject(filepath.Join(configDir, ".claude.json"), nil)
+	st, err := registeredState(configDir)
 	if err != nil {
 		return nil, err
 	}

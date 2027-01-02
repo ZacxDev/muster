@@ -84,7 +84,15 @@ var heldTools = toolAnswer{Listed: true, Age: time.Hour}
 // gatedPrimary is a running, started primary on pane whose turns gate holds.
 func gatedPrimary(t *testing.T, pane *killablePane, gate *toolGate, pid int) (*server, *supervisor) {
 	t.Helper()
-	cfg := t.TempDir()
+	return gatedPrimaryIn(t, pane, gate, pid, t.TempDir())
+}
+
+// gatedPrimaryIn is gatedPrimary on a config dir the test prepared.
+func gatedPrimaryIn(t *testing.T, pane interface {
+	terminal
+	cliPane
+}, gate *toolGate, pid int, cfg string) (*server, *supervisor) {
+	t.Helper()
 	s := newServer(serverConfig{Bearer: "b", ConfigDir: cfg, SubmitTimeout: 50 * time.Millisecond}, pane, newAuthTracker())
 	sup := newSupervisor(pane, "claude", cfg, "/data/workspace")
 	sup.tools = gate
