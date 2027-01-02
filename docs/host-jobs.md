@@ -179,6 +179,8 @@ words:
 
 3. **Details**: `Details — the end of its error output:` and up to 2 KiB of
    its stderr as the host sent it, or `Details: it printed no error output.`
+   A job stopped at its time limit can end with a line its shell added, such as
+   `Killed: 9 sleep 30`: it names the command that was running, so it is kept.
 
 On the item's card (the Asks page, the item's own page, and every other list
 that draws Attention cards: a session's, an officer's, the morning report) the
