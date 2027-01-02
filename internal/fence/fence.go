@@ -153,6 +153,50 @@ func Parse(s string) (b Block, nonce string, ok bool) {
 	return b, m[2], true
 }
 
+// Verbatim is one block that carries text EXACTLY: nothing in it is replaced,
+// because its marker (word and a random tail) and its nonce are drawn until no
+// line of text holds either. "" and false for a text that cannot be carried so
+// (a character [Sanitize] would change), which [Told] of the result decides.
+func Verbatim(preface, word, text string) (string, bool) {
+	lines := strings.Split(text, "\n")
+	for range 8 {
+		marker, nonce := word+"-"+NewNonce(), NewNonce()
+		w, bent := NewLiner(marker, nonce), false
+		for _, l := range lines {
+			bent = bent || w.Line(l) != ContentPrefix+l+"\n" || Sanitize(l) != l
+		}
+		if bent {
+			continue
+		}
+		out := Block{Preface: preface, Marker: marker, Count: 1, Lines: lines}.Render(nonce)
+		if told, ok := Told(out); ok && told == text {
+			return out, true
+		}
+	}
+	return "", false
+}
+
+// Told is the text of the first block in s, a whole message, as its reader has
+// it: what [Verbatim] put in, or not.
+func Told(s string) (string, bool) {
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		m := openRE.FindStringSubmatch(l)
+		if m == nil {
+			continue
+		}
+		end := "<<<end " + m[1] + " nonce=" + m[2] + ">>>"
+		for j := i + 1; j < len(lines); j++ {
+			if lines[j] == end {
+				b, _, ok := Parse(strings.Join(lines[i:j+1], "\n"))
+				return strings.Join(b.Lines, "\n"), ok
+			}
+		}
+		return "", false
+	}
+	return "", false
+}
+
 // Unfold is [Sanitize]'s line-break folding undone, for showing a field as
 // the text it was: each " ⏎ " back to a line break.
 func Unfold(s string) string { return strings.ReplaceAll(s, " ⏎ ", "\n") }

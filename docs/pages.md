@@ -322,8 +322,11 @@ notification about the start.
 
 - **What you see.** Under the title, also while the item is folded: *Approve
   starts an agent on my-machine, in owner/name.* Unfolded, the brief is drawn
-  word for word as plain text, after the author's own `body`. Muster draws both
-  from `start`, so the author's words cannot stand in for them. The first press
+  word for word as plain text, after the author's own `body`, and after it what
+  muster's own rules let the agent do: open a pull request, and then either
+  *You decide whether it is merged* or, in the repository the Lander serves, that
+  the Lander can land it without asking you again. Muster draws all of it, so the
+  author's words cannot stand in for it. The first press
   of **Approve** on a folded item unfolds it. **Approve all remaining** leaves
   such items alone.
 - **It needs a recent sign-in**, as every start does
@@ -376,7 +379,8 @@ notification about the start.
 - **What the agent may do.** It works on its own branch and opens one pull
   request. In the repository the [Lander](lander.md) serves it then asks the
   Lander to land it; anywhere else the merge is yours. It is told never to merge
-  by hand, push to the main branch or touch production. It starts like any agent
+  by hand, push to the main branch or touch production, and to stop, leaving a
+  draft, when the brief says so or the work outgrows it. It starts like any agent
   on that machine, so whether it asks before using tools is the machine's own
   setting ([permission prompts](mirroring.md#permission-prompts-in-a-spawned-agent)),
   and it counts against the same limits.

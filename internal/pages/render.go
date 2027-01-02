@@ -153,6 +153,9 @@ type RenderOptions struct {
 	// Starts is what each starting item came to (StartKey), for the owner's own
 	// view; nil says nothing.
 	Starts map[string]StartNow
+	// StartLands reports whether an agent started in repo may ask the Lander to
+	// land its work (review_start.go startBrief says which); nil is never.
+	StartLands func(repo string) bool
 	// embeds is the document's one pass over them, set by Content.
 	embeds *embedPass
 	// chatLangs are the page's chat languages (ChatVariants), set by Content:

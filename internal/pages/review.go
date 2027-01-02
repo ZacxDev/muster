@@ -783,7 +783,7 @@ func renderReview(b Block, o RenderOptions) string {
 			out.WriteString(`<div class="mp-review-meta mp-markdown">` + md(it.Meta) + `</div>`)
 		}
 		if it.Start != nil {
-			out.WriteString(startBrief(it.Start))
+			out.WriteString(startBrief(it.Start, o.StartLands != nil && o.StartLands(it.Start.Repo)))
 		}
 		out.WriteString(`</div><div class="mp-review-decide" role="group" aria-label="Decide: ` + title + `">`)
 		for _, d := range decs {

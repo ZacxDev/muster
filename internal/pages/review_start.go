@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"html"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -67,6 +68,9 @@ const (
 	MaxStartBriefLines = 200
 )
 
+// StartBriefMarker begins the marker of the block a brief is handed over in.
+const StartBriefMarker = "page-brief"
+
 var (
 	startHostPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
 	startRepoPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
@@ -100,9 +104,14 @@ func validateStart(b *Block, i int, it *GalleryItem) error {
 		// would start something else than what was shown.
 		return invalid("item %d (%s): start.brief holds a control, invisible or text-direction character, or one that could not be read", i+1, it.ID)
 	}
+	// 🔴 And it is wrapped the way it will be for the agent, and taken back out:
+	// a text that does not come back byte for byte is refused here, whatever
+	// bent it. The start asks the same of the message it sends.
+	if _, ok := fence.Verbatim("", StartBriefMarker, st.Brief); !ok {
+		return invalid("item %d (%s): start.brief cannot be handed to an agent word for word", i+1, it.ID)
+	}
 	for _, l := range strings.Split(st.Brief, "\n") {
-		// And each line is fenced through Sanitize.
-		if !plainLine(l) || fence.Sanitize(l) != l {
+		if !plainLine(l) {
 			return invalid("item %d (%s): start.brief holds a control, invisible or text-direction character", i+1, it.ID)
 		}
 		if assetRefPattern.MatchString(l) {
@@ -159,7 +168,9 @@ func ApprovedStarts(blocks []Block, component string, data []byte) []ReviewItem 
 // WithStarts is data (CheckSubmit's) as it is stored: started recorded on the
 // decisions it names, without the decisions in left (approvals that were to
 // start something and did not), and without what only the Save needed (New).
-func WithStarts(data []byte, started map[string]ReviewStarted, left map[string]bool) (json.RawMessage, error) {
+// Where one left out was ranked, its group's ranks close up, in their order: a
+// stored group's are always 1 to k.
+func WithStarts(b Block, data []byte, started map[string]ReviewStarted, left map[string]bool) (json.RawMessage, error) {
 	out := struct {
 		Decisions []ReviewDecision `json:"decisions"`
 	}{Decisions: []ReviewDecision{}}
@@ -172,6 +183,24 @@ func WithStarts(data []byte, started map[string]ReviewStarted, left map[string]b
 			d.Start = &s
 		}
 		out.Decisions = append(out.Decisions, d)
+	}
+	group := map[string]string{}
+	for _, it := range b.Items {
+		group[it.ID] = it.Group
+	}
+	ranks := map[string][]int{}
+	for _, d := range out.Decisions {
+		if d.Rank > 0 {
+			ranks[group[d.ID]] = append(ranks[group[d.ID]], d.Rank)
+		}
+	}
+	for g := range ranks {
+		slices.Sort(ranks[g])
+	}
+	for i, d := range out.Decisions {
+		if d.Rank > 0 {
+			out.Decisions[i].Rank = slices.Index(ranks[group[d.ID]], d.Rank) + 1
+		}
 	}
 	return json.Marshal(out)
 }
@@ -244,7 +273,14 @@ func startLine(st *ReviewStart) string {
 		html.EscapeString(st.Repo) + `</strong>.</p>`
 }
 
-// startBrief is the brief as the agent is told it, as plain text.
-func startBrief(st *ReviewStart) string {
-	return `<p class="mp-review-told">The agent is told exactly this:</p><pre class="mp-review-brief" data-muster-brief>` + html.EscapeString(st.Brief) + `</pre>`
+// startBrief is the brief as the agent is told it, as plain text, and what
+// muster's own rules (internal/api pageStartRules) let it do with the result:
+// lands, that the Lander may land it with no further question.
+func startBrief(st *ReviewStart, lands bool) string {
+	then := "You decide whether it is merged."
+	if lands {
+		then = "It may then send the finished work to the Lander, which checks it and can land it without asking you again."
+	}
+	return `<p class="mp-review-told">The agent is told this, word for word:</p><pre class="mp-review-brief" data-muster-brief>` + html.EscapeString(st.Brief) + `</pre>` +
+		`<p class="mp-review-told" data-muster-adds>Muster adds its usual rules: the agent works on its own branch and opens a pull request. ` + then + `</p>`
 }

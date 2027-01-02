@@ -303,7 +303,8 @@ func (s *Server) pageRenderOptions(ctx context.Context, v pages.Version) pages.R
 	now := time.Now()
 	o := pages.RenderOptions{Markdown: ui.MarkdownHTML, Uploads: s.ext.Uploads != nil, ThemeCSS: s.pageThemeCSS(ctx),
 		// A fleet block's times, as the Pages list tells them ("5 min ago").
-		When: func(t time.Time) string { return ui.RelativeWhen(t, now) }}
+		When: func(t time.Time) string { return ui.RelativeWhen(t, now) },
+		StartLands: func(repo string) bool { return s.landerLands(requestOwner(ctx), repo) }}
 	if s.ext.Uploads != nil {
 		a, err := s.ext.Pages.VersionAssets(ctx, v.PageID, v.Version)
 		if err != nil {
@@ -659,7 +660,7 @@ func (s *Server) pageSubmit(w http.ResponseWriter, r *http.Request, p pageRespon
 		data = ps.data
 	}
 	resp, err := s.recordPageResponse(ctx, p, v.Version, in.Component, pages.KindSubmit, data, "")
-	if err != nil && ps.data != nil {
+	if err != nil && ps.began {
 		s.logger.Printf("pages: %s: agents started, and the answer not recorded: %v", p, err)
 		s.pageWriteError(w, http.StatusInternalServerError, pageStartUnsaved)
 		return

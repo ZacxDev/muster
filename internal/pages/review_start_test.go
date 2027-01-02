@@ -84,7 +84,7 @@ func TestAStartReadsOnThePagesScreen(t *testing.T) {
 	if got := ApprovedStarts(blocks, "work", data); len(got) != 1 || got[0].ID != "p1" {
 		t.Fatalf("ApprovedStarts: %+v", got)
 	}
-	out, err := WithStarts(data, map[string]ReviewStarted{"p1": {ConfirmedAt: time.Unix(0, 0).UTC(), State: StartStarted, Dispatch: 7, Host: "builder"}}, nil)
+	out, err := WithStarts(blocks[0], data, map[string]ReviewStarted{"p1": {ConfirmedAt: time.Unix(0, 0).UTC(), State: StartStarted, Dispatch: 7, Host: "builder"}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
