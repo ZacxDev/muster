@@ -34,9 +34,8 @@ import (
 //     reads holdLapsedAnswer, and the card is withdrawn and the chief told
 //     right then. Nothing starts: no answer exists for the completing call to
 //     bind to, and the hold is not open.
-//   - 🔴 THE OFFER STAYS SHORT-LIVED, ON PURPOSE: the hold binds the brief, the
-//     target and the repository, not the task's text, so an old approval could
-//     start an agent on a task that now says something else. The TASK is what
+//   - 🔴 THE OFFER STAYS SHORT-LIVED, ON PURPOSE: it was written for the task,
+//     the repository and the machines as they were that day. The TASK is what
 //     comes back (start_card_return.go).
 // ---------------------------------------------------------------------------
 

@@ -10,8 +10,8 @@ import (
 // ---------------------------------------------------------------------------
 // A START CARD LAPSES; ITS TASK DOES NOT (docs/attention.md "A task's card stays").
 //
-// A card asking to approve starting an agent lives a day (hold_lapse.go) and must: an
-// old approval could start an agent on a task that has changed. When one about an
+// A card asking to approve starting an agent lives a day, on purpose (hold_lapse.go):
+// what it offers was written for the day it was asked. When one about an
 // assigned task lapses unanswered, and the task is left with nothing, muster puts the
 // task in front of its owner on the ordinary card that stays (task_cards.go), WITHOUT A
 // NOTIFICATION: the start card sent the one there is. A start picked there is asked for
