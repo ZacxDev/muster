@@ -518,6 +518,10 @@ var (
 		// The mirror-chat browser spec's own agent + chat (e2e/mkchat): fixture
 		// rows filed under the operator, as the seed's are.
 		"e2e/mkchat.run",
+		// The Lander's page spec's changes (e2e/landerfix): the operator's rows, as
+		// every one of the Lander's is. A fixture command, never linked into a
+		// binary, and it refuses any database not ending in _e2e.
+		"e2e/landerfix.run",
 		"internal/dbtest.AsOperator",
 		// The Compose chief's boot re-apply: the admin's (user 1's) chief, the
 		// one the compose driver runs, re-applied on the current credential.

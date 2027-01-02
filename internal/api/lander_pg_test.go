@@ -76,6 +76,7 @@ func withLander(t *testing.T, s *Server, pool *pgxpool.Pool) *landerGitHub {
 	}
 	clean()
 	t.Cleanup(clean)
+	t.Cleanup(s.WaitForPushes) // no look at the page outlives its test
 	if err := s.EnableLander(LanderConfig{Config: lander.Config{Repo: "acme/widgets", Base: "main", AppID: 1, Workflow: ".github/workflows/ci.yml",
 		RequiredJobs: []string{"gate"}, Mode: lander.ModeShadow}, ReviewKey: landerTestKey, GitHub: gh}, lander.NewPG(pool)); err != nil {
 		t.Fatal(err)
@@ -260,6 +261,9 @@ func TestTheReviewersAreAskedByName(t *testing.T) {
 	if err := rt.store.EnsureReviews(sys, lead, c, []string{"claude", "claude-b", "codex"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	// What a server restarted with another setting does. This one still looks at its
+	// page after the request above, and a running server's setting never changes.
+	f.srv.WaitForPushes()
 	rt.cfg.Reviewers = []string{"claude", "claude-b"}
 	for vendor, want := range map[string]bool{"": false, "claude": true, "claude-b": true, "codex": false} {
 		code, out := f.landerAPI(t, "POST", "/api/lander/reviews/claim", map[string]any{"key": landerTestKey, "vendor": vendor})

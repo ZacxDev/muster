@@ -77,6 +77,8 @@ type LanderConfig struct {
 	GitHub lander.GitHub
 }
 
+// landerRuntime. 🔴 cfg, store and now are set before anything is served and never
+// again: a look at the page (lander_live.go) reads them beside requests and passes.
 type landerRuntime struct {
 	cfg    LanderConfig
 	gh     lander.GitHub
@@ -498,14 +500,15 @@ func (s *Server) registerLanderRoutes(mux Mux) {
 	h := func(f http.HandlerFunc) http.HandlerFunc { return s.requireArmedHookToken(s.requireLander(f)) }
 	mux.HandleFunc("GET /api/lander", h(s.handleLander))
 	mux.HandleFunc("GET /api/lander/changes/{pr}", h(s.handleLanderChange))
-	mux.HandleFunc("POST /api/lander/changes", h(s.handleLanderAsk))
-	mux.HandleFunc("POST /api/lander/changes/{pr}/hold", h(s.handleLanderHold))
-	mux.HandleFunc("POST /api/lander/stop", h(s.handleLanderStop))
-	mux.HandleFunc("POST /api/lander/reviews/claim", h(s.handleLanderClaim))
-	mux.HandleFunc("POST /api/lander/reviews/{id}/verdict", h(s.handleLanderVerdict))
+	mux.HandleFunc("POST /api/lander/changes", h(s.landerTells(s.handleLanderAsk)))
+	mux.HandleFunc("POST /api/lander/changes/{pr}/hold", h(s.landerTells(s.handleLanderHold)))
+	mux.HandleFunc("POST /api/lander/stop", h(s.landerTells(s.handleLanderStop)))
+	mux.HandleFunc("POST /api/lander/reviews/claim", h(s.landerTells(s.handleLanderClaim)))
+	mux.HandleFunc("POST /api/lander/reviews/{id}/verdict", h(s.landerTells(s.handleLanderVerdict)))
 	mux.HandleFunc("GET "+landerPath, s.requireSession(s.handleLanderPage))
-	mux.HandleFunc("POST "+landerPath+"/do", s.requireOperatorWrite(s.handleLanderDo))
-	mux.HandleFunc(landerAllowGate.route, s.requireOperatorWrite(s.requireFreshSignIn(s.handleLanderAllow, landerAllowGate)))
+	mux.HandleFunc("GET "+landerLivePath, s.requireSession(s.handleLanderLive))
+	mux.HandleFunc("POST "+landerPath+"/do", s.requireOperatorWrite(s.landerTells(s.handleLanderDo)))
+	mux.HandleFunc(landerAllowGate.route, s.requireOperatorWrite(s.requireFreshSignIn(s.landerTells(s.handleLanderAllow), landerAllowGate)))
 }
 
 // requireLander answers 404 while the Lander is off, and to everyone but the

@@ -1232,8 +1232,7 @@ func (s *Server) registerAll(mux Mux) {
 	// Scheduled host jobs (hostjobs.go): 404 while they are off.
 	s.registerHostJobRoutes(mux)
 	// The Lander (lander.go, lander_page.go): 404 while it is off.
-	s.registerLanderRoutes(landerDoors{mux, s})
-	mux.HandleFunc("GET "+landerLivePath, s.requireSession(s.handleLanderLive)) // lander_live.go
+	s.registerLanderRoutes(mux)
 	s.registerMirrorRoutes(mux)
 	// Suggested replies (suggest.go): the composer's set, its counts and the
 	// per-user toggle.

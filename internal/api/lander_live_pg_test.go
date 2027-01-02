@@ -173,6 +173,7 @@ func TestAPassThatChangedNothingTellsNobody(t *testing.T) {
 	if code, out := l.f.landerAPI(t, "POST", "/api/lander/changes", map[string]any{"pr": 7}); code != http.StatusCreated {
 		t.Fatal(code, out)
 	}
+	l.f.srv.WaitForPushes() // the look after that request reads rt.now
 	looks := 0
 	rt.now = func() time.Time { looks++; return time.Now() }
 	rt.engine.Now = time.Now // rt.now is the looks' alone
@@ -287,6 +288,27 @@ func TestEveryWriterIsFollowed(t *testing.T) {
 	}
 	if len(in) != 2 || in["lander.go"] == 0 || in["lander_page.go"] == 0 {
 		t.Errorf("the Lander's store is used in %v", in)
+	}
+	// And each door that may write says so.
+	src, err := os.ReadFile("lander.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doors, reads := 0, 0
+	for _, l := range strings.Split(string(src), "\n") {
+		switch {
+		case !strings.Contains(l, "mux.HandleFunc("):
+		case strings.Contains(l, `mux.HandleFunc("GET `):
+			reads++
+		default:
+			doors++
+			if !strings.Contains(l, "s.landerTells(s.handleLander") {
+				t.Errorf("the page is not looked at after this door: %s", strings.TrimSpace(l))
+			}
+		}
+	}
+	if doors < 7 || reads < 4 {
+		t.Errorf("CONTROL: %d doors that write and %d that read", doors, reads)
 	}
 	if len(asks) != 2 || asks["lander.go"] != 1 || asks["lander_tools.go"] != 1 {
 		t.Errorf("a change is asked for in %v", asks)

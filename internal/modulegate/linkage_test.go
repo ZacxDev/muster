@@ -136,6 +136,9 @@ var notLinkedLedger = map[string]string{
 	"e2e/askstepupfix": "the ask-page step-up spec's fixture (`go run ./e2e/askstepupfix`): it writes and " +
 		"clears a chief's approval card and its card hold for any user id it is given, so it must never be " +
 		"reachable from a shipped binary; it refuses any database not ending in _e2e.",
+	"e2e/landerfix": "the Lander's page spec's fixture (`go run ./e2e/landerfix`): it writes and clears the " +
+		"operator's Lander changes, a question to their owner included, past the server, so it must never " +
+		"be reachable from a shipped binary; it refuses any database not ending in _e2e.",
 	"e2e/mktoken": "the browser suite's agent-create token minter (`go run ./e2e/mktoken`, " +
 		"e2e/lib/seed.ts): it mints a personal token for any user id it is given, so it must " +
 		"never be reachable from a shipped binary; it refuses any database not ending in _e2e.",

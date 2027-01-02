@@ -111,6 +111,7 @@ var noStoreLiterals = map[string]string{
 	"handleAttentionBadge":        "the Asks badge",
 	"handleAttentionItems":        "the Asks list",
 	"handleAttentionDone":         "the Asks page's Done feed",
+	"handleLanderLive":            "the part of the Lander's page that follows the Lander, as it is now",
 	"writeAsksSearchLive":         "the Asks search box's results as you type",
 	"asksCardFailed":              "an Asks card's refusal fragment",
 	"asksInlineGone":              "an Asks card's refusal fragment (an inline action on a card that is gone)",

@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"net/http"
 	"regexp"
-	"strings"
 	"sync"
 	"time"
 
@@ -19,7 +18,7 @@ import (
 // (ui.LanderLiveScript).
 //
 // Something may have been written after every request to one of the Lander's doors
-// that is no read (landerDoors), after a session asked (landerToolCall), and while
+// that is no read (landerTells), after a session asked (landerToolCall), and while
 // and after each pass (landerFollowPass).
 //
 // 🔴 AN EVENT MAY NEVER COME, and an open page does not rely on one: it also reads
@@ -29,7 +28,7 @@ import (
 // is sent after a look that failed until something is written again, and one is
 // dropped for a page that is too far behind (internal/sse).
 //
-// 🔴 landerDoors IS ON THE PATH OF AN ANSWER: the owner's yes and the reviewers'
+// 🔴 landerTells IS ON THE PATH OF AN ANSWER: the owner's yes and the reviewers'
 // answers go through its handler, so a change to it asks its owner (internal/lander
 // risk.go, guarded). Nothing else here is between a write and the tables. A look
 // that hangs or fails holds up no request and no pass.
@@ -47,23 +46,14 @@ const landerLookLimit = 15 * time.Second
 // GitHub in between and may take minutes.
 const landerLookEvery = time.Second
 
-// landerDoors is where the Lander's routes are registered: after each request that
-// may write, the page is looked at again. 🔴 It hands every request to its door as it
-// is, and does nothing before the door has answered.
-type landerDoors struct {
-	Mux
-	s *Server
-}
-
-func (d landerDoors) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Request)) {
-	if strings.HasPrefix(pattern, "GET ") {
-		d.Mux.HandleFunc(pattern, h)
-		return
+// landerTells is a door of the Lander's that may write: once it has answered, the
+// page is looked at again. 🔴 It hands the request to its door as it is, and does
+// nothing before. It goes inside the sign-in, so nobody who is refused causes a look.
+func (s *Server) landerTells(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		defer s.landerWrote()
+		next(w, r)
 	}
-	d.Mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-		defer d.s.landerWrote()
-		h(w, r)
-	})
 }
 
 // landerFollowPass looks at the page while a pass runs, and once more when it has

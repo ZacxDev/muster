@@ -398,7 +398,7 @@ func guarded() []guard {
 		{"cmd/muster/lander.go", []string{"landerQueue.claim", "landerQueue.Claim", "landerQueue.Finish", "landerQueue.Reviewers"}, sayDoor},
 		{"internal/api/lander.go", []string{"Server.EnableLander", "Server.askLander", "Server.landerReviewKey", "Server.handleLanderVerdict", "Server.handleLanderClaim", "Server.requireLander", "Server.registerLanderRoutes"}, sayDoor},
 		{"internal/api/lander_page.go", []string{"landerAllows", "landerAllowGate", "Server.handleLanderAllow", "Server.handleLanderDo", "Server.landerPress"}, sayDoor},
-		{"internal/api/lander_live.go", []string{"landerDoors.HandleFunc"}, sayDoor},
+		{"internal/api/lander_live.go", []string{"Server.landerTells"}, sayDoor},
 	}
 }
 
