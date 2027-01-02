@@ -44,6 +44,10 @@ type rollAgents struct {
 	// duringSwitch, when set, runs inside FreshPrimary before it switches: a
 	// delivery arriving while the switch is under way.
 	duringSwitch func()
+	// beforeClaim and afterPrimary, when set, run before each delivery claim
+	// is tried, and after each read of the primary (the caller then goes on
+	// with the chat it read). Set before the test's goroutines start.
+	beforeClaim, afterPrimary func()
 }
 
 func newRollAgents() *rollAgents {
@@ -86,7 +90,11 @@ func (r *rollAgents) primary() agents.ChatSession {
 }
 
 func (r *rollAgents) DefaultSession(context.Context, int64, string) (agents.ChatSession, error) {
-	return r.primary(), nil
+	s := r.primary()
+	if hook := r.afterPrimary; hook != nil {
+		hook()
+	}
+	return s, nil
 }
 
 func (r *rollAgents) LatestOrCreateSession(ctx context.Context, id int64, name string) (agents.ChatSession, error) {
@@ -261,6 +269,9 @@ func (r *rollAgents) ClaimKickoff(_ context.Context, _ int64, owner string, _ ti
 }
 
 func (r *rollAgents) ClaimKickoffForDelivery(ctx context.Context, id int64, owner string, ttl time.Duration) (bool, error) {
+	if hook := r.beforeClaim; hook != nil {
+		hook()
+	}
 	return r.ClaimKickoff(ctx, id, owner, ttl)
 }
 
@@ -617,7 +628,7 @@ func TestAZeroThresholdTurnsTheRolloverOff(t *testing.T) {
 // switched, and the delivery claim is left as it was. Once the obstacle is
 // gone the next pass
 // rolls it. The fill is over the threshold and UNDER the hard limit: past it,
-// TestPastTheHardLimitTheSweepRollsAtAGapNotWhenIdle is the rule.
+// TestTheHardLimitBoundaryWithADeliveryQueued is the rule.
 func TestTheSweepWaitsForAnIdleChief(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -886,7 +897,7 @@ func TestTheButtonReplacesOnlyThePrimaryItWasDrawnFor(t *testing.T) {
 // TestALineTypedIntoARolledPrimaryIsRefused: after the rollover the owner's
 // page still shows the old primary; a line sent from it naming that chat is
 // refused with ErrPrimaryReplaced — never sent to the runtime in the archived
-// conversation, and the owner is told (the refusal is the chat's reply).
+// conversation, and never answered "sent": 409, so the page keeps the text.
 // Control: the rollover's own last turn in that chat (muster's, untyped) ran.
 // Both paths: idle (201234, under the hard limit) and past the hard limit
 // (900000), where the page may well be open — the gate no longer waits for it.
@@ -908,18 +919,9 @@ func lineTypedIntoARolledPrimary(t *testing.T, fill int64) {
 		t.Fatalf("rolled %d, want 1", n)
 	}
 	eventuallyAPI(t, "the handover's two turns", func() bool { k, _ := f.gw.turns(); return len(k) == 2 })
-	if code := f.postAs(t, ui.AgentSendPath(f.ag.chief.Name), url.Values{"text": {"still there?"}, "session": {strconv.FormatInt(old.ID, 10)}}); code >= 400 {
-		t.Fatalf("the send answered %d", code)
+	if code := f.postAs(t, ui.AgentSendPath(f.ag.chief.Name), url.Values{"text": {"still there?"}, "session": {strconv.FormatInt(old.ID, 10)}}); code != http.StatusConflict {
+		t.Fatalf("the send answered %d, want 409 (the page then keeps the text)", code)
 	}
-	eventuallyAPI(t, "the refusal in the old chat", func() bool {
-		msgs, _ := f.ag.ListRecentChatMessages(context.Background(), old.ID, 0)
-		for _, m := range msgs {
-			if m.Role == "assistant" && strings.Contains(m.Content, ErrPrimaryReplaced.Error()) {
-				return true
-			}
-		}
-		return false
-	})
 	keys, texts := f.gw.turns()
 	for i := range keys {
 		if strings.Contains(texts[i], "still there?") {

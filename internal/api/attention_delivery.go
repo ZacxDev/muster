@@ -396,6 +396,11 @@ func (s *Server) deliverAnswer(parent context.Context, owner, id int64) string {
 		return leave("the agent is in the middle of a turn")
 	}
 	defer s.turns.leave(ag.ID)
+	// The chat was picked before the claim: a fresh primary may have taken its
+	// place since.
+	if sess, err = s.afterFreshPrimary(ctx, sess); err != nil {
+		return leave("the agent's session could not be opened")
+	}
 
 	tctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()

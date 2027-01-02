@@ -79,7 +79,15 @@ import (
 //
 // A queued plugin message is bound to its OWNER, not to a chat: its session is
 // picked when it is delivered (plugins.Deliverer's Primary, under the claim),
-// so none is moved, lost or sent twice by a switch.
+// so none is moved, lost or sent twice by a switch. A delivery the HANDOVER's
+// turns keep out (the runtime is busy, nothing sent) stays queued, and the
+// queue is handed on again once the handover has ended.
+//
+// Every other turn muster puts to the chief (an owner's answer, a session's
+// question, an officer's hand-off, a route's answer) picks its chat before it
+// takes the claim, so each asks again once it holds it (afterFreshPrimary); a
+// line a person typed is refused with its text given back, or goes to the new
+// primary when its door is the chief and not one chat.
 //
 // 🔴 NEVER IN A LOOP: a primary younger than ChiefRolloverMinAge is not
 // rolled, whatever its fill and whatever the threshold (whose bounds the
@@ -325,6 +333,11 @@ func (s *Server) rollPrimaryPastHardLimit(octx context.Context, chief agents.Age
 		func(old, fresh agents.ChatSession, wrote bool) {
 			s.logger.Printf("chief rollover: %s (chief %d): handover from primary %d to fresh primary %d ended (handover written: %v)",
 				chief.Name, chief.ID, old.ID, fresh.ID, wrote)
+			// The handover's own turns hold the chief's runtime: a queued
+			// message they made wait (the runtime refused it as busy, so it
+			// was never sent) is handed on now, not at the next message's
+			// arrival. One already delivered is no longer queued.
+			s.retryQueuedForOwner(octx, chief.OwnerID)
 		})
 	var notIdle freshPrimaryNotIdle
 	switch {

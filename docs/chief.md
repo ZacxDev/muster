@@ -2808,7 +2808,13 @@ rollover waits for it to end. The gap is caught at two points:
 
 A queued message belongs to its owner, not to a chat: the chat it goes to is
 picked when it is delivered. So every queued message is delivered once, into
-the new primary, and none is lost or sent to the retired chat. Still never
+the new primary, and none is lost or sent to the retired chat. One that finds
+the chief busy writing its handover stays queued, and is delivered when the
+handover ends. What else reaches the chief looks again once it is its turn: your
+answer to a card, a session's question, an officer's hand-off, a session's
+answer, and a message you send the chief from your phone or from a session's
+view all go to the new primary if the chat they were meant for was replaced
+while they waited. Still never
 rolled past the hard limit: a primary under an hour old, a chief that is not
 running, or a primary another fresh primary is already replacing. A line you
 then send from a page still showing the old chat is refused, as below.
@@ -2829,8 +2835,8 @@ page, counted in its badge, and still in the old chat
 
 **A line typed into the old chat is not sent there.** A page left open on the
 old primary still has its message box; a line sent from it is refused with
-"this chat was replaced by a fresh primary chat … reload the page", shown as
-the chat's reply, and never reaches the old conversation. (This holds until
+"this chat was replaced by a fresh primary chat … reload the page", stays with
+you on the page to send again, and never reaches the old conversation. (This holds until
 the server restarts; afterwards a line typed into an old primary runs there,
 as it always did.)
 

@@ -160,7 +160,7 @@ func newHardFixture(t *testing.T) *hardFixture {
 	// Every primary in these tests has been in use for a while.
 	f.ag.setPrimaryCreated(time.Now().Add(-2 * time.Hour))
 	t.Cleanup(func() {
-		f.s.WaitForPluginDeliveries()
+		(&hardFixture{rollFixture: f}).settle(t)
 		if out := f.logs.String(); strings.Contains(out, "panic") {
 			t.Errorf("a goroutine panicked:\n%s", out)
 		}
@@ -171,11 +171,17 @@ func newHardFixture(t *testing.T) *hardFixture {
 // settle waits for every delivery and handover this fixture started.
 func (f *hardFixture) settle(t *testing.T) {
 	t.Helper()
-	f.s.WaitForPluginDeliveries()
-	eventuallyAPI(t, "the fresh-primary hold to be released", func() bool {
-		_, held := f.s.freshPrimaries.Load(int64(rollChiefID))
-		return !held
+	// A retry of the queue can start a rollover, and a handover's end starts a
+	// retry, so both are seen ended before the deliveries are waited for.
+	eventuallyAPI(t, "the rollover and the queue's retry to end", func() bool {
+		held := func() bool { _, h := f.s.freshPrimaries.Load(int64(rollChiefID)); return h }
+		if held() {
+			return false
+		}
+		_, retrying := f.s.pluginRetrying.Load(int64(rollOwner))
+		return !retrying && !held() // again: that retry may have begun one
 	})
+	f.s.WaitForPluginDeliveries()
 }
 
 // deliveryTurns is every turn that carried the queued message: its session
