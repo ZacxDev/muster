@@ -111,6 +111,15 @@ func Prepare(ctx context.Context, cfg Config, gh GitHub, r Request, now time.Tim
 		}
 	}
 	c.Core = len(c.GateFiles) > 0 || len(c.WatchedFiles) > 0 || len(officership.SensitiveFiles(cfg.CorePaths, files)) > 0
+	if len(c.GateFiles) > 0 {
+		say := sayTooMany // more than GitHub lists in one comparison
+		if len(files) < 300 && len(commits) < 250 {
+			if say, err = gateRule(ctx, cfg, gh, pr.HeadSHA); err != nil {
+				return Change{}, fmt.Errorf("read what #%d does to the checks: %w", r.PR, err)
+			}
+		}
+		c.GateRule = &say
+	}
 	for _, f := range files {
 		c.HasTests = c.HasTests || (f.Status != "removed" && isTest(f.Path))
 	}

@@ -222,7 +222,7 @@ func randomDay(t *testing.T, seed uint64, steps int) {
 	}
 	tick := func() {
 		_ = w.eng.Tick(w.ctx)
-		for _, v := range landverdict.Default {
+		for _, v := range landverdict.Default() {
 			verdict := approve()
 			if rnd.IntN(8) == 0 {
 				verdict = block()
@@ -365,7 +365,7 @@ func randomDay(t *testing.T, seed uint64, steps int) {
 			ds := lander.Decisions(c.Kind)
 			d := ds[rnd.IntN(len(ds))]
 			note("%s #%d (%s)", d, n, c.Kind)
-			if err := w.pg.Decide(w.ctx, c.ID, d, w.now); err != nil {
+			if err := w.pg.Decide(w.ctx, c.ID, d, c.Shown(), w.now); err != nil {
 				fail("%v", err)
 			}
 			sync()
@@ -437,7 +437,7 @@ func randomDay(t *testing.T, seed uint64, steps int) {
 	for range 40 {
 		for n := range maps.Clone(m.live) {
 			if c := w.change(n); c.State == lander.NeedsOwner {
-				if err := w.pg.Decide(w.ctx, c.ID, lander.Decisions(c.Kind)[0], w.now); err != nil {
+				if err := w.pg.Decide(w.ctx, c.ID, lander.Decisions(c.Kind)[0], c.Shown(), w.now); err != nil {
 					fail("%v", err)
 				}
 			}

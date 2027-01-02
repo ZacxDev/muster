@@ -339,6 +339,9 @@ type landerReview struct {
 	Error    string           `json:"last_error,omitempty"`
 	// NoAnswer is why it gave none, in plain words.
 	NoAnswer string `json:"no_answer_because,omitempty"`
+	// risk is what it called a change to the checks, for the owner's page alone:
+	// 🔴 a session that read "sensitive" here could push until nobody says so.
+	risk *landverdict.Risk
 }
 
 type landerChange struct {
@@ -381,6 +384,7 @@ func landerChangeOf(c lander.Change, rs []lander.Review, held []lander.Record) l
 		x := landerReview{Reviewer: r.Vendor, Verdict: "waiting", Tries: r.Attempts, Error: r.Error, NoAnswer: r.NoAnswer()}
 		if r.Decided() {
 			x.Verdict, x.Summary, x.Findings, x.Error = r.Verdict.Verdict, r.Verdict.Summary, r.Verdict.Findings, ""
+			x.risk = r.Verdict.Risk
 		}
 		out.Reviews = append(out.Reviews, x)
 	}
@@ -476,6 +480,8 @@ func (s *Server) landerErr(what string, err error) (int, string) {
 		return http.StatusConflict, "it is too late: that change is being landed at this moment"
 	case errors.Is(err, lander.ErrStale):
 		return http.StatusConflict, "that review is not this run's any more"
+	case errors.Is(err, lander.ErrQuestion):
+		return http.StatusConflict, "this question has changed: read it again"
 	case errors.Is(err, lander.ErrDecision):
 		return http.StatusConflict, "that is not a choice for it now: look at the page again"
 	}

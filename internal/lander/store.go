@@ -17,6 +17,8 @@ var (
 	ErrStale = errors.New("lander: this review is no longer yours")
 	// ErrDecision: the decision does not fit what the change needs.
 	ErrDecision = errors.New("lander: that is not a choice for this change")
+	// ErrQuestion: the yes was to another question than the one there is.
+	ErrQuestion = errors.New("lander: the question has changed")
 )
 
 // Lead is a held lease: every engine write carries it and is refused
@@ -79,6 +81,10 @@ type Store interface {
 	// EnsureReviews first makes the missing ones of reviewers.
 	Reviews(ctx context.Context, changes []int64) ([]Review, error)
 	EnsureReviews(ctx context.Context, l Lead, c Change, reviewers []string, now time.Time) error
+
+	// Standing is what was said of the work of c and its owner has not answered
+	// (risk.go), reviewers being those to wait for.
+	Standing(ctx context.Context, c Change, reviewers []string) (Question, error)
 
 	SetMain(ctx context.Context, l Lead, sha string, now time.Time) error
 	// SetRule records how the rule was found.
