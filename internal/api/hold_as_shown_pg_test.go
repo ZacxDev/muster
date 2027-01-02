@@ -207,7 +207,7 @@ func TestAWaitingStartFindsItsTaskChanged(t *testing.T) {
 		}
 	}
 	var told int
-	if err := f.pool.QueryRow(f.sys, `SELECT count(*) FROM chat_messages WHERE agent_id = $1 AND content LIKE '%muster asked them again%'`, f.chief.ID).Scan(&told); err != nil || told != 1 {
+	if err := f.pool.QueryRow(f.sys, `SELECT count(*) FROM chat_messages WHERE agent_id = $1 AND content LIKE '%did NOT go ahead: The task changed%muster asked them again%'`, f.chief.ID).Scan(&told); err != nil || told != 1 {
 		t.Errorf("the chief was told %d time(s) (%v)", told, err)
 	}
 	approve(again[0].ID)
