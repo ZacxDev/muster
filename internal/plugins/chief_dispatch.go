@@ -271,6 +271,9 @@ type ChiefLiveAgent struct {
 	HostDispatch int64  `json:"host_dispatch,omitempty"`
 	Host         string `json:"host,omitempty"`
 	Window       string `json:"window,omitempty"`
+	// Since is when the entry began: the agent or the host dispatch was made, or
+	// the start reserved. Not part of what the chief is shown.
+	Since time.Time `json:"-"`
 }
 
 // DispatchStore is the chief-dispatch ledger. Every method acts as ctx's
@@ -702,8 +705,8 @@ func chiefBudget(ctx context.Context, tx pgx.Tx, owner int64, lane string, caps 
 	// halves in one statement. The race's guard is
 	// TestTheBudgetNeverMissesAStartWhoseAgentIsBeingRecorded
 	// (chief_budget_snapshot_test.go).
-	rows, err := tx.Query(ctx, `SELECT src, id, name, object, kind_or_target FROM (
-		  SELECT 0 AS src, a.id AS id, a.name AS name, l.object AS object, a.kind AS kind_or_target, a.id AS ord FROM agents a
+	rows, err := tx.Query(ctx, `SELECT src, id, name, object, kind_or_target, since FROM (
+		  SELECT 0 AS src, a.id AS id, a.name AS name, l.object AS object, a.kind AS kind_or_target, a.id AS ord, a.created_at AS since FROM agents a
 		    JOIN LATERAL (SELECT id, object FROM audit_log
 		                   WHERE action = $1 AND user_id = $3 AND (detail->>'agent_id')::bigint = a.id
 		                   ORDER BY id DESC LIMIT 1) l ON true
@@ -714,7 +717,7 @@ func chiefBudget(ctx context.Context, tx pgx.Tx, owner int64, lane string, caps 
 		                    WHERE q.action = $4 AND q.user_id = $3 AND q.object = l.object AND q.id < l.id
 		                    ORDER BY q.id DESC LIMIT 1), '`+LaneChief+`') = $7
 		  UNION ALL
-		  SELECT 1, NULL, NULL, r.object, coalesce(r.detail->>'target', ''), r.id FROM audit_log r
+		  SELECT 1, NULL, NULL, r.object, coalesce(r.detail->>'target', ''), r.id, r.at FROM audit_log r
 		   WHERE r.action = $4 AND r.user_id = $3 AND r.at > now() - make_interval(secs => $5)
 		     AND `+laneSQL("r")+` = $7
 		     -- a HOST reservation is counted by its host_dispatches row (src 2)
@@ -726,7 +729,7 @@ func chiefBudget(ctx context.Context, tx pgx.Tx, owner int64, lane string, caps 
 		  UNION ALL
 		  -- src 2: every host dispatch, and nothing else, while it is pending or
 		  -- running (status alone decides it, design 2.6 source C)
-		  SELECT 2, h.id, h.tmux_window, coalesce('note:' || h.task_id, 'dispatch:'), 'host/' || h.host || '/' || h.runtime, h.id
+		  SELECT 2, h.id, h.tmux_window, coalesce('note:' || h.task_id, 'dispatch:'), 'host/' || h.host || '/' || h.runtime, h.id, h.created_at
 		    FROM host_dispatches h WHERE h.owner_id = $3 AND h.status IN ('pending', 'running')
 		     AND coalesce((SELECT `+laneSQL("q")+` FROM audit_log q
 		                    WHERE q.id = h.reservation_id AND q.user_id = $3 AND q.action = $4), '`+LaneChief+`') = $7
@@ -742,19 +745,20 @@ func chiefBudget(ctx context.Context, tx pgx.Tx, owner int64, lane string, caps 
 			name   *string
 			object string
 			kt     string
+			since  time.Time
 		)
-		if err := rows.Scan(&src, &id, &name, &object, &kt); err != nil {
+		if err := rows.Scan(&src, &id, &name, &object, &kt, &since); err != nil {
 			rows.Close()
 			return ChiefBudget{}, err
 		}
 		switch src {
 		case 0:
 			// A recorded agent: its target is its kind's.
-			b.LiveAgents = append(b.LiveAgents, ChiefLiveAgent{ID: id, Name: name, Task: noteObjectID(object), Target: PodTarget(kt)})
+			b.LiveAgents = append(b.LiveAgents, ChiefLiveAgent{ID: id, Name: name, Task: noteObjectID(object), Target: PodTarget(kt), Since: since})
 		case 2:
 			// A host dispatch: its row, host and window.
 			host, _, _ := strings.Cut(strings.TrimPrefix(kt, "host/"), "/")
-			la := ChiefLiveAgent{Task: noteObjectID(object), Target: kt, Host: host}
+			la := ChiefLiveAgent{Task: noteObjectID(object), Target: kt, Host: host, Since: since}
 			if id != nil {
 				la.HostDispatch = *id
 			}
@@ -764,7 +768,7 @@ func chiefBudget(ctx context.Context, tx pgx.Tx, owner int64, lane string, caps 
 			b.LiveAgents = append(b.LiveAgents, la)
 		default:
 			// A reservation whose agent is not recorded yet: its detail's target.
-			b.LiveAgents = append(b.LiveAgents, ChiefLiveAgent{Task: noteObjectID(object), Target: kt})
+			b.LiveAgents = append(b.LiveAgents, ChiefLiveAgent{Task: noteObjectID(object), Target: kt, Since: since})
 		}
 	}
 	rows.Close()

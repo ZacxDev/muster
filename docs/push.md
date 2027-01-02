@@ -915,6 +915,58 @@ phone reads it with its device credential and no signature
   all of your phones. A phone is held to 60 requests a minute on all its routes
   together.
 
+#### What a phone asks for besides
+
+`GET /api/device/state?include=chief_work,pages` answers the same summary with
+two more parts, either or both. Without `include` the answer is unchanged, its
+`ETag` too; a name muster does not know is ignored.
+
+```json
+{"chief_work": {"total": 2, "items": [
+   {"id": "task:812", "title": "Make the search faster", "state": "working",
+    "who": "Search speed-up", "since": "2030-01-02T13:28:00Z", "path": "/tasks/812"},
+   {"id": "task:815", "title": "Check the backups", "state": "queued", "who": "",
+    "since": "2030-01-02T14:30:00Z", "path": "/tasks/815"}]},
+ "pages": {"total": 1, "items": [
+   {"id": "31", "title": "Weekly report", "updated_at": "2030-01-02T09:00:00Z",
+    "path": "/pages/31"}]}}
+```
+
+- **`null` is unknown or off, never none**: `chief_work` is `null` when you have
+  no chief or turned it off, `pages` when pages are off here, and either one when
+  it could not be read (`partial` is then true). Nothing to list is
+  `{"total": 0, "items": []}`.
+- **At most 20 items each**; `total` is the real number. A phone set to numbers
+  only gets the totals and empty lists.
+- **`chief_work`** is what your chief has in flight, as its own screens show it:
+  the agents it started (or that were started in its name), the windows it opened
+  on your computers, the starts that wait for a free slot, the tasks and requests
+  it put in a session, and its open cards about a task or a start. One task is one
+  row.
+  - `waiting`: on you. A card or a question is open, or the work stopped without
+    saying that it is done (it failed, got stuck, or went quiet).
+  - `working`: an agent or session has it.
+  - `queued`: it waits for a slot, or for its session to be free.
+  - `finished`: an agent said it was done in the last 24 hours, and you have not
+    read its replies. Work in a session is never `finished`: muster cannot tell
+    whether you saw it, so it leaves the list.
+  - A task that is complete is not listed, nor one in a session that is ready for
+    review, was handed back, or whose session answered and has since closed.
+  - The list goes waiting, working, queued, finished; the newest first in each.
+- **`who`** is the agent's or session's name, the chief's for its own card, and
+  empty while nobody has the work.
+- **`pages`** is your own pages (not a team's), the one with the newest activity
+  first, as the Pages screen orders them. An answer on a page is activity.
+- **Titles and names only**, each one line of plain text, at most 140 characters,
+  with secrets redacted. A task with no title is called by its first line, as
+  everywhere in muster. A request you typed, and a start with no task, are listed
+  in fixed words ("A request of yours", "A new agent"): their text is a chat's.
+  Nothing says what a page holds, or has its share link.
+- **`path`** opens as it is. Work in a session opens its task, or your chief: a
+  session's own address names its computer.
+- **What it costs**: about ten queries more, however many items there are, and
+  only for a phone that asks.
+
 ### The silent update signal
 
 When a phone's summary changes, muster sends it a push of type `status`:
@@ -929,6 +981,10 @@ it. The app reads the summary again and draws no notification, ever.
 - **Only when that phone's own summary changed.** An event that changes no name,
   line, state or number sends nothing, and a numbers-only phone is told only of
   numbers. The time a working session's turn began does not count.
+- **For the two parts a phone asks for, only to a phone that reads them**: a
+  change to your pages or to the chief's work signals the phones whose last read
+  had that part in `include`, inside the same 30 seconds. After a restart muster
+  does not know which do until they read again.
 - **It is sent to be forgotten**: with a life of 60 seconds and normal urgency, so
   a push service that honours them does not keep a pile for a phone that is
   away. ⚠ **ntfy reads neither** on a UnifiedPush topic

@@ -1970,6 +1970,8 @@ func (s *Server) publish(ev sse.Event) {
 	switch ev.Name {
 	case EventAttentionChanged, EventAgentChanged, EventChatReply:
 		s.phoneChanged(ev.OwnerID)
+	case EventTaskChanged:
+		s.phoneWorkChanged(ev.OwnerID) // a task's title or status
 	}
 	s.mirrorToRouter(ev.OwnerID, ev.Name, ev.Data)
 }

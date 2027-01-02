@@ -1583,8 +1583,9 @@ guidance; the Play fee.
 
 - 🔴 **A lost or stolen phone.** The device credential alone can read the
   summary through `/api/device/*`: counts, session names and states, and the
-  first line of each question, or the counts alone for a phone set to numbers
-  only ([decisions.md](../decisions.md#a-paired-phone-reads-a-short-summary-with-its-credential-alone)).
+  first line of each question, and, where it asks, the titles of what the chief
+  has in flight and of the owner's pages; or the counts alone for a phone set to
+  numbers only ([decisions.md](../decisions.md#a-paired-phone-reads-a-short-summary-with-its-credential-alone)).
   It reads no conversation: items 16 and 17 below are not built. Every
   state-changing action needs the biometric key. Removing the device, Sign out
   everywhere, or a disable cuts it off on the next request.

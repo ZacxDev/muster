@@ -313,9 +313,10 @@ func (s *Server) publishScoreboard(ctx context.Context, st lander.State, from, t
 		return 0, err
 	}
 	if st.PageID > 0 {
-		_, _, err := s.ext.Pages.AddVersion(ctx, landerScoreboardCreator, st.PageID, landerScoreboardTitle, blocks, size)
+		p, _, err := s.ext.Pages.AddVersion(ctx, landerScoreboardCreator, st.PageID, landerScoreboardTitle, blocks, size)
 		if err == nil {
 			s.pageLiveWake(st.PageID)
+			s.phonePagesChanged(p.OwnerID)
 			return st.PageID, nil
 		}
 		if !errors.Is(err, pages.ErrNotFound) {
@@ -324,6 +325,7 @@ func (s *Server) publishScoreboard(ctx context.Context, st lander.State, from, t
 		// Its owner deleted it: make another.
 	}
 	p, _, err := s.ext.Pages.Create(ctx, landerScoreboardCreator, landerScoreboardTitle, blocks, size)
+	s.phonePagesChanged(p.OwnerID)
 	return p.ID, err
 }
 
