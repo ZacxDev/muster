@@ -376,6 +376,9 @@ type Ask struct {
 	// Contract is an officer's ask that met the ask contract (New.Contract,
 	// migration 0251; contract.go), nil for every other ask.
 	Contract *Contract `json:"-"`
+	// CancelledBy is who withdrew a cancelled ask (migration 0255, settled_by.go),
+	// "" for any other ask and for one withdrawn before 0255.
+	CancelledBy string `json:"-"`
 }
 
 // NotedMessage reports whether a is a NOTED MESSAGE (New.Closed): muster's
@@ -438,6 +441,10 @@ type New struct {
 	// Timeout is how long the ask waits; 0 is DefaultTimeout, and anything
 	// else is clamped to [MinTimeout, MaxTimeout].
 	Timeout time.Duration
+	// StaysOpen files a card with no deadline (task_cards.go): an assigned task
+	// nobody could place. Timeout is then not read, and the ask counts toward no
+	// cap. Set ONLY by internal/api's task path; Clean requires a TaskID.
+	StaysOpen bool
 	// ToChief addresses the ask to the owner's chief: set only by the mirrored
 	// sessions' chief_ask, and it writes an audit row with the ask
 	// (chief_question.asked). RouteID, when set, is the routed message the
@@ -653,7 +660,13 @@ func Clean(n New) (New, error) {
 	if n.Closed && (!n.Notice || n.PluginMessageID <= 0 || n.ChiefSlots) {
 		return n, fmt.Errorf("%w: only a notice about a plugin message is filed closed", ErrInvalid)
 	}
+	if n.StaysOpen && (n.TaskID <= 0 || n.Notice || n.ToChief) {
+		return n, fmt.Errorf("%w: only a task's card stays open", ErrInvalid)
+	}
 	n.Timeout = EffectiveTimeout(n.Timeout)
+	if n.StaysOpen {
+		n.Timeout = staysOpenFor
+	}
 	return n, nil
 }
 
@@ -780,6 +793,13 @@ type Store interface {
 	// OpenForTask is the caller's open, unexpired asks linked to taskID
 	// (migration 0032), oldest first.
 	OpenForTask(ctx context.Context, taskID int64) ([]Ask, error)
+	// StayingCards is every owner's open card with no deadline (New.StaysOpen),
+	// oldest first (system scope; task_cards.go).
+	StayingCards(ctx context.Context) ([]Ask, error)
+	// ReopenTaskCard opens the caller's EXPIRED task ask id again, with no
+	// deadline, unless its task has another ask open. ok is false, with nothing
+	// written, when it is not expired or the task has one.
+	ReopenTaskCard(ctx context.Context, id int64) (a Ask, ok bool, err error)
 	// Cancel withdraws an open ask.
 	Cancel(ctx context.Context, id int64) (Ask, error)
 	// GetByToken is ask id when owner-asks key tokenID raised it, and
@@ -932,7 +952,8 @@ const cols = `id, owner_id, coalesce(agent_id, 0), coalesce(mirror_host, ''), co
 	to_chief, coalesce(route_id, ''), suggestions, kind, owner_card, coalesce(asked_session, ''),
 	coalesce(about_key, ''), item_context, coalesce(answered_by_user, 0), attachments, why, step_up, multi, refs,
 	headline, headline_summary, proposes, coalesce(proposal_outcome, ''), phone_decision, chief_slots, chief_slots_agents,
-	coalesce(plugin_message_id, 0), coalesce(say_so_message_id, 0), contract`
+	coalesce(plugin_message_id, 0), coalesce(say_so_message_id, 0), contract,
+	coalesce(cancelled_by, '')`
 
 func scan(row pgx.Row) (Ask, error) {
 	var a Ask
@@ -945,7 +966,7 @@ func scan(row pgx.Row) (Ask, error) {
 		&a.AnsweredVia.Via, &a.AnsweredVia.Host, &a.AnsweredVia.Session, &a.ToChief, &a.RouteID, &sugg, &kind, &a.OwnerCard, &a.AskedSession,
 		&a.SubjectKey, &ictx, &a.AnsweredByUser, &files, &why, &stepUp, &a.Multi, &refs,
 		&a.Headline, &a.HeadlineSummary, &proposes, &a.ProposalOutcome, &phone, &a.ChiefSlots, &a.ChiefSlotsAgents, &a.PluginMessageID, &a.SaySoMessageID,
-		&contract); err != nil {
+		&contract, &a.CancelledBy); err != nil {
 		return Ask{}, err
 	}
 	if queued != nil {
@@ -1074,10 +1095,16 @@ func (s *PGStore) Create(ctx context.Context, n New) (Ask, error) {
 	// so counting them would let a backlog of undecided drafts refuse every
 	// real ask while the owner sees nothing filling the cap. They are bounded
 	// by their subjects (one open card per subject: settlePhoneDecisions).
+	//
+	// 🔴 NOR ARE THE CARDS THAT STAY (New.StaysOpen), on either side of the cap:
+	// with no deadline they would fill it and refuse every other question. They
+	// are bounded by their tasks, one card each.
 	kind := KindAsk
-	if n.Notice {
+	switch {
+	case n.Notice:
 		kind = KindNotice
-	} else {
+	case n.StaysOpen:
+	default:
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('attention_asks:' || current_setting('muster.uid', true), 0))`); err != nil {
 			return Ask{}, err
 		}
@@ -1093,7 +1120,7 @@ func (s *PGStore) Create(ctx context.Context, n New) (Ask, error) {
 		if n.Asker.AgentID > 0 && slices.Contains(chiefs, n.Asker.AgentID) {
 			var mine int
 			if err := tx.QueryRow(ctx, `SELECT count(*) FROM attention_asks WHERE owner_id = nullif(current_setting('muster.uid', true), '')::bigint
-				AND status = 'open' AND expires_at > now() AND kind = 'ask' AND agent_id = $1`, n.Asker.AgentID).Scan(&mine); err != nil {
+				AND status = 'open' AND expires_at > now() AND kind = 'ask' AND agent_id = $1 AND NOT (`+staysOpenSQL+`)`, n.Asker.AgentID).Scan(&mine); err != nil {
 				return Ask{}, err
 			}
 			if mine >= MaxOpenPerChief {
@@ -1103,7 +1130,7 @@ func (s *PGStore) Create(ctx context.Context, n New) (Ask, error) {
 			var open int
 			if err := tx.QueryRow(ctx, `SELECT count(*) FROM attention_asks WHERE owner_id = nullif(current_setting('muster.uid', true), '')::bigint
 				AND status = 'open' AND expires_at > now() AND kind = 'ask' AND phone_decision IS NULL
-				AND (agent_id IS NULL OR NOT agent_id = ANY($1::bigint[]))`, chiefs).Scan(&open); err != nil {
+				AND NOT (`+staysOpenSQL+`) AND (agent_id IS NULL OR NOT agent_id = ANY($1::bigint[]))`, chiefs).Scan(&open); err != nil {
 				return Ask{}, err
 			}
 			if open >= MaxOpenPerOwner {
