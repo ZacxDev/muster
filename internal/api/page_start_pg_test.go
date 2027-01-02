@@ -292,7 +292,7 @@ func TestAPageItemStartsOneAgent(t *testing.T) {
 func TestACrashAfterTheStartStartsNothingTwice(t *testing.T) {
 	f := newPageStartFixture(t)
 	f.signIn(f.owner)
-	first, why := f.srv.startPageItem(f.asOwner, f.owner, pageItemKey(f.id, "work", "p1"),
+	first, _, why := f.srv.startPageItem(f.asOwner, f.owner, pageItemKey(f.id, "work", "p1"),
 		pages.ReviewStart{Host: "builder", Repo: "acme/widgets", Brief: startBriefText})
 	if why != "" || len(f.recorded(t)) != 0 {
 		t.Fatalf("the start before the crash: %q", why)
@@ -515,11 +515,51 @@ func TestAnApproveAnOlderMusterSavedCanBeMadeAgain(t *testing.T) {
 		t.Error("the page's screen does not say that nothing was started")
 	}
 	w := f.save(1, staleStart(), `[{"id":"p1","decision":"approve"},{"id":"note","decision":"drop"}]`)
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Nothing was started for “Fix the typo”") || len(f.m.spawnCalls()) != 0 {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Nothing was started for “Fix the typo”") || !strings.Contains(w.Body.String(), `"again":["p1"]`) || len(f.m.spawnCalls()) != 0 {
 		t.Fatalf("it rode along: %d %s, %d agents", w.Code, w.Body, len(f.m.spawnCalls()))
 	}
 	if w := f.save(1, time.Now(), approveP1); w.Code != http.StatusOK || len(f.m.spawnCalls()) != 1 {
 		t.Fatalf("pressed again: %d %s, %d agents", w.Code, w.Body, len(f.m.spawnCalls()))
+	}
+}
+
+// TestAnItemWhoseWorkChangedSaysSo: the same id published with another brief,
+// project or machine does not say an agent was started for what it shows; a
+// Save it rides along with says what to do, and not to press Approve, which
+// would be refused.
+func TestAnItemWhoseWorkChangedSaysSo(t *testing.T) {
+	for _, c := range [][2]string{{"Fix the typo in the README.", "Delete the README."}, {"acme/widgets", "acme/gadgets"}, {`"host":"builder"`, `"host":"dark"`}} {
+		f := newPageStartFixture(t)
+		f.signIn(f.owner)
+		if w := f.save(1, time.Now(), approveP1); w.Code != http.StatusOK {
+			t.Fatalf("the first: %d %s", w.Code, w.Body)
+		}
+		f.republish(t, strings.Replace(startPageBlocks, c[0], c[1], 1))
+		got := f.view(t, "/versions/2/content")
+		if strings.Contains(got, "An agent was started for this") || !strings.Contains(got, "This work changed since an agent was asked for it. To start it as it is now, it needs a new item here.") {
+			t.Errorf("%s: the item does not say that the work changed", c[1])
+		}
+		w := f.save(2, time.Now(), `[{"id":"p1","decision":"approve"}]`)
+		if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "press Approve") || !strings.Contains(w.Body.String(), "“Fix the typo” changed since an agent was asked for it, so it needs a new item on the page.") {
+			t.Errorf("%s: a Save without a new Approve: %d %s", c[1], w.Code, w.Body)
+		}
+	}
+}
+
+// TestASaveCountsOnlyWhatItStarted: a second tab approves an item that already
+// runs and one that does not: one agent has started. With none new it says so.
+func TestASaveCountsOnlyWhatItStarted(t *testing.T) {
+	f := newPageStartFixture(t)
+	f.signIn(f.owner)
+	f.save(1, time.Now(), approveP1)
+	if w := f.save(1, time.Now(), approveBoth); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Saved. The agent has started: find it under your agents.") {
+		t.Errorf("one new of two: %d %s", w.Code, w.Body)
+	}
+	if w := f.save(1, time.Now(), approveBoth); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Saved. Nothing new was started: the work was already under way.") {
+		t.Errorf("none new: %d %s", w.Code, w.Body)
+	}
+	if n := len(f.m.spawnCalls()); n != 2 {
+		t.Errorf("%d agents, want 2", n)
 	}
 }
 
@@ -609,6 +649,12 @@ func TestOnlyTheOwnersOwnPageStarts(t *testing.T) {
 		strings.NewReader(`{"component":"work","data":{"decisions":`+approveP1+`}}`), tf.ownerHdr())
 	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), pageStartNotOwner) {
 		t.Errorf("a member's Save on a team's page: %d %s", w.Code, w.Body)
+	}
+	// Nor one that says it only rides along: as before, nothing is recorded.
+	w = tf.call(t, http.MethodPost, "/pages/"+strconv.FormatInt(id, 10)+"/versions/1/submit",
+		strings.NewReader(`{"component":"work","data":{"decisions":[{"id":"p1","decision":"approve"}]}}`), tf.ownerHdr())
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), pageStartNotOwner) {
+		t.Errorf("a member's Save with an older Approve: %d %s", w.Code, w.Body)
 	}
 }
 

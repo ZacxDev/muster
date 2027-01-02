@@ -683,6 +683,9 @@ func (s *Server) pageSubmit(w http.ResponseWriter, r *http.Request, p pageRespon
 		// Not recorded: the page still holds them as unsaved.
 		out["left"] = ps.left
 	}
+	if len(ps.again) > 0 {
+		out["again"] = ps.again
+	}
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	s.writeJSON(w, http.StatusOK, out)
 }

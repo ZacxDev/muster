@@ -5,6 +5,10 @@
 // so; a second refusal is the answer, never a second question; any other
 // refusal, and a share link's, asks nothing.
 //
+// And the review's own script (internal/pages/review.go reviewJS), on a fake
+// review: an Approve that started nothing is made again with ONE press in the
+// same tab, and then counts as new in the next Save.
+//
 //   node --test e2e/pages-confirm-shell.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -90,4 +94,50 @@ test('another refusal, and a share link, ask nothing', async () => {
     assert.equal(w.asks.length, 0);
     assert.deepEqual(w.done, [[false, 'no']]);
   }
+});
+
+// The review's script, each of Go's values in it a number.
+const rv = fs.readFileSync(path.join(here, '..', 'internal', 'pages', 'review.go'), 'utf8');
+const rm = /function revOne\(sec\)\{[\s\S]*?\n\}`/.exec(rv);
+
+// el is an element with attributes attrs whose selectors answer kids.
+function el(attrs = {}, kids = {}) {
+  const on = {};
+  return {
+    hidden: false, textContent: '', value: '', disabled: false, classList: { toggle() {} }, on,
+    getAttribute: (n) => attrs[n] ?? null, hasAttribute: (n) => n in attrs, setAttribute: (n, v) => { attrs[n] = v; },
+    querySelector: (s) => kids[s]?.[0] ?? null, querySelectorAll: (s) => kids[s] ?? [],
+    addEventListener: (t, f) => { on[t] = f; }, focus() {}, scrollIntoView() {},
+  };
+}
+
+test('an Approve that started nothing is made again with one press', () => {
+  assert.ok(rm, 'revOne was not found in review.go');
+  const approve = el({ 'data-muster-decide': 'approve' });
+  const body = el();
+  const item = el({ 'data-muster-id': 'p1', 'data-muster-start': '' }, { '.mp-review-toggle': [el()], '.mp-review-body': [body], '[data-muster-decide]': [approve] });
+  const status = el();
+  const save = el();
+  const bar = el({}, { '[data-muster-save]': [save], '[data-muster-status]': [status] });
+  const sec = el({ 'data-muster-component': 'work', 'data-muster-decisions': 'approve drop' }, { 'li[data-muster-item]': [item], '.mp-review-bar': [bar] });
+  const sent = [];
+  const answers = [{ note: 'asked' }, { note: 'again', again: ['p1'] }, { note: 'started' }];
+  const send = (op, id, v, done) => {
+    if (op === 'recall') return done(true, null);
+    if (op === 'keep') return done(true);
+    sent.push(v.decisions[0].new === true);
+    done(true, answers.shift());
+  };
+  vm.runInNewContext(rm[0].slice(0, -1).replace(/` \+ [^`]+ \+ `/g, '500') + '\nrevOne(SEC);', {
+    SEC: sec, send, revs: [], RVER: 1, RLAB: {}, RHAS: Object.prototype.hasOwnProperty, RNONE: '', landEl: null, landAt: 0, next() {}, R() {}, ST: null, W: null,
+  });
+  approve.on.click();
+  save.on.click();
+  save.on.click();
+  assert.equal(status.textContent, 'again');
+  approve.on.click();
+  assert.equal(status.textContent, 'Approved again: Save to start it.');
+  save.on.click();
+  assert.equal(status.textContent, 'started');
+  assert.deepEqual(sent, [true, false, true]);
 });

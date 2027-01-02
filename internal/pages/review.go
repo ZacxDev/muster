@@ -933,6 +933,9 @@ function revOne(sec){
  function land(el){if(!el)return;try{el.scrollIntoView({block:"center"});}catch(e){}landEl=el;landAt=Date.now();el.focus({preventScroll:true});}
  function decide(k,d){
   if(busy||k<0||k>=n||DEC.indexOf(d)<0)return;touched=true;
+  // An Approve that started nothing is made again with one press: it is new
+  // in the next Save.
+  if(d==="approve"&&dec[k]===d&&items[k].sv&&items[k].again){items[k].sv=items[k].again=false;savedSig=null;paint();keep();say("Approved again: Save to start it.");return;}
   // What an agent would be told is read before it is approved: the first
   // press on a folded item unfolds it.
   if(d==="approve"&&dec[k]!==d&&items[k].st&&items[k].body&&items[k].body.hidden){expand(k,true);return;}
@@ -963,8 +966,9 @@ function revOne(sec){
   send("submit",id,{decisions:data},function(ok,x){
    busy=false;saveBtn.disabled=false;
    if(ok){
-    var left=x&&x.left&&typeof x.left==="object"?x.left:[];savedSig=left.length?null:s;
+    var left=x&&x.left&&typeof x.left==="object"?x.left:[],ag=x&&x.again&&typeof x.again==="object"?x.again:[];savedSig=left.length?null:s;
     for(j=0;j<n;j++)items[j].sv=items[j].st&&dec[j]==="approve"&&left.indexOf(items[j].id)<0;
+    for(j=0;j<n;j++)items[j].again=ag.indexOf(items[j].id)>=0;
     keep();paint();if(x&&typeof x.note==="string"&&x.note)say(x.note,left.length>0);if(!left.length)next(sec);}else{paint();say(x||"It could not be sent.",true);}
   });
  }

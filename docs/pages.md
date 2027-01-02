@@ -350,7 +350,9 @@ notification about the start.
   press **Approve** again. Any other may be running unseen, so it needs a new
   `id`.
 - **A Save starts only what you approved since the last one.** It sends every
-  decision again, and an earlier Approve that rides along starts nothing.
+  decision again, and an earlier Approve that rides along starts nothing. Where
+  nothing runs for one, Save says so, and one more press of **Approve** makes it
+  new.
 - **If one cannot start** (the machine is off, the most agents already run),
   Save says which and why, and that item is not recorded as approved. Items
   after it wait too; the ones already started and your other decisions are
@@ -365,7 +367,8 @@ notification about the start.
   one started nothing.
 - **What you read later.** Your view says beside the item what came of it: an
   agent was started, the machine hasn't answered, *It may not have started. Look
-  on my-machine before you start it again*, or that nothing was started. The
+  on my-machine before you start it again*, that the work changed since an agent
+  was asked for it and so needs a new item, or that nothing was started. The
   page's screen says the same of each answer. No notification is sent.
 - **While muster is being updated** the release before this one may still take a
   Save. It saves the Approve and starts nothing. The item then says *You approved
