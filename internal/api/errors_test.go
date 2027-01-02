@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/ZacxDev/muster/internal/askattempt"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/errlog"
+	"github.com/ZacxDev/muster/internal/llmproxy"
 	"github.com/ZacxDev/muster/internal/mirror"
 )
 
@@ -89,6 +91,44 @@ func TestAHandlerPanicAndA5xxAreRecorded(t *testing.T) {
 	b := byKind["http.502"]
 	if b.Count != 1 || b.Location != "GET /bad/{id}" || b.Message != "GET /bad/{id} answered 502 Bad Gateway" {
 		t.Errorf("the 502's row: %+v", b)
+	}
+}
+
+// TestAModelRequests502IsCountedByItsCause: a 502 of the LLM proxy, through
+// the real middleware chain, is a kind of its own per cause, still under its
+// route; a 502 whose handler gives no cause keeps the plain kind, as rows
+// from before the causes do.
+func TestAModelRequests502IsCountedByItsCause(t *testing.T) {
+	s, _, rec, mem := errorsRig(t)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		if c, _, err := w.(http.Hijacker).Hijack(); err == nil {
+			c.Close()
+		}
+	}))
+	t.Cleanup(up.Close)
+	px, err := llmproxy.New(llmproxy.Config{Upstream: up.URL, Logger: log.New(io.Discard, "", 0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /llm/v1/messages", func(w http.ResponseWriter, r *http.Request) {
+		px.ServeMessages(w, r, llmproxy.Caller{Officer: "errors-test", InstanceLabel: "t", Model: "example/m", Key: "k", Unbudgeted: true})
+	})
+	mux.HandleFunc("GET /bad", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) })
+	h := s.withMiddleware(mux)
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/llm/v1/messages?beta=true", strings.NewReader(`{"messages":[]}`)))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/bad", nil))
+	got := map[string]string{}
+	for _, r := range errorRows(t, rec, mem) {
+		got[r.Kind+" @ "+r.Location] = r.Message
+	}
+	want := map[string]string{
+		"http.502.upstream_closed @ POST /llm/v1/messages": "POST /llm/v1/messages answered 502 Bad Gateway: upstream_closed",
+		"http.502 @ GET /bad":                              "GET /bad answered 502 Bad Gateway",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("rows %v, want %v", got, want)
 	}
 }
 
